@@ -1,0 +1,8 @@
+*.zip
+.venv/
+__pycache__/
+.pytest_cache/
+data/
+*.local.json
+node_modules/
+web/dev/shots/

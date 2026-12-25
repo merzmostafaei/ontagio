@@ -1,0 +1,4 @@
+three 0.128.0 (MIT)
+gridstack 10.3.1 (MIT)
+jspdf 4.2.1 (MIT)
+Space Grotesk, JetBrains Mono (OFL 1.1, from fontsource)
