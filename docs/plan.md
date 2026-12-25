@@ -34,7 +34,13 @@ from here on the tags are `s01-postgresql`, `s02-deletion`, ...
 | S9 | Response console, dry-run | no code path runs a command; approval by a second step; every request, approval and refusal logged | waits for S4-S6 |
 | S10 | Staff app: roles, least privilege | separate app and cookie; each role sees only what it may; access tests between companies; customers refused, staff refused in the customer console | waits for S2 |
 | S11 | Payments, mock provider | prices in the settings; signed test webhooks, replay refused; plan changes only from a verified event; no real provider call | waits for S10 |
-| S12 | Security, secrets, dependency review; browser check ES and EN; deployment files, `docs/deploy.md` | review findings fixed or listed; all checks pass; deployment files checked without running them here | deployment files in work, the rest last |
+| S12 | Security, secrets, dependency review; browser check ES and EN; deployment files, `docs/deploy.md` | review findings fixed or listed; all checks pass; deployment files checked without running them here | S12a (deployment files, `docs/deploy.md`) merged; S12b last |
+
+Handed on to later tasks:
+- S4: real SMTP sending for the sign-in messages too, not only for alerts (`FileMailer` is used even with mail settings). **Blocks real customers.** An alert when a backup fails.
+- Every task with a new public path adds it to `@console` in `deploy/server/Caddyfile` (S6 MCP, S11 payment webhook).
+- S10: systemd unit for the staff app on 8091.
+- S12b: requirements with hashes and without pytest; systemd unit for the agent; check the scripts against the real S1 commands (backup names, migrations folder); reviews; browser check ES and EN.
 
 Rules for every task: own ports and own PostgreSQL test cluster; a time limit on every test run; what a run starts, it stops, also after a failure;
 browser checks one at a time (shared lock); no test is skipped or weakened. Migration numbers: S1 0001, S2 0002, S4 0004, S5 0005, S6 0006, S9 0009, S10 0010, S11 0011.
