@@ -6,6 +6,8 @@
   "mail": {"host": "", "port": 587, "security": "starttls", "user": "", "password": "", "from": ""},
   "_alerts": "telegram_token: one bot for this installation. operator_email: who hears when a backup fails.",
   "alerts": {"telegram_token": "", "operator_email": ""},
+  "_people": "Invitations per company and day, also those that were refused.",
+  "people": {"invitations_per_day": 20},
   "triage": {
     "_help": "AI help with L1 tickets (Claude API). Needs enabled=true and a key, here or in the variable ONTAGIO_AI_KEY; each company must also switch it on. See docs/decisions.md, S5, first.",
     "enabled": false,

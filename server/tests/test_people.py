@@ -178,7 +178,7 @@ async def test_a_link_or_code_from_before_opens_nothing(w, kind):
         assert (await w.post(other, "link/view", token=token))[0] == 200    # the page is open in front of the person
     await w.end(MARTA)
     if token:
-        body = {"yes": lambda: {"answer": "yes", "number": r["number"]}, "reset": lambda: {"password": "another long password"}, "email": dict}[kind]()
+        body = {"yes": lambda: {"answer": "yes", "number": r["number"]}, "reset": lambda: dict(password="another long password"), "email": dict}[kind]()
         assert await w.post(other, "link/answer", token=token, **body) == (400, {"error": "link_dead"})
     if kind == "code":
         assert (await w.post(c, "login/verify", code=code))[0] == 401
