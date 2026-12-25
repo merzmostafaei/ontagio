@@ -1,0 +1,53 @@
+[Unit]
+Description=Ontagio console with its own PostgreSQL
+Documentation=file:///opt/ontagio/current/docs/deploy.md
+After=network-online.target
+Wants=network-online.target
+StartLimitIntervalSec=0
+
+[Service]
+Type=exec
+User=ontagio
+Group=ontagio
+WorkingDirectory=/opt/ontagio/current/server
+Environment=ONTAGIO_DATA=/var/lib/ontagio ONTAGIO_CONFIG=/etc/ontagio/ontagio.local.json PYTHONDONTWRITEBYTECODE=1
+ExecStart=/opt/ontagio/current/.venv/bin/python -m ontagio serve --behind-https --port 8090
+# With "mixed" only the program gets SIGTERM, not PostgreSQL. After a crash systemd would go straight to SIGKILL for
+# what is left, so stop.sh closes PostgreSQL first in every case.
+ExecStop=/opt/ontagio/current/deploy/server/stop.sh
+KillMode=mixed
+TimeoutStopSec=120
+Restart=always
+RestartSec=10
+# If memory runs out, PostgreSQL recovers from a lost worker by itself.
+OOMPolicy=continue
+UMask=0077
+
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+ProtectSystem=strict
+# The settings folder too: Ontagio saves the port and passwords of its database there.
+ReadWritePaths=/var/lib/ontagio /etc/ontagio
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectProc=invisible
+ProtectClock=yes
+ProtectHostname=yes
+ProtectControlGroups=yes
+ProtectKernelLogs=yes
+ProtectKernelModules=yes
+ProtectKernelTunables=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallErrorNumber=EPERM
+# Left out on purpose: MemoryDenyWriteExecute, because PostgreSQL's JIT writes code into memory.
+
+[Install]
+WantedBy=multi-user.target
