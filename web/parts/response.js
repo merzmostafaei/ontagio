@@ -1,5 +1,5 @@
 // Response console, dry-run only. Nothing here or on the server is ever carried out.
-const STATUS = {waiting: ['espera aprobación', 'waiting for approval', 'badge-warn'], simulated: ['simulada', 'simulated', 'badge-ok'], refused: ['rechazada', 'refused', ''], expired: ['caducada', 'expired', '']};
+const STATUS = {waiting: ['espera aprobación', 'waiting for approval', 'badge-warn'], simulated: ['simulada', 'simulated', 'badge-ok'], refused: ['rechazada', 'refused', ''], expired: ['caducada', 'expired', ''], withdrawn: ['retirada', 'withdrawn', '']};
 const PARAM = {address: ['Dirección', 'Address'], user: ['Cuenta del servidor', 'Account on the server'], service: ['Servicio', 'Service'], keep: ['Dirección que conserva el acceso SSH (la tuya)', 'Address that keeps SSH access (yours)'], key: ['Clave', 'Key']};
 const KEY = {agent: ['Clave del agente de Ontagio', 'Key of the Ontagio agent'], ssh_host: ['Claves SSH del servidor', 'SSH keys of the server']};
 const MSG = {
@@ -15,6 +15,7 @@ const MSG = {
   server_unknown: ['Ese servidor ya no está conectado a Ontagio.', 'That server is no longer connected to Ontagio.'], ticket_closed: ['El ticket está cerrado.', 'The ticket is closed.'],
   too_many_waiting: ['Ya hay demasiadas solicitudes esperando. Decide antes sobre ellas.', 'Too many requests are waiting. Decide on them first.'], not_allowed: ['Tu cuenta solo puede mirar.', 'Your account can only look.'],
   own_request: ['Otra persona de tu empresa tiene que aprobar tu solicitud.', 'Another person of your company has to approve your request.'], already_decided: ['Ya se decidió sobre esta solicitud.', 'This request was already decided.'],
+  request_withdrawn: ['Se retiró al desactivar a la persona que la pidió. Haz una nueva.', 'It was withdrawn when the person who asked was deactivated. Make a new one.'],
   request_expired: ['La solicitud ha caducado. Haz una nueva.', 'The request has expired. Make a new one.'], request_changed: ['Algo ha cambiado desde la solicitud. Haz una nueva.', 'Something changed since the request. Make a new one.'],
 };
 
@@ -55,7 +56,7 @@ export default kit => {
   }
   async function open(n) {
     await load();
-    const r = await api('responses/' + n), p = r.preview, x = p[kit.lang()], me = mine(), waiting = r.status === 'waiting', approve = !r.mine || me.alone;
+    const r = await api('responses/' + n), p = r.preview, x = p[kit.lang()], me = mine(), waiting = r.status === 'waiting', approve = !r.mine || me.alone && !r.needs_second;
     const code = (title, list) => list.length ? `<h3 style="margin-top:14px">${title}</h3><pre class="code" style="overflow-x:auto">${esc(list.join('\n'))}</pre>` : '';
     dialog(`${L('Respuesta', 'Response')} #${n} · ${name(r.action)}`, `${sim()}<div class="row" style="margin-bottom:10px">${pill(STATUS, r.status)}</div><p id="rsWhat"><b>${esc(x.what)}</b></p>
       <p class="cap">${esc(x.effect)} <b>${L('Riesgo', 'Risk')}:</b> ${esc(x.risk)}</p>${frow(L('Pedida por', 'Requested by'), `${who(r.requester)} · ${date(r.created)}`)}
@@ -63,7 +64,7 @@ export default kit => {
       ${r.self_approved ? `<p class="cap">${L('La aprobó la misma persona que la pidió, porque es la única cuenta que puede aprobar en tu empresa.', 'The person who asked also approved it, because it is the only account that can approve in your company.')}</p>` : ''}
       <h3 style="margin-top:14px">${L('Para hacerlo tú a mano', 'To do it yourself by hand')}</h3>${x.steps.length ? `<ol class="cap" style="padding-left:18px">${x.steps.map(s => `<li>${esc(s)}</li>`).join('')}</ol>` : ''}${code(L('Órdenes (Ontagio no las ejecuta)', 'Commands (Ontagio does not run them)'), p.commands)}
       <h3 style="margin-top:14px">${L('Cómo deshacerlo', 'How to undo it')}</h3><p class="cap">${esc(x.undo)}</p>${code(L('Órdenes', 'Commands'), p.undo_commands)}
-      ${waiting && me.may ? `<form id="rsDecide" data-n="${n}" data-hash="${esc(r.hash)}" data-d="${approve ? 'approve' : 'refuse'}" style="margin-top:14px">${approve ? '' : `<div class="note">${L(...MSG.own_request)}</div>`}
+      ${waiting && me.may ? `<form id="rsDecide" data-n="${n}" data-hash="${esc(r.hash)}" data-d="${approve ? 'approve' : 'refuse'}" style="margin-top:14px">${approve ? '' : `<div class="note">${L(...MSG.own_request)}${me.alone ? ` ${L('Ahora no hay nadie más que pueda. Rechaza esta solicitud y haz una nueva si aún hace falta.', 'Right now nobody else can. Refuse this request and make a new one if it is still needed.')}` : ''}</div>`}
         ${PW()}${state().user.totp ? CODE() : ''}${errorBox}<div class="row">${approve ? `<button class="btn sm" data-rsd="approve">${L('Aprobar la simulación', 'Approve the simulation')}</button>` : ''}<button class="btn ghost sm" data-rsd="refuse">${L('Rechazar', 'Refuse')}</button></div></form>` : ''}`);
   }
   async function decide(f) {

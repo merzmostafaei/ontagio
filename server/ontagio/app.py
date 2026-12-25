@@ -11,7 +11,7 @@ from aiohttp import web
 from psycopg.types.json import Jsonb
 
 from . import auth, cases, features, ingest, rules, signin
-from .db import ago, audit, lock_org, one, rows
+from .db import EVERYBODY, ago, audit, one, rows
 from .web_tools import IP, USER, Ctx, answer, body_of
 
 log = logging.getLogger("ontagio")
@@ -21,6 +21,7 @@ PROXY = web.AppKey("proxy", bool)
 CTX = web.AppKey("ctx", Ctx)
 COOKIE, PENDING, DEVICE = "ontagio_session", "ontagio_pending", "ontagio_device"
 OPEN = ("/api/login", "/api/link/", "/api/forgot")          # without a session
+VIEWER = ("/api/account/", "/api/devices/", "/api/layout", "/api/logout")       # all that a viewer may change: only their own things
 CSP = ("default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data:; "
        "connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
 
@@ -43,10 +44,13 @@ async def guard(request, handler):
         if request.method != "GET" and request.headers.get("X-Ontagio") != "1":
             return answer({"error": "bad_origin"}, status=403)
         if not request.path.startswith(OPEN):
+            await request.read()            # first: a body that arrives slowly must not outlive the session it came with
             async with request.app[CTX].db.door() as con:
                 user = await auth.session_user(con, request.cookies.get(COOKIE))
             if not user:
                 return answer({"error": "signed_out"}, status=401)
+            if user["role"] == "viewer" and request.method != "GET" and not request.path.startswith(VIEWER):
+                return answer({"error": "not_allowed"}, status=403)
             request[USER] = user
     try:
         response = await handler(request)
@@ -136,13 +140,13 @@ def make_app(ctx, *, secure_cookie=False, retention_days=30, background=True):
     @routes.post("/api/tickets/{n:[0-9]{1,9}}")
     async def ticket(request):
         b, u = await body_of(request), request[USER]
-        async with db.tenant(u["org_id"]) as con:
+        async with db.acting(u) as con:
             return answer(await cases.ticket_action(con, u, int(request.match_info["n"]), b))
 
     @routes.post("/api/incidents/{n:[0-9]{1,9}}")
     async def incident(request):
         b, u = await body_of(request), request[USER]
-        async with db.tenant(u["org_id"]) as con:
+        async with db.acting(u) as con:
             return answer(await cases.incident_action(con, u, int(request.match_info["n"]), b))
 
     @routes.post("/api/agents")
@@ -152,7 +156,7 @@ def make_app(ctx, *, secure_cookie=False, retention_days=30, background=True):
         if not name or not platform:
             raise cases.Refused("name_needed")
         token = "ont_" + secrets.token_urlsafe(32)
-        async with db.tenant(u["org_id"]) as con:
+        async with db.acting(u) as con:
             n = (await one(con, "INSERT INTO agents(org_id,name,platform,token) VALUES(%s,%s,%s,%s) RETURNING id",
                            (u["org_id"], name, platform, auth.token_hash(token))))["id"]
             await audit(con, u["org_id"], u["id"], "agent.add", f"agent:{n}", name=name)
@@ -161,8 +165,7 @@ def make_app(ctx, *, secure_cookie=False, retention_days=30, background=True):
     @routes.post("/api/agents/{n:[0-9]{1,9}}/revoke")
     async def revoke(request):
         u, n = request[USER], int(request.match_info["n"])
-        async with db.tenant(u["org_id"]) as con:
-            await lock_org(con, u["org_id"])
+        async with db.acting(u) as con:
             if not (await con.execute("UPDATE agents SET revoked=now() WHERE id=%s AND org_id=%s AND revoked IS NULL", (n, u["org_id"]))).rowcount:
                 raise LookupError
             await audit(con, u["org_id"], u["id"], "agent.revoke", f"agent:{n}")
@@ -177,7 +180,7 @@ def make_app(ctx, *, secure_cookie=False, retention_days=30, background=True):
         name = str(b.get("org", "")).strip()[:100]
         if not name:
             raise cases.Refused("name_needed")
-        async with db.tenant(u["org_id"]) as con:
+        async with db.acting(u) as con:
             await con.execute("UPDATE orgs SET name=%s,dpo=%s WHERE id=%s", (name, str(b.get("dpo", "")).strip()[:200], u["org_id"]))
             await audit(con, u["org_id"], u["id"], "settings.save", "org")
         return answer({})
@@ -187,7 +190,7 @@ def make_app(ctx, *, secure_cookie=False, retention_days=30, background=True):
         b, u = await body_of(request), request[USER]
         if len(json.dumps(b.get("layout"))) > 20000:
             raise cases.Refused("too_big")
-        async with db.tenant(u["org_id"]) as con:
+        async with db.acting(u, EVERYBODY) as con:
             await con.execute("UPDATE users SET layout=%s WHERE org_id=%s AND id=%s", (Jsonb(b.get("layout")), u["org_id"], u["id"]))
         return answer({})
 
@@ -254,10 +257,13 @@ def make_app(ctx, *, secure_cookie=False, retention_days=30, background=True):
 async def tick(ctx, retention_days=30):
     await auth.clean(ctx.db)
     async with ctx.db.door() as con:
-        orgs = [r["id"] for r in await rows(con, "SELECT id FROM orgs WHERE deactivated_at IS NULL")]
+        orgs = [r["id"] for r in await rows(con, "SELECT id FROM orgs")]
     for org in orgs:
-        async with ctx.db.tenant(org) as con:
-            await rules.tick(con, org, retention_days)
+        try:
+            async with ctx.db.tenant(org) as con:
+                await rules.tick(con, org, retention_days)
+        except cases.Refused:               # busy: this company waits for the next round, the others do not
+            log.warning("company %s is busy: its clean-up waits", org)
     await features.tick(ctx)
 
 

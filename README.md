@@ -25,7 +25,7 @@ back a backup without its key: `./run.sh restore FILE --key-lost`, then `new-key
 Data of the first versions (SQLite): put its `server.key` into `server/data/`, then `./run.sh import-sqlite FILE`.
 
 Second step of the sign-in: without a mail account the messages are only saved, in `server/data/mail/` (demo: http://localhost:8090/demo/mail).
-Other local commands: `./run.sh add-staff`, `reset-2fa`, `reset-password`, `check-log`. Settings: `config/ontagio.example.json`.
+Other local commands: `./run.sh add-staff`, `reset-2fa`, `reset-password`, `check-log`, `deactivate-user`, `erase-user`, `deactivate-org`. Settings: `config/ontagio.example.json`.
 Before a commit: `./secrets-check.sh`.
 
 It listens only on this machine. How the parts fit together: `server/ontagio/features.py` and `web/parts/README.md`.

@@ -4,6 +4,7 @@
 # ./run.sh stop       stop everything that this folder started
 # ./run.sh add-user   create a company and its user
 # ./run.sh add-staff | reset-2fa | reset-password | check-log   other local commands
+# ./run.sh deactivate-user | erase-user | deactivate-org   each asks for a typed confirmation
 # ./run.sh backup | restore FILE | import-sqlite FILE | new-key (only if server.key is lost for good)
 # ./run.sh alert-operator backup_failed   e-mail to the operator in the settings
 # ./run.sh test       automatic tests
@@ -17,9 +18,9 @@ PY="$HERE/.venv/bin/python"; cd server
 case "${1:-serve}" in
   serve) exec "$PY" -m ontagio serve ;;
   demo) exec "$PY" -m ontagio serve --demo ;;
-  stop|add-user|add-staff|reset-2fa|reset-password|check-log|backup|new-key) exec "$PY" -m ontagio "$1" ;;
+  stop|add-user|add-staff|reset-2fa|reset-password|check-log|deactivate-user|erase-user|deactivate-org|backup|new-key) exec "$PY" -m ontagio "$1" ;;
   restore|import-sqlite) exec "$PY" -m ontagio "$1" "$FILE" ${3:+"$3"} ;;
   alert-operator) exec "$PY" -m ontagio "$1" "${2:-}" ;;
   test) shift; exec "$PY" tests/run_all.py "$@" ;;
-  *) sed -n '2,9p' ../run.sh; exit 2 ;;
+  *) sed -n '2,10p' ../run.sh; exit 2 ;;
 esac

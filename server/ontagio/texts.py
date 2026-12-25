@@ -22,6 +22,11 @@ MAIL = {
                "Vale 10 minutos y una sola vez. Después entrarás como siempre, con el segundo paso. Si no lo has pedido tú, no hagas nada."),
         "en": ("Change your Ontagio password", "Somebody asked for a new password for your account.\n\nChange it here:\n{link}\n\n"
                "It works for 10 minutes and only once. Afterwards you sign in as always, with the second step. If you did not ask for it, do nothing.")},
+    "invite": {
+        "es": ("Te han dado acceso a Ontagio", "Una persona de tu empresa te ha dado acceso a Ontagio.\n\nElige tu contraseña aquí:\n{link}\n\n"
+               "Vale 24 horas y una sola vez. Si ha caducado, pulsa «He olvidado mi contraseña» en la página de inicio. Si no esperabas este mensaje, no hagas nada."),
+        "en": ("You have been given access to Ontagio", "Somebody in your company gave you access to Ontagio.\n\nChoose your password here:\n{link}\n\n"
+               "It works for 24 hours and only once. If it has expired, press “I forgot my password” on the sign-in page. If you did not expect this message, do nothing.")},
     "new_email": {
         "es": ("Confirma tu nuevo email en Ontagio", "Confirma que quieres usar esta dirección para entrar en Ontagio:\n{link}\n\nVale 10 minutos y una sola vez."),
         "en": ("Confirm your new Ontagio e-mail", "Confirm that you want to use this address to sign in to Ontagio:\n{link}\n\nIt works for 10 minutes and only once.")},

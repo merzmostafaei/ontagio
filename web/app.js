@@ -34,6 +34,8 @@ const ERR = {
   totp_required: ['Tu cuenta necesita la app de autenticación', 'Your account needs the authenticator app'],
   open_incident: ['Este ticket tiene un caso de brecha abierto. Ciérralo primero.', 'This ticket has an open breach case. Finish it first.'],
   bad_aware_at: ['Indica una hora válida, no futura', 'Enter a valid time, not in the future'], reason_needed: ['Escribe el motivo (mínimo 10 letras)', 'Write the reason (10 letters or more)'],
+  busy: ['Ahora hay mucho trabajo y no se ha hecho nada. Prueba en unos segundos.', 'It is busy right now and nothing was done. Try again in a few seconds.'],
+  not_allowed: ['Tu cuenta solo puede mirar', 'Your account can only look'],
   name_needed: ['Falta el nombre', 'The name is missing'], already_breach: ['Este ticket ya tuvo un caso de brecha', 'This ticket already had a breach case'],
 };
 const fail = e => { if (e.message !== 'signed_out') toast(ERR[e.message] ? L(...ERR[e.message]) : L('No se ha podido hacer', 'It could not be done') + `: ${e.message}`); };
@@ -79,8 +81,10 @@ function clock(deadline) {
 }
 const clockEl = c => `<span class="mono" data-deadline="${c.deadline}">${clock(c.deadline)}</span>`;
 // Names come from the server as an e-mail, or as one of these words.
-const WHO = {rules: ['reglas', 'rules'], local: ['comando local', 'local command'], ai: ['IA', 'AI'], unknown: ['desconocido', 'unknown'], 'Deleted user': ['Usuario eliminado', 'Deleted user']};
-const who = n => n ? w(WHO, n) : '—';
+const WHO = {rules: ['reglas', 'rules'], local: ['comando local', 'local command'], ai: ['IA', 'AI'], unknown: ['desconocido', 'unknown']};
+// Somebody whose personal data were erased comes as "deleted-" and the number that the records keep.
+function whoText(n) { const gone = /^deleted-(\d+)$/.exec(n || ''); return !n ? '—' : gone ? L(`Usuario eliminado (${gone[1]})`, `Deleted user (${gone[1]})`) : WHO[n] ? L(...WHO[n]) : n; }
+const who = n => esc(whoText(n));
 const F = (id, label, type = 'text', more = '') => `<div class="field"><label for="${id}">${label}</label><input id="${id}" type="${type}" required ${more}></div>`;
 const PW = () => F('acPw', L('Tu contraseña actual', 'Your current password'), 'password', 'autocomplete="current-password"');
 const CODE = () => F('acCode', L('Código de la app o de recuperación', 'Code from the app or a recovery code'), 'text', 'autocomplete="one-time-code" maxlength="20"');
@@ -379,7 +383,7 @@ function pdf(name, title, blocks) {
 function casePdf(c) {
   const pend = L('PENDIENTE', 'PENDING');
   pdf(`ontagio-${L('caso', 'case')}-${c.number}.pdf`, L(`Borrador de notificación a la AEPD (art. 33 RGPD) · caso #${c.number}`, `Draft notification to the AEPD (GDPR Art. 33) · case #${c.number}`), [
-    [L('Estado', 'State'), c.approved_at ? L(`Aprobado por ${c.approved_by}, ${date(c.approved_at)}`, `Approved by ${c.approved_by}, ${date(c.approved_at)}`) : L('BORRADOR SIN APROBAR', 'DRAFT, NOT APPROVED')],
+    [L('Estado', 'State'), c.approved_at ? L(`Aprobado por ${whoText(c.approved_by)}, ${date(c.approved_at)}`, `Approved by ${whoText(c.approved_by)}, ${date(c.approved_at)}`) : L('BORRADOR SIN APROBAR', 'DRAFT, NOT APPROVED')],
     [L('Responsable', 'Controller'), S.org.name], [L('Contacto DPO', 'DPO contact'), S.org.dpo || pend], [L('Hora de conocimiento', 'Time of awareness'), date(c.aware_at)], [L('Fin del plazo de 72 h', 'End of the 72 h'), date(c.deadline)],
     ...Object.keys(c.fields).map(k => [L(...FIELD[k]), c.fields[k] || pend])]);
 }

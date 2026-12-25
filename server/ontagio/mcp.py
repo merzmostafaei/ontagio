@@ -350,6 +350,8 @@ def setup(app, ctx):
         if request.content_type != "application/json":
             return answer({"error": "json_needed"}, status=415)
         raw, m = await request.clone(client_max_size=MAX_BODY).read(), {}
+        if not await owner(db, request):                        # ended while the body was still arriving
+            return answer({"error": "unauthorized"}, status=401, headers={"WWW-Authenticate": 'Bearer realm="ontagio"'})
         try:
             m = parse(raw)
             if "id" not in m:
@@ -392,7 +394,7 @@ def setup(app, ctx):
     async def revoke(request):
         u, n = request[USER], int(request.match_info["n"])
         may_decide(u)
-        async with db.tenant(u["org_id"]) as con:
+        async with db.acting(u) as con:
             if not (await con.execute("UPDATE mcp_tokens SET revoked=now() WHERE org_id=%s AND id=%s AND revoked IS NULL", (u["org_id"], n))).rowcount:
                 raise LookupError
             await audit(con, u["org_id"], u["id"], "mcp.token_revoke", f"mcp:{n}")

@@ -94,8 +94,12 @@ async def close(con, org_id, ticket_id, number, who, verdict):
 
 
 async def tick(con, org_id, retention_days):
-    """Runs every 30 s for each company: silent agents, quiet L1 tickets, old events."""
+    """Runs every 30 s for each company: old events, silent agents, quiet L1 tickets. For a deactivated company only the first:
+    events hold IP addresses, and nothing else of its records may change any more."""
     await lock_org(con, org_id)
+    await con.execute("DELETE FROM events WHERE org_id=%s AND ts<%s", (org_id, ago(retention_days * 86400)))
+    if not await one(con, "SELECT 1 FROM orgs WHERE id=%s AND deactivated_at IS NULL", (org_id,)):
+        return
     for a in await rows(con, "SELECT * FROM agents WHERE org_id=%s AND revoked IS NULL AND last_seen IS NOT NULL", (org_id,)):
         opened = await one(con, "SELECT id,number FROM tickets WHERE org_id=%s AND dedupe=%s AND stage<>'closed'", (org_id, f"agent_silent:{a['id']}:agent"))
         silent = a["last_seen"] < ago(SILENT_AFTER)
@@ -105,7 +109,6 @@ async def tick(con, org_id, retention_days):
             await close(con, org_id, opened["id"], opened["number"], "rules", "recovered")
     for t in await rows(con, "SELECT id,number FROM tickets WHERE org_id=%s AND stage='L1' AND last_ts<%s", (org_id, ago(QUIET_CLOSE))):
         await close(con, org_id, t["id"], t["number"], "rules", "quiet")
-    await con.execute("DELETE FROM events WHERE org_id=%s AND ts<%s", (org_id, ago(retention_days * 86400)))
 
 
 def score(open_severities, silent, agents):

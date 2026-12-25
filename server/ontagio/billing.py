@@ -19,6 +19,7 @@ from aiohttp import web
 
 from .db import ago, audit, now, one, rows
 from .errors import Refused
+from .signin import locked_user
 from .web_tools import IP, USER, answer, body_of
 
 log = logging.getLogger("ontagio")
@@ -341,6 +342,8 @@ class Billing:
         self.allowed(u)
         paid, n = body.get("result") == "paid", body.get("n")
         async with self.db.door() as con:               # one transaction: a cancellation cannot come between looking and sending
+            if not await locked_user(con, u["id"]):         # deactivated since the session was checked
+                raise Refused("signed_out", 401)
             await _lock(con, u["org_id"])
             c = await self.test_checkout(con, u["org_id"], ref)
             if body.get("result") not in ("paid", "failed") or type(n) is not int or not 0 <= n <= c["n"]:
