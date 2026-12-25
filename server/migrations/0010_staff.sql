@@ -16,6 +16,13 @@ END $$;
 CREATE TRIGGER right_app BEFORE INSERT ON sessions FOR EACH ROW EXECUTE FUNCTION right_app();
 CREATE TRIGGER right_app BEFORE INSERT ON challenges FOR EACH ROW EXECUTE FUNCTION right_app();
 
+-- Until now somebody of the staff could make a key for an AI in the console. Those end here. (The owner is under the row rules too.)
+ALTER TABLE mcp_tokens NO FORCE ROW LEVEL SECURITY;
+ALTER TABLE users NO FORCE ROW LEVEL SECURITY;
+UPDATE mcp_tokens t SET revoked = now() FROM users u WHERE u.id = t.user_id AND u.role IN ('staff','operator','admin') AND t.revoked IS NULL;
+ALTER TABLE users FORCE ROW LEVEL SECURITY;
+ALTER TABLE mcp_tokens FORCE ROW LEVEL SECURITY;
+
 -- Which company a person of the staff may look into. An assignment ends; it is never deleted and never comes back (a new row does).
 -- ended_by NULL: a local command ended it.
 CREATE TABLE staff_assignments(
@@ -106,12 +113,12 @@ GRANT SELECT, INSERT, UPDATE (ended_at, ended_by) ON staff_assignments TO ontagi
 CREATE POLICY one_org ON ticket_comments TO ontagio_app USING (org_id = current_org()) WITH CHECK (org_id = current_org());
 GRANT SELECT ON ticket_comments TO ontagio_app;
 
--- On a ticket the staff can do two things: raise it to a person (L3), or close it in the own name. Whether something is a breach is the
--- company's decision: the staff can neither say so nor close such a ticket.
+-- On a ticket the staff can do two things: raise it to a person (L3), or close it in the own name. Whether something is a risk or a breach is
+-- the company's decision: the staff can neither say so nor close a ticket about which the company has said it.
 CREATE FUNCTION staff_limits() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN
   IF current_user <> 'ontagio_staff' THEN RETURN NEW; END IF;
   IF OLD.stage IN ('L1','L2') AND NEW.stage = 'L3' AND (NEW.verdict, NEW.closed_by, NEW.closed_at) IS NOT DISTINCT FROM (OLD.verdict, OLD.closed_by, OLD.closed_at) THEN RETURN NEW; END IF;
-  IF OLD.stage <> 'closed' AND OLD.verdict <> 'breach' AND NEW.stage = 'closed' AND NEW.verdict IN ('resolved','false_positive')
+  IF OLD.stage <> 'closed' AND OLD.verdict = '' AND NEW.stage = 'closed' AND NEW.verdict IN ('resolved','false_positive')
     AND NEW.closed_by = current_staff() AND NEW.closed_at IS NOT NULL THEN RETURN NEW; END IF;
   RAISE EXCEPTION 'the staff may only raise or close a ticket: %', OLD.number;
 END $$;

@@ -14,7 +14,7 @@ import psycopg
 import pytest
 
 from homes import free_port, home       # noqa: F401
-from ontagio import pg
+from ontagio import config, pg
 
 
 def wait_for(port, p):
@@ -126,6 +126,7 @@ def test_two_programs_one_database(home, monkeypatch):
 def test_as_a_service_it_leaves_the_database_alone(home):
     """What ontagio-staff.service does: wait for the console, and never start or stop PostgreSQL."""
     a, b = free_port(), free_port()
+    before = (home.folder / "settings.local.json").read_text(), (home.folder / "settings.local.json").stat().st_mtime_ns
     staff, console = home.start("serve-staff", "--port", b, "--wait-for-console"), None
     try:
         time.sleep(1.5)
@@ -144,6 +145,7 @@ def test_as_a_service_it_leaves_the_database_alone(home):
         staff.send_signal(signal.SIGTERM)
         staff.wait(15)
         assert home.postmaster() == db                          # and it does not stop what it did not start
+        assert before == ((home.folder / "settings.local.json").read_text(), (home.folder / "settings.local.json").stat().st_mtime_ns)       # its unit may only read them
         home.run("stop")
         assert home.postmaster() is None
     finally:
@@ -168,23 +170,54 @@ def test_the_staff_demo(home):
 
 
 def test_a_new_role_is_added_to_an_older_cluster(home, monkeypatch):
-    """A cluster and settings from before the staff app."""
-    file = home.folder / "settings.local.json"
-    old = json.loads(file.read_text())
-    del old["database"]["staff_password"]
+    """A cluster and settings from before the staff app. An earlier release refuses a settings file with a name that it does not know: after a
+    failed update it must be able to read what this one left behind."""
+    file, secret = home.folder / "settings.local.json", home.folder / "staff.password"
+    old = file.read_text()
     c = home.cluster(monkeypatch).start()
     with c.connect("postgres", pg.SUPER) as con:
         for name, in con.execute("SELECT datname FROM pg_database WHERE datname LIKE 'ontagio%'").fetchall():
             con.execute(f'DROP DATABASE "{name}"')
         con.execute("DROP ROLE ontagio_staff")
     assert c.stop_if_idle()
-    file.write_text(json.dumps(old))
+    secret.unlink()
     c = home.cluster(monkeypatch).start()
     try:
         c.prepare("ontagio_demo_role")
         with c.connect("ontagio_demo_role", pg.STAFF) as con:
             assert con.execute("SELECT count(*) FROM tickets").fetchone() == (0,)
-        assert len(json.loads(file.read_text())["database"]["staff_password"]) > 20 and file.stat().st_mode & 0o077 == 0
+        assert len(secret.read_text().strip()) > 20 and secret.stat().st_mode & 0o777 == 0o600 and secret.read_text().strip() not in file.read_text() + (home.folder / "pg.log").read_text()
+        assert file.read_text() == old
+    finally:
+        assert c.stop_if_idle()
+    # The names that release s02-deletion knows. A new name here means: that release could not start again after a failed update.
+    known = {"port", "super_password", "owner_password", "login_password", "app_password"}
+    assert set(json.loads(old)) == {"database"} and set(json.loads(old)["database"]) == known
+
+
+def test_a_start_writes_only_settings_that_exist(home, monkeypatch):
+    home.cluster(monkeypatch)
+    written, whole = json.loads((home.folder / "settings.local.json").read_text()), config.defaults()
+    assert config.merge(whole, written).keys() == whole.keys() and set(written["database"]) <= set(whole["database"])
+    assert not [k for k in whole["database"] if "staff" in k]
+
+
+@pytest.mark.parametrize("spoilt", [None, "", "wrong password\n", "readable"])
+def test_the_password_of_the_staff_role_heals_itself(home, monkeypatch, spoilt):
+    """Missing, empty, another one than the database has (an older copy of the folder), or readable by others."""
+    file = home.folder / "staff.password"
+    before = file.read_text()
+    if spoilt is None:
+        file.unlink()
+    elif spoilt == "readable":
+        file.chmod(0o644)
+    else:
+        file.write_text(spoilt)
+    c = home.cluster(monkeypatch).start()
+    try:
+        with c.connect("postgres", pg.APP), pytest.raises(psycopg.errors.InsufficientPrivilege), c.connect("postgres", pg.STAFF) as con:
+            con.execute("SELECT * FROM pg_authid")
+        assert file.stat().st_mode & 0o777 == 0o600 and (file.read_text() == before) is False
     finally:
         assert c.stop_if_idle()
 
@@ -202,7 +235,7 @@ def test_stop_never_touches_another_process(home):
 
 
 def test_the_files_are_private(home):
-    for f in ("settings.local.json", "pg.log", "server.key"):
+    for f in ("settings.local.json", "pg.log", "server.key", "staff.password"):
         assert (home.folder / f).stat().st_mode & 0o077 == 0, f
 
 
@@ -271,7 +304,8 @@ def test_a_false_server_on_our_port_never_gets_a_password(home, monkeypatch):
                 return
 
     c = home.cluster(monkeypatch)
-    c.set = {"super_password": "INVENTED", "owner_password": "INVENTED", "login_password": "INVENTED", "app_password": "INVENTED", "staff_password": "INVENTED"}
+    c.set = {"super_password": "INVENTED", "owner_password": "INVENTED", "login_password": "INVENTED", "app_password": "INVENTED"}
+    c.staff_password = "INVENTED"
     with socket.create_server(("127.0.0.1", 0)) as s:
         t = threading.Thread(target=listen, args=(s,), daemon=True)
         t.start()

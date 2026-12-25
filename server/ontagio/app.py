@@ -244,11 +244,6 @@ def make_app(ctx, *, secure_cookie=False, retention_days=30, background=True):
     async def agent_file(request):
         return web.FileResponse(AGENT, headers={"Content-Disposition": "attachment"})
 
-    @routes.get("/static/staff{rest:.*}")
-    async def not_here(request):
-        """The staff app has its own server; nothing of it is shown to customers."""
-        raise LookupError
-
     app.add_routes(routes)
     features.setup(app, ctx)
     app.router.add_static("/static", WEB)

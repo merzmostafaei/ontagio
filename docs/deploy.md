@@ -442,7 +442,7 @@ customers, the data processing agreement must say that Ontagio's staff can look 
 | `update.sh`, `rollback.sh` | It goes along. If only the staff app does not answer afterwards, they say so and the new release stays |
 | `ontagio restore` | First `systemctl stop ontagio`: it stops both |
 | Health check | Five failures in a row restart only the staff app |
-| Settings | None of its own. The password of its database role is written to the settings file at the first start |
+| Settings | None of its own. The password of its database role is in `/var/lib/ontagio/staff.password`. It needs no backup: if the file is missing, the next start of `ontagio` makes a new one |
 | Off again | `systemctl disable --now ontagio-staff`, put the `#` back, `systemctl restart caddy`, delete the DNS record |
 
 ## Caddy facts we rely on

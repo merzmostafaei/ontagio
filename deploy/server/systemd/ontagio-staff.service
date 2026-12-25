@@ -24,8 +24,8 @@ NoNewPrivileges=yes
 CapabilityBoundingSet=
 AmbientCapabilities=
 ProtectSystem=strict
-# The settings folder too: the password of its database role is written there the first time.
-ReadWritePaths=/var/lib/ontagio /etc/ontagio
+# It only reads the settings, so not /etc/ontagio.
+ReadWritePaths=/var/lib/ontagio
 ProtectHome=yes
 PrivateTmp=yes
 PrivateDevices=yes

@@ -312,7 +312,8 @@ async def owner(db, request):
         return None
     async with db.door() as con:
         t = await one(con, "SELECT t.id,t.org_id,t.last_used FROM mcp_tokens t JOIN users u ON u.id=t.user_id JOIN orgs o ON o.id=t.org_id WHERE t.token=%s "
-                      "AND t.revoked IS NULL AND t.expires>now() AND u.deactivated_at IS NULL AND o.deactivated_at IS NULL", (auth.token_hash(found.group(1)),))
+                      "AND t.revoked IS NULL AND t.expires>now() AND u.deactivated_at IS NULL AND o.deactivated_at IS NULL "
+                      "AND NOT u.role=ANY(%s)", (auth.token_hash(found.group(1)), list(auth.STAFF)))           # the staff has its own app, and no keys
         if t and (not t["last_used"] or t["last_used"] < ago(60)):
             await con.execute("UPDATE mcp_tokens SET last_used=now() WHERE id=%s", (t["id"],))
     return t

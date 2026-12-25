@@ -24,7 +24,7 @@ from here on the tags are `s01-postgresql`, `s02-deletion`, ...
 | Task | Content | Done when these pass | State |
 |---|---|---|---|
 | S1 | PostgreSQL instead of SQLite; private cluster; migrations; forced RLS; backup and restore; import from SQLite; `run.sh stop` | all old tests on PostgreSQL; app and sign-in roles are not owner/superuser/BYPASSRLS; no company set = no rows; a connection given back keeps no company; one company cannot read or change another's rows by SQL; audit, sign-in log and case history refuse UPDATE/DELETE/TRUNCATE; applied migration files cannot change; real restore gives equal counts and content; import from both old SQLite versions gives equal counts and keeps the file; Ctrl+C and `stop` leave no process | done, `s01-postgresql`. Sent back twice after security reviews (10 and 4 corrections) |
-| S2 | Deactivate instead of delete; erase personal data | schema test: every foreign key RESTRICT; no DELETE right on orgs, users, tickets, incidents; tickets, cases, audit stay after deactivation and erasure; cannot sign in; sessions, devices, codes, 2FA secrets gone; last active admin refused; same e-mail registers again as a new user without the old data | built; sent back after the security review (7 corrections), branch `s02-deletion` |
+| S2 | Deactivate instead of delete; erase personal data | schema test: every foreign key RESTRICT; no DELETE right on orgs, users, tickets, incidents; tickets, cases, audit stay after deactivation and erasure; cannot sign in; sessions, devices, codes, 2FA secrets gone; last active admin refused; same e-mail registers again as a new user without the old data | done, `s02-deletion`. Sent back twice after security reviews (7 and 3 corrections); the last ones were checked by the lead only: include in the final review |
 | S3 | Two-step sign-in | built before this order (tag `stage-2`, 32 tests); verify on PostgreSQL, review by another worker | done, `s03-signin`: verified on PostgreSQL and reviewed together with S1 |
 | S4 | Telegram and e-mail alerts | the message has only ticket ID, severity, generic title, time left; no IP, name, host or log text can appear; fake receivers only; repeated and failed sends limited | done, `s04-alerts`. Only stand-ins, no real mail server or Telegram |
 | S5 | AI triage (Claude API) | off by default; only listed fields leave; cap stops spending before the call; every error falls back to rules; no path from AI to breach, approval or L3 closing; prompt injection in fields changes nothing; fake API only | done, `s05-triage`. The real API was never called |
@@ -32,7 +32,7 @@ from here on the tags are `s01-postgresql`, `s02-deletion`, ...
 | S7 | Wazuh intake adapter | sample alerts become the right events; unknown and broken alerts are counted, not sent; no raw text leaves; Docker files checked by `docker compose config`, not run | done, `s07-wazuh`. Wazuh itself never run |
 | S8 | WireGuard templates and docs | templates parse; no real key in them; nothing on this laptop's network changes | done, `s08-wireguard`. Never run on a real machine. S12 must add the proxy listener for it |
 | S9 | Response console, dry-run | no code path runs a command; approval by a second step; every request, approval and refusal logged | done, `s09-response`. Simulation only |
-| S10 | Staff app: roles, least privilege | separate app and cookie; each role sees only what it may; access tests between companies; customers refused, staff refused in the customer console | waits for S2 |
+| S10 | Staff app: roles, least privilege | separate app and cookie; each role sees only what it may; access tests between companies; customers refused, staff refused in the customer console | done, `s10-staff-app`. Sent back once after the security review (7 corrections). 668 passed, 1 skipped, 86 browser checks on main; an update and the way back were rehearsed with the real programs |
 | S11 | Payments, mock provider | prices in the settings; signed test webhooks, replay refused; plan changes only from a verified event; no real provider call | done, `s11-payments`. Mock only, off by default. Sent back twice after security reviews (5 and 5 corrections); the last ones were checked by the lead only: include in the final review |
 | S12 | Security, secrets, dependency review; browser check ES and EN; deployment files, `docs/deploy.md` | review findings fixed or listed; all checks pass; deployment files checked without running them here | S12a and S12b (`s12b-deploy`) merged; the final reviews come last |
 
@@ -47,6 +47,31 @@ Handed on to later tasks:
 
 - S10: warn the staff about `mismatch`, `unknown_checkout` and `second_payment` of S11.
 - S12: full licence texts in `web/vendor/LICENSES.txt`.
+
+### To resume (2026-12-25, 16:10)
+
+Pushed to GitHub (private): main with S10 and 14 tags, branches `s10-staff`, `s12c-fixes` (a7d846e). Rule of the owner: every finished part is committed, checked for secrets and pushed at once;
+unfinished work only on its own branch; never by force.
+
+1. S12c (`s12c-fixes`): the four corrections are done; the second review sent it back for two more (memory of waiting agent messages; one place in the line per person). Then join main, read the diff,
+   all tests, merge, tag `s12c-fixes-done`, push.
+2. S12d (`s12d-licences`): licence texts, committed; merge together with S12c. Open: nobody knows where `web/world.json` comes from.
+3. S12: last independent look at the whole; all tests, browser check and secrets check on main.
+4. `docs/report.md` in simple Persian, shown to the owner; remove clean worktrees; nothing left running.
+
+### After S10 is committed: corrections from the last review of S2 (branch `s12c-fixes`)
+
+They touch `db.py`, `app.py`, `signin.py` and `people.py`, which S10 is editing, so they wait. Proofs: the reviewer's `test_round3.py`.
+
+1. **MEDIUM.** Somebody who floods Ontagio with big messages from an agent key cannot be deactivated from the console: 12 of 12 tries in 40 s got "busy".
+   `/ingest` gets its own turn (one per company, taken before the others); a big message is stored in parts of about 100 events, and `revoked` is checked in each;
+   a deactivation waits longer for the lock (about 8 s) than an invitation. Test: it succeeds within a few seconds during the flood, also from the staff app.
+2. **LOW.** "No, it's not me" can lose its ticket when the company is busy. Answer first; raise the ticket in the background and try again for some minutes. The same for `_guessing()`.
+3. **LOW.** "Busy, nothing was done" is not true for an app or recovery code: it is already used up. Ask for the company's turn once before `confirmed()`, and correct the text.
+
+4. **LOW**, from the last review of S11 (money, plan and rights were found sound): the payment history can call the payment that counted "late, no effect", when messages arrive in the order
+   t3, t1, ended t2. `state()` in `billing.py`: show "old" only while a newer applied message still makes it so. Test with this example; `test_random_stories` must compare "old" itself.
+   Before a real provider: load only the newest part of the history.
 
 Rules for every task: own ports and own PostgreSQL test cluster; a time limit on every test run; what a run starts, it stops, also after a failure;
 browser checks one at a time (shared lock); no test is skipped or weakened. Migration numbers: S1 0001, S2 0002, S4 0004, S5 0005, S6 0006, S9 0009, S10 0010, S11 0011.

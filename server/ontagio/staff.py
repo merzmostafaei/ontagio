@@ -21,7 +21,8 @@ from .errors import Refused
 from .web_tools import IP, USER, answer, body_of
 
 COOKIE, PENDING = "ontagio_staff_session", "ontagio_staff_pending"
-FILES = ("staff.js", "words.js", "app.css", "vendor/space-grotesk-latin-wght-normal.woff2", "vendor/jetbrains-mono-latin-wght-normal.woff2")
+OWN = WEB.parent / "web-staff"          # not inside web/: the console gives out everything in there
+FILES = ("words.js", "app.css", "vendor/space-grotesk-latin-wght-normal.woff2", "vendor/jetbrains-mono-latin-wght-normal.woff2")
 DAYS = 90               # how far back the notices for the admin go
 AEPD = timedelta(seconds=cases.AEPD_SECONDS)
 SILENT = "a.revoked IS NULL AND a.last_seen<%s"
@@ -88,7 +89,6 @@ def who(column):
 
 
 async def company(con, org, role):
-    o = await one(con, "SELECT id,name FROM orgs WHERE id=%s", (org,))
     tickets = await rows(con, "SELECT t.id,t.number,t.rule,t.severity,t.stage,t.verdict,t.count,t.first_ts,t.last_ts,t.data,t.closed_at,COALESCE(a.name,'Ontagio') AS agent,"
                          f"CASE WHEN t.stage<>'closed' THEN '' WHEN t.closed_by IS NULL THEN 'rules' ELSE {who('t.closed_by')} END AS closed_by "
                          "FROM tickets t LEFT JOIN agents a ON a.org_id=t.org_id AND a.id=t.agent_id WHERE t.org_id=%s ORDER BY t.stage='closed',t.last_ts DESC LIMIT 200", (org,))
@@ -106,6 +106,9 @@ async def company(con, org, role):
         breaches = [i | {"deadline": i["aware_at"] + AEPD, "fields": {k: i["fields"].get(k, "") for k in cases.FIELDS}} for i in await rows(
             con, "SELECT i.number,i.status,i.aware_at,i.fields,i.approved_at,i.notified_at,i.dismiss_reason,t.number AS ticket,t.rule FROM incidents i "
             "JOIN tickets t ON t.org_id=i.org_id AND t.id=i.ticket_id WHERE i.org_id=%s ORDER BY i.number DESC LIMIT 100", (org,))]
+    # Asked last: if the access ended while we read, the lists above are not complete.
+    if not (o := await one(con, "SELECT id,name FROM orgs WHERE id=%s", (org,))):
+        raise LookupError
     return o | {"tickets": tickets, "agents": agents, "events": events, "cases": breaches}
 
 
@@ -134,8 +137,8 @@ async def ticket_action(con, me, org, number, body):
         await con.execute("UPDATE tickets SET stage='L3' WHERE org_id=%s AND id=%s", (org, t["id"]))
         await audit(con, org, me["id"], "ticket.escalate", target)
         return {}
-    if t["verdict"] == "breach":            # the company said so, and only the company can finish it
-        raise Refused("is_breach", 403)
+    if t["verdict"]:                # the company said breach or risk, and only the company can finish it
+        raise Refused("is_breach" if t["verdict"] == "breach" else "is_risk", 403)
     await rules.close(con, org, t["id"], number, me["id"], action)
     return {}
 
@@ -224,8 +227,10 @@ def make_app(ctx, *, secure_cookie=False, letters=None):
     async def members(request):
         me, org = admin(request), number(request)
         async with db.looking(me, org, "people", "admin") as con:
-            out = await one(con, "SELECT id,slug,name,deactivated_at,slug=%s AS ontagio FROM orgs WHERE id=%s", (people.STAFF_ORG, org))
-            out["people"] = await rows(con, "SELECT id,email,name,role,created,joined_at,deactivated_at,erased_at FROM users WHERE org_id=%s ORDER BY deactivated_at IS NOT NULL,id LIMIT 500", (org,))
+            found = await rows(con, "SELECT id,email,name,role,created,joined_at,deactivated_at,erased_at FROM users WHERE org_id=%s ORDER BY deactivated_at IS NOT NULL,id LIMIT 500", (org,))
+            if not (out := await one(con, "SELECT id,slug,name,deactivated_at,slug=%s AS ontagio FROM orgs WHERE id=%s", (people.STAFF_ORG, org))):
+                raise LookupError           # as in company()
+            out["people"] = found
         async with db.door() as con:
             left = await people.cases_left(con, org)
         out["cases_left"] = {"n": left["n"], "deadline": left["aware_at"] and left["aware_at"] + AEPD}
@@ -276,13 +281,14 @@ def make_app(ctx, *, secure_cookie=False, letters=None):
     # --- the page: these files and no others
     @routes.get("/")
     async def index(request):
-        return web.FileResponse(WEB / "staff.html")
+        return web.FileResponse(OWN / "staff.html")
 
     @routes.get("/static/{file:.+}")
     async def static(request):
-        if request.match_info["file"] not in FILES:
+        file = request.match_info["file"]
+        if file != "staff.js" and file not in FILES:
             raise LookupError
-        return web.FileResponse(WEB / request.match_info["file"])
+        return web.FileResponse((OWN if file == "staff.js" else WEB) / file)
 
     @routes.get("/healthz")
     async def health(request):

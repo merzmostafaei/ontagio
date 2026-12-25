@@ -7,7 +7,7 @@ from datetime import timedelta
 import psycopg
 import pytest
 
-from ontagio import auth, cases, people, pg, signin
+from ontagio import auth, cases, people, pg, signin, staff
 from ontagio.__main__ import add_user
 from ontagio.db import audit, lock_org, one, rows
 from test_people import MARTA, Crew
@@ -155,6 +155,19 @@ async def test_only_its_own_files_and_a_strict_page(w):
         assert (await staff.get("/static/" + f)).status == 404, f
     for f in ("staff.js", "staff.html", "%73taff.js", "./staff.js", "vendor/../staff.js", "parts/%2e%2e/staff.js"):
         assert (await console.get("/static/" + f)).status == 404, f
+    # The test client tidies a path before it sends it, an attacker does not.
+    async def raw(server, path):
+        r, out = await asyncio.open_connection("127.0.0.1", server.port)
+        out.write(f"GET {path} HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n".encode())
+        found = await asyncio.wait_for(r.read(), 10)
+        out.close()
+        return int(found.split()[1]), b"web-staff" in found or b"RULE, KIND" in found or b"staff.js" in found
+    assert (await raw(w.server, "/static/./words.js"))[0] == (await raw(w.staff_server, "/static/staff.js"))[0] == 200
+    up = ("", "./", "x/../", "x%2f..%2f", "/", "%2f", "parts%2f../", "../web-staff/", "%2e%2e/web-staff/", "..%2fweb-staff%2f", "x/../../web-staff/", "%2e%2e%2f%2e%2e%2fweb-staff/")
+    for path in [f"/static/{u}{f}" for u in up for f in ("staff.js", "staff.html")] + ["/web-staff/staff.js", "/static/../web-staff/staff.js", "//web-staff/staff.js"]:
+        status, shown = await raw(w.server, path)
+        assert status in (403, 404) and not shown, path
+    assert not list((pg.MIGRATIONS.parents[1] / "web").rglob("staff.*"))
     assert (await console.get("/static/words.js")).status == 200 and (await staff.get("/healthz")).status == 200
 
 
@@ -255,6 +268,37 @@ async def test_staff_accounts_can_do_little_with_themselves(w):
     s, r = await w.post(c, "account/recovery", **w.proof(OP))
     assert s == 200 and len(r["recovery"]) == 10
     assert (await w.post(c, "account/password", **w.proof(OP, new="another long password")))[0] == 200 and w.n("devices") == 0
+
+
+async def test_an_old_key_for_an_ai_ends(w):
+    """In the console somebody of the staff could once make one."""
+    w.ai = "ontmcp_" + "a" * 43
+    w.con.execute("INSERT INTO mcp_tokens(org_id,user_id,name,token,expires) VALUES(1,%s,'x',%s,now()+interval '9 days')", (w.id[MARTA], auth.token_hash(w.ai)))
+    c = await w.browser()
+    assert await w.mcp(c) == 200
+    for role in ("staff", "operator", "admin"):
+        w.con.execute("UPDATE users SET role=%s WHERE email=%s", (role, MARTA))
+        assert await w.mcp(c) == 401
+
+
+def test_the_migration_revokes_them(cluster, tmp_path):
+    name = "ontagio_test_staff_keys"
+    cluster.create_database(name)
+    files = sorted(pg.MIGRATIONS.glob("*.sql"))
+    for f in files:
+        if f.name < "0010":
+            (tmp_path / f.name).write_text(f.read_text())
+    with cluster.connect(name, pg.OWNER) as con, cluster.connect(name, pg.SUPER) as boss:
+        pg.migrate(con, tmp_path)
+        boss.execute("INSERT INTO orgs(slug,name) VALUES('x','X')")
+        for i, role in enumerate(("customer", "viewer", "staff", "operator", "admin"), 1):
+            boss.execute("INSERT INTO users(org_id,email,name,pw,role) VALUES(1,%s,'X','hash',%s)", (f"{role}@x.test", role))
+            boss.execute("INSERT INTO mcp_tokens(org_id,user_id,name,token,expires) VALUES(1,%s,'x',%s,now()+interval '9 days')", (i, role))
+        for f in files:
+            (tmp_path / f.name).write_text(f.read_text())
+        pg.migrate(con, tmp_path)
+        assert boss.execute("SELECT token FROM mcp_tokens WHERE revoked IS NULL ORDER BY id").fetchall() == [("customer",), ("viewer",)]
+        assert boss.execute("SELECT count(*) FROM pg_class WHERE relname IN ('users','mcp_tokens') AND relforcerowsecurity").fetchone() == (2,)
 
 
 # --- what the database itself allows
@@ -439,11 +483,31 @@ async def test_tickets(w):
     assert w.con.execute("SELECT stage FROM tickets WHERE org_id=2 AND number=1").fetchone() == ("L1",)
     t = next(t for t in (await w.get(c, "companies/1"))[1]["tickets"] if t["number"] == 1)
     assert [x["text"] for x in t["comments"]] == [text, "after the end"] and t["closed_by"] == t["comments"][0]["by"] == L1
+    # and the company can still say that it was a breach
+    marta = await w.person(MARTA)
+    assert (await w.post(marta, "tickets/1", action="breach", aware_at=time.time() - 60))[0] == 200
+    t = next(t for t in (await w.get(c, "companies/1"))[1]["tickets"] if t["number"] == 1)
+    assert (t["stage"], t["verdict"], t["closed_by"]) == ("closed", "breach", L1)
     # the customer reads it, from "Ontagio"; the other company does not
     s = await w.state(await w.person(MARTA))
     t = next(t for t in s["tickets"] if t["number"] == 1)
     assert t["comments"][0]["text"] == text and t["closed_by"] == "Ontagio" and "staff.test" not in str(s)
     assert "4444" not in str(await w.state(await w.person("b@two.test")))
+
+
+@pytest.mark.parametrize("verdict,code", [("risk", "is_risk"), ("breach", "is_breach")])
+async def test_what_the_company_said_stays(w, verdict, code):
+    """The staff may still comment and raise it, not close it: then the company would lose its own decision."""
+    c, marta = await w.at_work(L1), await w.person(MARTA)
+    assert (await w.post(marta, "tickets/1", action=verdict, aware_at=time.time() - 60))[0] == 200
+    for action in ("resolved", "false_positive"):
+        assert await w.post(c, "companies/1/tickets/1", action=action) == (403, {"error": code})
+        with pytest.raises(psycopg.errors.RaiseException, match="may only raise or close"):
+            await w.sql(L1, 1, "UPDATE tickets SET stage='closed',verdict=%s,closed_by=%s,closed_at=now() WHERE number=1", action, w.id[L1])
+    assert (await w.post(c, "companies/1/tickets/1", action="comment", text="call us"))[0] == 200
+    assert (await w.post(c, "companies/1/tickets/1", action="escalate"))[0] == (200 if verdict == "risk" else 400)
+    assert w.con.execute("SELECT stage,verdict FROM tickets WHERE org_id=1 AND number=1").fetchone() == ("L3", verdict)
+    assert (await w.post(marta, "tickets/1", action="resolved"))[0] == (200 if verdict == "risk" else 400)          # a breach has an open case
 
 
 # --- something changes while a request waits
@@ -661,6 +725,48 @@ async def test_a_wait_has_an_end(w, monkeypatch):
         await lock_org(con, 1)
         assert await w.post(c, "companies/1/tickets/1", action="escalate") == (503, {"error": "busy"})
     assert (await w.post(c, "companies/1/tickets/1", action="escalate"))[0] == 200
+
+
+async def test_without_the_right_there_is_no_wait(w):
+    """Somebody without an assignment learns nothing from a busy company, not even that it is busy, and takes nobody's place."""
+    c, admin, op = await w.at_work(L1), await w.at_work(ADMIN), await w.at_work(OP)
+    async with w.db.door() as con:
+        await lock_org(con, 2)
+        began = time.monotonic()
+        rs = await asyncio.gather(*(w.post(x, f"companies/{n}/tickets/1", action="escalate") for x in (c, admin) for n in (2, 999) for _ in range(4)))
+        assert rs == [(404, {"error": "not_found"})] * 16 and time.monotonic() - began < 1.5 and not w.inner.changing.used
+        assert (await w.post(op, "companies/1/tickets/1", action="escalate"))[0] == 200
+
+
+async def test_three_busy_companies_hold_up_a_fourth_only_shortly(w):
+    op = await w.at_work(OP)
+    third, fourth = [r[0] for r in w.con.execute("INSERT INTO orgs(slug,name) VALUES('three','Three'),('four','Four') RETURNING id").fetchall()]
+    for n in (third, fourth):
+        w.con.execute("INSERT INTO tickets(org_id,number,rule,dedupe,severity,stage,count,first_ts,last_ts,data) VALUES(%s,1,'r','d','low','L1',1,now(),now(),'{}')", (n,))
+    async with w.db.door() as con:
+        for org in (1, 2, third):
+            await lock_org(con, org)
+        jobs = [asyncio.create_task(w.post(op, f"companies/{org}/tickets/1", action="comment", text="x")) for org in (1, 2, third)]
+        await asyncio.sleep(.3)
+        began = time.monotonic()
+        assert (await w.post(op, f"companies/{fourth}/tickets/1", action="comment", text="x"))[0] == 200 and time.monotonic() - began < 4
+        assert [(await j)[0] for j in jobs] == [503] * 3
+
+
+@pytest.mark.parametrize("part", ["company", "people"])
+async def test_the_access_ends_while_a_page_is_read(w, monkeypatch, part):
+    """Not a 500, no half page, and no line in the log about an opening that did not happen."""
+    email, path = (L1, "companies/1") if part == "company" else (ADMIN, "admin/companies/1")
+    c, real, before = await w.at_work(email), staff.rows, len(w.lines(1))
+
+    async def slow(con, sql, args=()):
+        if "FROM tickets t" in sql or "joined_at" in sql:
+            w.con.execute("UPDATE staff_assignments SET ended_at=now() WHERE ended_at IS NULL")
+            if part == "people":
+                w.con.execute("UPDATE users SET role='staff' WHERE email=%s", (ADMIN,))
+        return await real(con, sql, args)
+    monkeypatch.setattr(staff, "rows", slow)
+    assert await w.get(c, path) == (404, {"error": "not_found"}) and len(w.lines(1)) == before
 
 
 async def test_guessing_a_colleagues_codes_raises_a_ticket(w):

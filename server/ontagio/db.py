@@ -208,6 +208,11 @@ class StaffDB(DB):
             raise Refused("not_allowed", 403)
         return role
 
+    async def _may_change(self, con, org_id, roles):
+        await self.role(con, *roles)
+        if not await one(con, "SELECT 1 FROM staff_companies() c WHERE c=%s", (org_id,)):
+            raise LookupError
+
     @contextlib.asynccontextmanager
     async def looking(self, me, org_id, what, *roles):
         """EVERY opening of a company's data goes through here: it is written in that company's log in the same transaction, one line per
@@ -223,10 +228,13 @@ class StaffDB(DB):
             yield con
 
     @contextlib.asynccontextmanager
-    async def acting_for(self, me, org_id, *roles, seconds=5):
+    async def acting_for(self, me, org_id, *roles, seconds=2):
         """EVERY change that a person of the staff makes in a company's data goes through here (tests/test_staff.py checks it). Like acting(),
         with two locks: the company's, which an ended assignment and a closed company take too, and then a shared one of Ontagio's own,
-        which the deactivation of a colleague takes alone. Only then the database is asked again what this person may do."""
+        which the deactivation of a colleague takes alone. Only then the database is asked again what this person may do. It is asked before
+        too: whoever has no right gets the answer at once, and takes no place in the line of that company. The wait is short, because three busy companies hold all places of `changes`."""
+        async with self.staff(me, org_id) as con:
+            await self._may_change(con, org_id, roles)
         async with self.changing.take(int(org_id)), self.changes.take(None), self.staff(me, org_id) as con:
             await con.execute("SELECT set_config('lock_timeout',%s,true)", (f"{int(seconds * 1000)}ms",))
             try:
@@ -235,9 +243,7 @@ class StaffDB(DB):
             except LockNotAvailable:
                 raise Refused("busy", 503) from None
             await con.execute("SET LOCAL lock_timeout TO DEFAULT")
-            await self.role(con, *roles)
-            if not await one(con, "SELECT 1 FROM staff_companies() c WHERE c=%s", (org_id,)):
-                raise LookupError
+            await self._may_change(con, org_id, roles)
             yield con
 
 

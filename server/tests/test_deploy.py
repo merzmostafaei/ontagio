@@ -167,7 +167,8 @@ def test_the_unit_of_the_staff_app():
     u, s, console = unit("ontagio-staff.service")["Unit"], unit("ontagio-staff.service")["Service"], unit("ontagio.service")["Service"]
     assert u["After"] == u["PartOf"] == unit("ontagio-staff.service")["Install"]["WantedBy"] == "ontagio.service"
     assert s["ExecStart"].endswith("-m ontagio serve-staff --behind-https --port 8091 --wait-for-console") and "ExecStop" not in s
-    own = {"ExecStart", "ExecStop", "TimeoutStopSec", "OOMPolicy"}
+    assert s["ReadWritePaths"] == "/var/lib/ontagio"
+    own = {"ExecStart", "ExecStop", "TimeoutStopSec", "OOMPolicy", "ReadWritePaths"}
     assert {k: v for k, v in s.items() if k not in own} == {k: v for k, v in console.items() if k not in own}
 
 

@@ -22,7 +22,7 @@ from . import config
 
 MIGRATIONS = Path(__file__).resolve().parents[1] / "migrations"
 SUPER, OWNER, LOGIN, APP, STAFF = "ontagio_super", "ontagio_owner", "ontagio_login", "ontagio_app", "ontagio_staff"
-PASSWORD = {SUPER: "super_password", OWNER: "owner_password", LOGIN: "login_password", APP: "app_password", STAFF: "staff_password"}
+PASSWORD = {SUPER: "super_password", OWNER: "owner_password", LOGIN: "login_password", APP: "app_password"}          # in the settings file; for STAFF see roles()
 REAL, DEMO = "ontagio", "ontagio_demo"
 PORTS = range(5544, 5600)
 
@@ -52,7 +52,7 @@ class Cluster:
         """fast: for the tests only; does not wait for the disk."""
         self.folder, self.data, self.log = Path(folder), Path(folder) / "pg", Path(folder) / "pg.log"
         self.fast = fast
-        self.set, self.keeper = config.load()["database"], None
+        self.set, self.keeper, self.staff_password = config.load()["database"], None, ""
 
     # --- programs
     def program(self, name):
@@ -97,18 +97,23 @@ class Cluster:
             time.sleep(.5)
 
     def roles(self):
-        """A role, or its password in the settings, is missing only at the first start, or when a new version brings a new one."""
+        """The caller holds lock(). The password of the staff's role has a file of its own: an earlier release refuses a settings file with
+        a name that it does not know, and could not start again after a failed update. If the file is missing, it is simply made again."""
+        file = self.folder / "staff.password"
+        if not file.exists() or file.stat().st_mode & 0o077 or not file.read_text(encoding="utf-8").strip():
+            part = file.with_name("staff.password.part")
+            part.unlink(missing_ok=True)
+            with os.fdopen(os.open(part, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w", encoding="utf-8") as f:
+                f.write(secrets.token_urlsafe(24) + "\n")
+            part.replace(file)
+        self.staff_password = file.read_text(encoding="utf-8").strip()
         with self.connect("postgres", SUPER) as con:
             there = {r[0] for r in con.execute("SELECT rolname FROM pg_roles")}
-            for role, key in PASSWORD.items():
-                fresh = not self.set[key]
-                if role in there and not fresh:
+            for role in (OWNER, LOGIN, APP, STAFF):
+                if role in there and role != STAFF:
                     continue
-                if fresh:
-                    self.set = self.set | {key: secrets.token_urlsafe(24)}
-                    config.save_group("database", self.set)
                 con.execute(sql.SQL("{} ROLE {} LOGIN NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE NOREPLICATION NOINHERIT PASSWORD {}").format(
-                    sql.SQL("ALTER" if role in there else "CREATE"), sql.Identifier(role), sql.Literal(self.set[key])))
+                    sql.SQL("ALTER" if role in there else "CREATE"), sql.Identifier(role), sql.Literal(self.password(role))))
 
     def start(self):
         """Starts it if nobody else did. The keeper connection tells other Ontagio programs that it is in use."""
@@ -182,8 +187,11 @@ class Cluster:
             return True
 
     # --- databases
+    def password(self, role):
+        return self.staff_password if role == STAFF else self.set[PASSWORD[role]]
+
     def args(self, database, role):
-        return {"host": "127.0.0.1", "port": self.set["port"], "dbname": database, "user": role, "password": self.set[PASSWORD[role]], "application_name": "ontagio",
+        return {"host": "127.0.0.1", "port": self.set["port"], "dbname": database, "user": role, "password": self.password(role), "application_name": "ontagio",
                 "require_auth": "scram-sha-256"}           # another program on our port must not be handed the password
 
     def connect(self, database, role):

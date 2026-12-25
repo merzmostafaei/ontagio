@@ -170,6 +170,49 @@ async def test_breach_case(env):
     assert [h["action"] for h in case["history"]] == ["open", "save", "approve", "save", "approve", "notified"] and case["history"][0]["by"] == "a@one.test"
 
 
+@pytest.mark.parametrize("closed_by", ["person", "rules"])
+@pytest.mark.parametrize("end", ["notified", "dismiss"])
+async def test_a_closed_ticket_can_still_be_a_breach(env, root, closed_by, end):
+    """Closing says nothing about personal data. The ticket stays closed, also because a newer one of the same kind may be open."""
+    _, client = env
+    c = await client("a@one.test")
+    a = await new_agent(c)
+    await send(c, a["token"], [ev(1, "port.new", port=4444)])
+
+    async def do(path, **b):
+        r = await c.post("/api/" + path, json=b, headers=H)
+        return r.status, (await r.json()).get("error")
+    if closed_by == "person":
+        assert (await do("tickets/1", action="false_positive"))[0] == 200
+    else:
+        root.execute("UPDATE tickets SET stage='closed',verdict='quiet',closed_at=now()")
+    await send(c, a["token"], [ev(2, "port.new", port=4444)])
+    before = {t["number"]: t for t in (await state(c))["tickets"]}
+    assert before[1]["stage"] == "closed" and before[2]["stage"] != "closed"
+    assert await do("tickets/1", action="breach", aware_at=time.time() + 9999) == (400, "bad_aware_at") and await do("tickets/1", action="breach") == (400, "bad_aware_at")
+    for other in ("resolved", "risk", "escalate", None):
+        assert await do("tickets/1", action=other) == (400, "ticket_closed")
+    aware = int(time.time()) - 71 * 3600
+    root.execute("UPDATE users SET role='viewer' WHERE email='a@one.test'")
+    assert await do("tickets/1", action="breach", aware_at=aware) == (403, "not_allowed")
+    root.execute("UPDATE users SET role='customer' WHERE email='a@one.test'")
+    assert (await do("tickets/1", action="breach", aware_at=aware))[0] == 200 and await do("tickets/1", action="breach", aware_at=aware) == (400, "already_breach")
+    s = await state(c)
+    t = next(t for t in s["tickets"] if t["number"] == 1)
+    assert (t["stage"], t["verdict"], t["incident"]) == ("closed", "breach", 1) and (t["closed_by"], t["closed_at"]) == (before[1]["closed_by"], before[1]["closed_at"])
+    assert root.execute("SELECT details->>'closed_as' FROM audit WHERE action='incident.open'").fetchone() == (before[1]["verdict"],)
+    assert s["incidents"][0]["deadline"] == aware + 72 * 3600 and await do("tickets/1", action="resolved") == (400, "ticket_closed")
+    assert (await do("incidents/1", action="save", fields={"nature": "x"}))[0] == 200
+    if end == "notified":
+        assert (await do("incidents/1", action="approve"))[0] == (await do("incidents/1", action="notified"))[0] == 200
+    else:
+        assert (await do("incidents/1", action="dismiss", reason="It was our own test."))[0] == 200
+    s = await state(c)
+    t = next(t for t in s["tickets"] if t["number"] == 1)
+    assert (t["stage"], t["verdict"], t["closed_by"]) == ("closed", "breach" if end == "notified" else "risk", before[1]["closed_by"])
+    assert s["incidents"][0]["status"] == ("notified" if end == "notified" else "dismissed") and next(t for t in s["tickets"] if t["number"] == 2)["stage"] != "closed"
+
+
 async def test_dismissing_needs_a_reason(env):
     _, client = env
     c = await client("a@one.test")

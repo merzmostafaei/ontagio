@@ -1,4 +1,4 @@
-// The app of Ontagio's own staff. Its server is server/ontagio/staff.py; the customer's console does not serve this file.
+// The app of Ontagio's own staff. Its server is server/ontagio/staff.py; the customer's console serves only the folder web/. words.js and the styles come from there.
 import {RULE, KIND, SEV, VERDICT, AGENT, CASE, FIELD} from './words.js';
 
 const $ = (s, r = document) => r.querySelector(s), $$ = (s, r = document) => [...r.querySelectorAll(s)];
@@ -29,6 +29,7 @@ const ERR = {
   not_allowed: ['Tu función no permite esto', 'Your role does not allow this'], not_found: ['No existe, o ya no tienes acceso', 'It does not exist, or you no longer have access'],
   text_needed: ['Escribe un comentario', 'Write a comment'], too_big: ['Demasiado largo', 'Too long'], ticket_closed: ['Este ticket ya está cerrado', 'This ticket is already closed'], already_l3: ['Ya está en L3', 'It is already in L3'],
   is_breach: ['La empresa lo ha marcado como brecha: solo ella puede cerrarlo', 'The company marked it as a breach: only the company can close it'],
+  is_risk: ['La empresa lo ha marcado como riesgo: solo ella puede cerrarlo', 'The company marked it as a risk: only the company can close it'],
   confirmation_needed: ['La frase no es exactamente esa', 'The sentence is not exactly that'], last_admin: ['Es el último admin activo de Ontagio', 'This is the last active admin of Ontagio'],
   last_customer: ['Es la última persona de la empresa que decide. Desactiva la empresa entera, o que añadan a otra.', 'This is the last person of the company who decides. Deactivate the whole company, or let them add another one.'],
   already_deactivated: ['Ya estaba desactivada', 'It was already deactivated'], still_active: ['Primero hay que desactivar la cuenta', 'The account must be deactivated first'], already_erased: ['Ya estaba borrada', 'It was already erased'],
@@ -113,7 +114,7 @@ function ticketDialog(n) {
   const b = (a, l) => B('do', l, `data-do="${a}" data-n="${n}"`), d = t.data;
   dialog(`#${n} · ${w(RULE, t.rule)}`, `${frow(L('Gravedad', 'Severity'), w(SEV, t.severity))}${frow(L('Servidor', 'Server'), esc(t.agent))}${d.src_ip ? frow(L('Dirección de origen', 'Source address'), `<span class="mono warn">${esc(d.src_ip)}</span>`) : ''}${d.service ? frow(L('Servicio', 'Service'), esc(d.service)) : ''}${d.port ? frow(L('Puerto', 'Port'), esc(d.port)) : ''}${d.process ? frow(L('Proceso', 'Process'), esc(d.process)) : ''}
     ${frow(L('Eventos', 'Events'), t.count)}${frow(L('Primero / último', 'First / last'), `${date(t.first_ts)} / ${date(t.last_ts)}`)}${frow(L('Nivel', 'Level'), t.stage === 'closed' ? `${L('cerrado por', 'closed by')} ${who(t.closed_by)} · ${date(t.closed_at)}` : t.stage)}${t.verdict ? frow(L('Decisión', 'Decision'), w(VERDICT, t.verdict)) : ''}
-    ${t.stage === 'closed' ? '' : `<div class="row" style="margin-top:12px">${t.verdict === 'breach' ? `<div class="note amber">${L(...ERR.is_breach)}.</div>` : b('resolved', L('Cerrar: resuelto', 'Close: resolved')) + b('false_positive', L('Cerrar: falso positivo', 'Close: false positive'))}${t.stage === 'L3' ? '' : b('escalate', L('Subir a L3', 'Raise to L3'))}</div>`}
+    ${t.stage === 'closed' ? '' : `<div class="row" style="margin-top:12px">${t.verdict ? `<div class="note amber">${L(...ERR[t.verdict === 'breach' ? 'is_breach' : 'is_risk'])}.</div>` : b('resolved', L('Cerrar: resuelto', 'Close: resolved')) + b('false_positive', L('Cerrar: falso positivo', 'Close: false positive'))}${t.stage === 'L3' ? '' : b('escalate', L('Subir a L3', 'Raise to L3'))}</div>`}
     <div id="comments" style="margin-top:14px">${t.comments.map(c => `<p class="note" style="margin:6px 0;white-space:pre-wrap"><span class="faint">${date(c.ts)} · ${who(c.by)}</span>\n${esc(c.text)}</p>`).join('')}</div>
     <form id="commentForm" data-n="${n}"><div class="field"><label for="text">${L('Comentario. <b>La empresa lo lee.</b> No escribas nombres ni datos personales.', 'Comment. <b>The company reads it.</b> Write no names and no personal data.')}</label><textarea id="text" maxlength="2000" required></textarea></div><button class="btn sm">${L('Comentar', 'Comment')}</button></form>
     <p class="cap" style="margin-top:12px">${L('Si hay datos personales afectados, lo decide la empresa en su consola. Aquí no se abre ni se envía ningún caso.', 'Whether personal data are affected is decided by the company in its console. No case is opened or sent from here.')}</p>`);

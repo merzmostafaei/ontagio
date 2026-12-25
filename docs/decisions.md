@@ -331,7 +331,7 @@ How to use it: `docs/staff.md`. How to put it on a server: `docs/deploy.md`, "Th
 | 10.4 | Database role `ontagio_staff`: a list of columns, and rows only while the transaction names a person (`app.staff_id`) who may see that company now. The program checks the same again | Two locks; a test compares the rights with a fixed list | `0010_staff.sql`, `test_staff.py` |
 | 10.5 | `staff` sees assigned companies, `operator` all active ones and breach cases (read only), `admin` people and companies but no tickets | Managing accounts is no reason to read what happens in a company | `staff_companies()` |
 | 10.6 | An admin may assign himself. It needs password and code and leaves a line in the company's log | With one or two people there is nobody else. It cannot be done unseen | `assign()` in `people.py` |
-| 10.7 | The staff may comment, raise to L3 and close a ticket. Never say that it is a breach, and never close one that the company marked as a breach. Nothing on cases, responses, AI, plans, keys | Those are decisions of the company. **Nothing goes to the AEPD** | `ticket_action()`; `staff_limits()` in the database |
+| 10.7 | The staff may comment, raise to L3 and close a ticket. Never say that it is a risk or a breach, and never close one about which the company said so. Nothing on cases, responses, AI, plans, keys | Those are decisions of the company. **Nothing goes to the AEPD** | `ticket_action()`; `staff_limits()` in the database |
 | 10.8 | The company reads the comments, from "Ontagio" and without a name | No secret notes about a customer. A second, internal kind of note would need its own rules | `overview()` in `app.py` |
 | 10.9 | Each opening is written in that company's log: one line per person, company, part and hour (`staff.view`). The overview has only numbers and is not written | The company must see that Ontagio looked; a line for each click would hide it | `looking()` in `db.py` |
 | 10.10 | Each change of a ticket takes the company's lock and then, shared, that of Ontagio's own company, and asks again for person, role, assignment and company | Removing the assignment, deactivating the person or closing the company takes one of the two, so the change comes before it or not at all | `acting_for()` in `db.py` |
@@ -341,12 +341,19 @@ How to use it: `docs/staff.md`. How to put it on a server: `docs/deploy.md`, "Th
 | 10.14 | Notices for the admin: payments that do not match, are unknown or came twice (90 days), and alerts that did not arrive (7 days). No amounts, nothing to press | Somebody must notice (11.10). The money is given back by hand at the provider | `management()` |
 | 10.15 | As a service it never starts or stops PostgreSQL (`--wait-for-console`); with `./run.sh staff` it does, like the console | On the server the database is a child of the console's service | `join()` in `pg.py` |
 | 10.16 | The staff app uses the console's database role for one thing: the ticket when somebody guesses a colleague's codes | One path for all tickets | `_guessing()` in `signin.py` |
+| 10.17 | The company can open a breach case for a closed ticket too, whoever closed it: staff, rules or itself. The ticket stays closed, with who closed it and when; only the decision changes, and the log keeps the earlier one (`closed_as`) | Closing says nothing about personal data, and a mistake of the staff must not take the decision from the company. It is not opened again, because a newer ticket of the same kind may be open | `ticket_action()` in `cases.py` |
+| 10.18 | The password of `ontagio_staff` is in a file of its own, `staff.password` in the data folder. Missing or readable by others: the next start makes a new one. A new name in the settings file needs a second thought | An earlier release refuses a settings file with a name it does not know, and could not start again after a failed update | `roles()` in `pg.py` |
+| 10.19 | The page of the staff app is in `web-staff/`, outside `web/` | The console gives out everything in `web/`, and a path can be written in many ways | `OWN` in `staff.py` |
 
 Locks: 7013 (person, for the line of an opening) is taken after no other lock. 7002 of a company comes before the shared 7002 of Ontagio's own.
 
 Known limits:
 - **Same user of the system, same settings file.** The two programs share the Linux user `ontagio`, and the staff app also uses the sign-in role, which reads password hashes and changes
   people. The separate role protects against mistakes in what the staff's pages ask; it does not protect if somebody takes over the whole process.
+- **The overview leaves no line in the company's log**, although it shows how many tickets are open and how serious and, to an operator, the number of breach cases and the end of the 72 hours.
+- **Three busy companies hold up the staff's changes in all others**: up to 2 seconds for each lock, then the waiting ones get "busy" or their turn. With many people waiting it can be up to 10 seconds. Looking goes on.
+- The breach form is on the ticket's page, and the page lists 200 tickets, 40 of them in the column "closed". Older closed tickets have no form.
+- A closed ticket gets no simulated response, also when it became a breach.
 - The console shows the last 30 lines of the log. Older lines that say that Ontagio looked are in the database, but the company has no page for them.
 - After removing somebody's access, what is already open on that person's screen stays there until the page is left or refreshed.
 - Failed sign-ins are counted by each program for itself; the wrong codes of the second step are counted together, in the database.
