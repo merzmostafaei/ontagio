@@ -649,7 +649,7 @@ async def test_ingest_does_not_wait_for_a_slow_channel(w):
         await w.db.settle()
     assert time.time() - t < 1.2 and w.con.execute("SELECT count(*) FROM tickets").fetchone()[0] == 3
     # and no transaction is open while it waits
-    assert w.con.execute("SELECT count(*) FROM pg_stat_activity WHERE usename='ontagio_app' AND state='idle in transaction'").fetchone()[0] == 0
+    assert w.con.execute("SELECT count(*) FROM pg_stat_activity WHERE datname=current_database() AND usename='ontagio_app' AND state='idle in transaction'").fetchone()[0] == 0
     await w.ctx.alerts.settle()
 
 
