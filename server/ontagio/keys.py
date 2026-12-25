@@ -35,8 +35,11 @@ class Keys:
         return self._box.decrypt(raw[:12], raw[12:], str(owner).encode()).decode()
 
 
-def load(path):
-    """Makes the file the first time. Never replaces it: without the old key nobody could sign in with TOTP."""
+def load(path, may_create=False):
+    """Makes the file only for a new, empty installation: with another key nobody could sign in with an app, and the
+    sign-in log could not be checked."""
+    if not may_create and not os.path.exists(path):
+        raise SystemExit(f"{path} is missing, but there are already users or log lines that need it. Put server.key back (it is kept apart from the backups). Nothing was changed.")
     try:
         fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
     except FileExistsError:

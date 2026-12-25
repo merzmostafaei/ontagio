@@ -17,7 +17,8 @@ case "${1:-serve}" in
   serve) exec "$PY" -m ontagio serve ;;
   demo) exec "$PY" -m ontagio serve --demo ;;
   stop|add-user|add-staff|reset-2fa|reset-password|check-log|backup) exec "$PY" -m ontagio "$1" ;;
-  restore|import-sqlite) exec "$PY" -m ontagio "$1" "$FILE" ;;
+  restore) exec "$PY" -m ontagio "$1" "$FILE" ;;
+  import-sqlite) exec "$PY" -m ontagio "$1" "$FILE" ${3:+"$3"} ;;
   test) shift; exec "$PY" tests/run_all.py "$@" ;;
   *) sed -n '2,8p' ../run.sh; exit 2 ;;
 esac

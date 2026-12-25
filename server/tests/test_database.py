@@ -68,6 +68,23 @@ def test_foreign_keys_restrict(root):
     assert len(keys) > 20 and [k for k in keys if k[2] != "r"] == []
 
 
+async def test_a_unique_value_tells_nothing_about_another_company(db, root):
+    """A company that tries another one's values gets the same answer whether they exist there or not."""
+    a, b = await two(db)
+    texts = []
+    for uid in ("u", "never seen"):                         # company b has "u"
+        e = await refused(db, a["org"], "INSERT INTO events(org_id,agent_id,uid,ts,kind,service,src_ip,suspicious,data) VALUES(%s,%s,%s,now(),'k','s','',false,'{}')", (a["org"], b["agent"], uid))
+        texts.append((type(e), e.diag.message_primary, e.diag.constraint_name))
+    for ticket in (b["ticket"], 9999):                      # company b has a case for its ticket
+        e = await refused(db, a["org"], "INSERT INTO incidents(org_id,ticket_id,number,status,aware_at) VALUES(%s,%s,9,'open',now())", (a["org"], ticket))
+        texts.append((type(e), e.diag.message_primary, e.diag.constraint_name))
+    assert texts[0] == texts[1] and texts[2] == texts[3] and texts[0][0] is psycopg.errors.ForeignKeyViolation
+    found = root.execute("SELECT t.relname,i.indisprimary,(SELECT string_agg(attname,',' ORDER BY k.n) FROM unnest(i.indkey) WITH ORDINALITY k(c,n) JOIN pg_attribute ON attrelid=t.oid AND attnum=k.c) "
+                         "FROM pg_index i JOIN pg_class t ON t.oid=i.indrelid WHERE i.indisunique AND t.relnamespace='public'::regnamespace AND has_table_privilege('ontagio_app',t.oid,'INSERT')").fetchall()
+    open_ones = {(t, c) for t, primary, c in found if not primary and not c.startswith("org_id,")}
+    assert open_ones <= {("agents", "token")}, "a random token cannot be guessed; anything else must begin with org_id"
+
+
 def test_times_have_a_zone(root):
     assert root.execute("SELECT table_name,column_name FROM information_schema.columns WHERE table_schema='public' AND data_type='timestamp without time zone'").fetchall() == []
     assert root.execute("SHOW timezone").fetchone()[0] == "UTC"

@@ -126,6 +126,13 @@ def stop(folder):
         f.unlink(missing_ok=True)
 
 
+def server_key(cluster, database, folder, needed=False):
+    """A new key only for an empty database; needed: the old data that is about to come in was written with one."""
+    with cluster.connect(database, pg.SUPER) as con:
+        used = con.execute("SELECT EXISTS(SELECT 1 FROM users) OR EXISTS(SELECT 1 FROM auth_log)").fetchone()[0]
+    return keyfile.load(folder / "server.key", may_create=not used and not needed)
+
+
 def serve(a, cluster, database, folder):
     if not ipaddress.ip_address(a.host).is_loopback:
         sys.exit("Ontagio only listens on this machine. For the network, put an HTTPS proxy in front (--behind-https).")
@@ -137,7 +144,7 @@ def serve(a, cluster, database, folder):
         with cluster.connect(database, pg.LOGIN) as con:
             if not con.execute("SELECT 1 FROM users WHERE deactivated_at IS NULL").fetchone():
                 sys.exit("No user yet. Run: ./run.sh add-user")
-        cfg, keys, mailer = config.load(), keyfile.load(folder / "server.key"), mail.FileMailer(folder / "mail")
+        cfg, keys, mailer = config.load(), server_key(cluster, database, folder), mail.FileMailer(folder / "mail")
         if a.behind_https and not cfg["base_url"].startswith("https://"):
             sys.exit("config: base_url must be the https:// address that people open.")
     here = f"http://localhost:{a.port}"
@@ -173,6 +180,7 @@ def main():
     p.add_argument("--host", default="127.0.0.1")
     p.add_argument("--port", type=int, default=8090)
     p.add_argument("--behind-https", action="store_true", help="a proxy on this machine serves HTTPS")
+    p.add_argument("--accept-broken-log", action="store_true", help="import-sqlite: also if the old sign-in log was changed; the new log says so")
     a = p.parse_args()
     if (a.command in ("restore", "import-sqlite")) != bool(a.file) or a.file and not a.file.is_file():
         sys.exit(f"{a.command}: a file is needed" if a.command in ("restore", "import-sqlite") else "No file is expected here.")
@@ -201,13 +209,15 @@ def main():
             print(f"Saved {file}\nKeep a copy on another machine. Keep {folder / 'server.key'} as well, in a DIFFERENT place: "
                   "without it the authenticator apps stop working, and together with the backup it opens them.")
         elif a.command == "restore":
+            keyfile.load(folder / "server.key")
             before = cluster.restore(a.file, stamp, database)
             print(f"Restored: {sum(cluster.counts(database).values())} rows." + (f" The data from before is kept in the database {before}." if before else ""))
         else:
             cluster.prepare(database)
-            keys = keyfile.load(folder / "server.key")
-            if a.command == "import-sqlite":
-                sqlite_import.run(cluster, database, a.file, folder / "backups", keys, stamp)
+            old = a.command == "import-sqlite"
+            keys = server_key(cluster, database, folder, needed=old and sqlite_import.needs_key(a.file))
+            if old:
+                sqlite_import.run(cluster, database, a.file, folder / "backups", keys, stamp, accept_broken_log=a.accept_broken_log)
             else:
                 asyncio.run(local_command(a, cluster, database, keys))
     finally:

@@ -64,7 +64,7 @@ class Cluster:
 
     def run(self, name, *args, **more):
         """The password goes through the environment, never on the command line, where other users could see it."""
-        env = {**os.environ, "PGPASSWORD": self.set["super_password"], "LC_ALL": "C"}
+        env = {**os.environ, "PGPASSWORD": self.set["super_password"], "PGREQUIREAUTH": "scram-sha-256", "LC_ALL": "C"}
         done = subprocess.run([self.program(name), *map(str, args)], env=env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                               stderr=subprocess.PIPE, text=True, start_new_session=True, **more)
         if done.returncode:
@@ -156,7 +156,8 @@ class Cluster:
     # --- databases
     def args(self, database, role):
         key = {SUPER: "super_password", OWNER: "owner_password", LOGIN: "login_password", APP: "app_password"}[role]
-        return {"host": "127.0.0.1", "port": self.set["port"], "dbname": database, "user": role, "password": self.set[key], "application_name": "ontagio"}
+        return {"host": "127.0.0.1", "port": self.set["port"], "dbname": database, "user": role, "password": self.set[key], "application_name": "ontagio",
+                "require_auth": "scram-sha-256"}           # another program on our port must not be handed the password
 
     def connect(self, database, role):
         return psycopg.connect(**self.args(database, role), autocommit=True)

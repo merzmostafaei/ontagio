@@ -22,8 +22,16 @@ async def write(con, keys, user, action, ip="", **details):
                       (*row[:5], Jsonb(details), keys.chain(last["chain"] if last else "", line(*row))))
 
 
-async def recent(con, user_id, action, seconds):
-    return (await one(con, "SELECT COUNT(*) AS n FROM auth_log WHERE user_id=%s AND action=%s AND ts>%s", (user_id, action, ago(seconds))))["n"]
+async def failures(con, user_id, seconds):
+    """Wrong second factors. The local reset command starts the count again."""
+    return (await one(con, "SELECT COUNT(*) AS n FROM auth_log WHERE user_id=%(u)s AND action='second.failed' AND ts>%(t)s AND id>"
+                      "COALESCE((SELECT MAX(id) FROM auth_log WHERE user_id=%(u)s AND action='reset.local'),0)", {"u": user_id, "t": ago(seconds)}))["n"]
+
+
+async def mails(con, user_id, resets):
+    """Messages of the last hour: those of a password reset, or all the others."""
+    return (await one(con, "SELECT COUNT(*) AS n FROM auth_log WHERE user_id=%s AND action='mail.sent' AND ts>%s AND (details->>'kind'='reset')=%s",
+                      (user_id, ago(3600), resets)))["n"]
 
 
 async def check(con, keys):

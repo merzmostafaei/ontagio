@@ -37,6 +37,20 @@ the mailbox controls the account. The authenticator app closes this.
 | S1.8 | Restore fills a new database first and then swaps the names; the one before is kept as `ontagio_before_<time>` | A bad backup must not cost the good data. Old ones have to be removed by hand | `Cluster.restore` |
 | S1.9 | The import leaves out sessions, sign-ins in progress and e-mail links: everybody signs in again. Log lines by an address that no longer belongs to anybody become "unknown" | They live for minutes or hours; the old file keeps everything | `sqlite_import.py` |
 | S1.10 | Demo data is made again at every start | Nothing in it is worth keeping | `fresh_demo` |
+| S1.11 | Wrong passwords count per address (8 in 10 minutes; an IPv6 /64 is one address) and, much higher, per account (100). There is no separate counter for e-mail and address together: the one per address has the same limit and always comes first | A stranger who knows only the e-mail must not lock out its owner | `login()`, `ACCOUNT_LIMIT` |
+| S1.12 | A browser remembered for the account has its own counter (8) and is not stopped by the other limits, nor by guessed codes | It has already been approved, and it still needs the password | `login()` |
+| S1.13 | Password-reset messages: 3 per account and hour, counted apart from the 10 others | Anybody can ask for them | `RESETS_PER_HOUR` |
+| S1.14 | At most 30 wrong second factors per account and day, besides 10 in ten minutes. Reaching it opens one high ticket a day, `second_factor_guessing`. `reset-2fa` starts the count again | Whoever gets there has the right password. The owner can be stopped for a day in a new browser; that is better than an open door | `FAILS_PER_DAY` |
+| S1.15 | The note of a wrong password is written after the answer; the counters in memory count before it | Known and unknown addresses must take the same time. A crash in that moment can lose the note, not a normal stop | `_login_failed` |
+| S1.16 | The counters are in memory (at most 50000 keys, the oldest go first) and start again with the server | Simple and fast; wrong codes are counted in the database | `auth.Throttle` |
+| S1.17 | `server.key` is made only for a database without users and log lines; otherwise Ontagio stops and asks for it. A restore asks before it changes anything | A new key would silently lock out everybody with an app and make the log unreadable as proof | `server_key()` |
+| S1.18 | The import checks the old sign-in log first and refuses a changed one. `--accept-broken-log` copies it all the same, and the new log says so. Every import is a line in the new log | The new chain would otherwise make an old change look genuine | `sqlite_import.run` |
+| S1.19 | References to users are not tied to the company (`user_id` → `users(id)`) | Ontagio's own staff act in the records of many companies and belong to none of them. The app role could therefore write the number of a stranger into its own records, and learn that a number exists, nothing else | composite keys, if staff ever get an account per company |
+| S1.20 | Row security is there for a forgotten filter in our own code. **It does not stop somebody who can run any SQL as `ontagio_app`**: that person can set `app.org_id` | PostgreSQL has no secret the app role could not set itself. Against injection the queries use parameters only | one role per company |
+| S1.21 | Programs and connections accept only SCRAM | Another program on our port must never be handed a password in clear text | `Cluster.args`, `Cluster.run` |
+
+Order of the locks: person (`FOR NO KEY UPDATE`), then sign-ins, links and devices, then 7004 (e-mail change), then 7003 (sign-in log), last.
+Never `FOR UPDATE` on `users` or `orgs`: every record refers to them. The company lock 7002 is never taken together with these.
 
 ## S8: WireGuard (templates only)
 

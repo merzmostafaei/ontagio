@@ -141,9 +141,10 @@ async function real(browser) {
 from pathlib import Path
 from ontagio import pg
 from ontagio.db import DB
-from ontagio.__main__ import add_user
+from ontagio.__main__ import add_user, server_key
 c = pg.Cluster(Path(os.environ['ONTAGIO_DATA']), fast=True).start()
 c.prepare('ontagio_check')
+server_key(c, 'ontagio_check', c.folder)          # as add-user does: only while there is nobody
 async def go():
     db = await DB(c, 'ontagio_check').open()
     await add_user(db, 'Check', '${mail}', 'Check', '${pass}')
