@@ -22,6 +22,7 @@ In that mode every customer account can switch plans without paying. Never use i
 2. The provider takes the payment there. Ontagio never sees a card.
 3. The provider sends a signed message to `POST /billing/webhook`. Only this can change the plan, and only if it matches the checkout.
 4. Failed payments switch nothing off. Cancelling counts at the end of the paid period; then the provider sends `subscription.ended`.
+5. Messages may arrive in any order. All are kept, and the state is worked out from all of them in the order of their own times.
 
 The message (at most 64 KiB):
 
@@ -47,7 +48,7 @@ These are questions, not legal or tax advice.
 
 1. A class with the same three methods as `Mock` in `server/ontagio/billing.py`: `start(checkout)` returns the address of the provider's page, `cancel(checkout)`, `read(raw, header)` translates a checked message. Send our amount and `ref`; never take a price from the browser. Allow `live` in `check()` only then.
 2. The key and the webhook secret in the settings file or the environment, never in git. Several `v1` signatures in one message are already accepted, which is enough to change a secret without a gap. Another header name (`HEADER`).
-3. **The order of messages.** Stripe says that `created` must not be used for the order: it has whole seconds and messages come in any order. Ask the provider for the present state of the subscription instead, and use that. The mock has exact times, so `apply()` can compare them.
+3. **The order of messages.** Stripe says that `created` must not be used for the order: it has whole seconds and messages come in any order. Ask the provider for the present state of the subscription instead, and use that. The mock has exact times, so `settle()` can sort by them.
 4. Calls to the provider outside the database transaction (today `cancel` is inside, which is fine only because the mock does nothing), with a time limit, an idempotency key and an answer for "unknown result".
 5. A subscription's end when a company is deactivated; giving money back; a warning to the staff for `mismatch`, `unknown_checkout` and `second_payment`; a daily comparison with the provider.
 6. Closing earlier checkouts at the provider when a new one starts.

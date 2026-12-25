@@ -1,12 +1,14 @@
 """Plans and payment with the mock provider: who may, what counts, and every way to cheat that we could think of."""
 import asyncio
 import copy
+import itertools
 import json
 import logging
 import re
 import socket
 import subprocess
 import time
+from datetime import datetime, timezone
 from pathlib import Path
 
 import psycopg
@@ -360,6 +362,113 @@ async def test_wrong_order(w):
         for i in order:
             await w.hook(two[i])
         assert w.account(org) == ("aepd", "active", False)
+
+
+STORIES = {                                 # in the right order; A and B are two checkouts, A was started first
+    "pay": ("aepd", "active"), "fail": ("basico", "none"), "end": ("basico", "cancelled"), "fail pay": ("aepd", "active"), "pay fail": ("aepd", "past_due"), "pay end": ("basico", "cancelled"),
+    "pay fail end": ("basico", "cancelled"), "pay fail pay": ("aepd", "active"), "pay pay end": ("basico", "cancelled"), "fail pay fail": ("aepd", "past_due"),
+    "A:pay B:pay": ("aepd", "active"), "B:pay A:pay": ("dora", "active"), "A:pay B:fail": ("aepd", "active"), "A:fail B:pay": ("dora", "active"),
+    "A:pay B:pay B:end": ("aepd", "active"), "A:pay A:end B:pay": ("dora", "active"), "A:pay B:pay B:end A:end": ("basico", "cancelled"), "A:pay B:pay A:end": ("basico", "none"),
+    "A:pay A:fail B:pay": ("aepd", "past_due"), "B:pay A:pay B:end A:end": ("basico", "cancelled"), "A:pay A:end": ("basico", "waiting"),
+}
+
+
+@pytest.mark.parametrize("story", STORIES)
+async def test_every_order_of_arrival_ends_the_same(w, story):
+    c = await w.browser()
+    kinds, steps = {"pay": "payment.succeeded", "fail": "payment.failed", "end": "subscription.ended"}, story.split()
+    start, body = time.time() - 100, {"password": PW}
+    seen, orders = set(), list(itertools.permutations(range(len(steps))))
+    for i, order in enumerate(orders):
+        u = await add_user(w.db, f"Company {i}", f"p{i}@story.test", "P", PW)
+        refs = {"A": (await w.shop.checkout(u, body | {"plan": "aepd"}, ""))["url"].partition("#")[2]}
+        if ":" in story:
+            refs["B"] = (await w.shop.checkout(u, body | {"plan": "dora"}, ""))["url"].partition("#")[2]
+        messages = [w.event(refs[s.partition(":")[0] if ":" in s else "A"], kinds[s.rpartition(":")[2]], id=f"evt_{i}_{n}") | {"created": start + n} for n, s in enumerate(steps)]
+        for n, m in enumerate(messages):
+            if "period_end" in m["data"]["object"]:
+                m["data"]["object"]["period_end"] = start + (n + 1) * 86400
+        for n in order:
+            assert await w.hook(messages[n], c=c) == 200
+        end = w.con.execute("SELECT period_end FROM billing_accounts WHERE org_id=%s", (u["org_id"],)).fetchone()[0]
+        seen.add((*w.account(u["org_id"])[:2], end))
+    assert len(seen) == 1 and next(iter(seen))[:2] == STORIES[story]
+
+
+async def test_a_second_payment_that_shows_late_is_written_down(w):
+    c = await w.person()
+    a, b = await w.buy(c), await w.buy(c, "dora")
+    await w.hook(w.event(b, ago=5))
+    assert w.account() == ("dora", "active", False)
+    await w.hook(w.event(a, ago=9))
+    assert w.account() == ("aepd", "active", False)
+    assert w.con.execute("SELECT target,details->>'reason' FROM audit WHERE action='billing.message_refused'").fetchall() == [("checkout:2", "second_payment")]
+
+
+async def test_a_plan_that_was_never_paid_is_left_alone(w):
+    """The demo company has the plan AEPD without a payment."""
+    w.con.execute("UPDATE orgs SET plan='aepd' WHERE id=%s", (w.one,))
+    c = await w.person()
+    await w.choose(c, await w.buy(c, "dora"), "failed")
+    assert w.account() == ("aepd", "none", False)
+
+
+async def test_a_cancellation_just_before_the_end_of_the_month(w, monkeypatch):
+    """It comes after the tick has seen who is due, and before it sends."""
+    c = await w.person()
+    ref = await w.buy(c)
+    await w.choose(c, ref)
+    w.con.execute("UPDATE billing_accounts SET period_end=now()-interval '1 minute'")
+    real, me = billing._lock, w.id["a@one.test"][1]
+
+    async def lock(con, org):
+        w.con.execute("UPDATE billing_accounts SET cancel_at=now(),cancel_by=%s", (me,))
+        await real(con, org)
+    monkeypatch.setattr(billing, "_lock", lock)
+    await billing.tick(w.ctx)
+    assert w.account() == ("basico", "cancelled", True)
+    # and the same on the pretend page
+    monkeypatch.setattr(billing, "_lock", real)
+    ref = await w.buy(c)
+    await w.choose(c, ref)
+    monkeypatch.setattr(billing, "_lock", lock)
+    assert await w.choose(c, ref, "paid", 1) == (400, {"error": "checkout_closed"})
+
+
+def test_the_day_of_the_month_does_not_drift():
+    def ends(*first):
+        first = end = datetime(*first, 9, 30, tzinfo=timezone.utc)
+        out = []
+        for _ in range(14):
+            end = billing.next_end(first, end)
+            out.append(f"{end:%m-%d}")
+            assert (end.hour, end.minute) == (9, 30)
+        return out
+    assert ends(2027, 1, 31) == ["02-28", "03-31", "04-30", "05-31", "06-30", "07-31", "08-31", "09-30", "10-31", "11-30", "12-31", "01-31", "02-29", "03-31"]       # 2028 is a leap year
+    assert ends(2028, 2, 29)[:13] == ["03-29", "04-29", "05-29", "06-29", "07-29", "08-29", "09-29", "10-29", "11-29", "12-29", "01-29", "02-28", "03-29"]
+    assert ends(2027, 12, 15)[:2] == ["01-15", "02-15"]
+    first = datetime(2027, 1, 31, tzinfo=timezone.utc)
+    assert billing.next_end(first, datetime(2027, 6, 10, tzinfo=timezone.utc)) == datetime(2027, 6, 30, tzinfo=timezone.utc)           # paid after a long pause
+
+
+async def test_the_mock_counts_from_the_first_payment(w):
+    c = await w.person()
+    ref, at = await w.buy(c), datetime(2027, 1, 31, 12, tzinfo=timezone.utc)
+    w.con.execute("INSERT INTO billing_events(org_id,checkout_id,event,type,at,period_end,plan,amount,currency,result) SELECT org_id,id,'evt_first','payment.succeeded',%s,%s,plan,amount,currency,'applied' "
+                  "FROM billing_checkouts", (at, datetime(2027, 2, 28, 12, tzinfo=timezone.utc)))
+    w.con.execute("UPDATE billing_accounts SET state='active',period_end='2027-02-28 12:00+00'")
+    async with w.db.tenant(w.one) as con:
+        assert (await w.shop.test_checkout(con, w.one, ref))["next"] == datetime(2027, 3, 31, 12, tzinfo=timezone.utc)
+
+
+async def test_paying_ahead_has_a_limit(w):
+    c = await w.person()
+    ref = await w.buy(c)
+    got = [await w.choose(c, ref, "paid", n) for n in range(12)]
+    assert got == [(200, {"result": "applied"})] * 12
+    for _ in range(3):
+        assert await w.choose(c, ref, "paid", 12) == (400, {"error": "checkout_closed"})
+    assert (await w.choose(c, ref, "failed", 12))[0] == 200 and w.account() == ("aepd", "past_due", False)
 
 
 async def test_a_message_must_match_our_checkout(w):

@@ -11,15 +11,18 @@ CREATE TABLE billing_checkouts(
   created timestamptz NOT NULL DEFAULT now(), expires timestamptz NOT NULL, UNIQUE(org_id, id));
 
 -- Every verified message of the provider, once. org_id NULL: it names no checkout of ours. plan, amount and currency are what the
--- message said, also when that was wrong. result: applied, or why nothing changed.
+-- message said, also when that was wrong. result: what it did when it arrived. The state of a company is always worked out again from
+-- all its messages in the order of `at` (settle in billing.py), except those with the result mismatch.
 CREATE TABLE billing_events(
   id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY, org_id bigint REFERENCES orgs(id) ON DELETE RESTRICT,
   checkout_id bigint, event text UNIQUE NOT NULL, type text NOT NULL CHECK (type IN ('payment.succeeded','payment.failed','subscription.ended')),
-  at timestamptz NOT NULL, plan text NOT NULL, amount bigint NOT NULL, currency text NOT NULL,
+  at timestamptz NOT NULL, period_end timestamptz, plan text NOT NULL, amount bigint NOT NULL, currency text NOT NULL,
   result text NOT NULL CHECK (result IN ('applied','old','ended','mismatch','unknown_checkout','second_payment','not_current')),
-  received timestamptz NOT NULL DEFAULT now(), CHECK ((org_id IS NULL) = (checkout_id IS NULL)), CHECK ((org_id IS NULL) = (result = 'unknown_checkout')),
+  received timestamptz NOT NULL DEFAULT now(), CHECK ((type = 'payment.succeeded') = (period_end IS NOT NULL)),
+  CHECK ((org_id IS NULL) = (checkout_id IS NULL)), CHECK ((org_id IS NULL) = (result = 'unknown_checkout')),
   FOREIGN KEY (org_id, checkout_id) REFERENCES billing_checkouts(org_id, id) ON DELETE RESTRICT);
 CREATE INDEX billing_events_checkout ON billing_events(checkout_id);
+CREATE INDEX billing_events_org ON billing_events(org_id);
 
 -- Where a company stands now. No row: it never started a payment.
 CREATE TABLE billing_accounts(

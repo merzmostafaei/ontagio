@@ -12,7 +12,8 @@ import logging
 import re
 import secrets
 import time
-from datetime import datetime, timezone
+from calendar import monthrange
+from datetime import datetime, timedelta, timezone
 
 from aiohttp import web
 
@@ -35,7 +36,7 @@ FREE = LEVEL[0]                             # what orgs.plan says when nobody pa
 FEATURES = {"monitoring": ("basico", True), "board": ("basico", True), "cases": ("aepd", True), "draft": ("aepd", True), "dora_deadlines": ("dora", False)}
 CURRENCIES = ("EUR", "USD", "GBP", "CHF")   # with two decimals
 MAY = ("customer",)                         # who may start and cancel
-TYPES = ("payment.failed", "payment.succeeded", "subscription.ended")       # at the very same moment, the later one here wins
+TYPES = ("payment.failed", "payment.succeeded", "subscription.ended")       # in this order when they have the very same time
 HEADER = "Ontagio-Signature"
 TOLERANCE = 300                             # seconds between signing and receiving
 MAX_BODY = 64 * 1024
@@ -113,6 +114,18 @@ def _whole(v):
     return v
 
 
+def next_end(first, after):
+    """The end of the month that follows `after`, counted from the first payment: 31 January, 28 February, 31 March."""
+    n = 1
+    while True:
+        year, month = divmod(first.month - 1 + n, 12)
+        year, month = first.year + year, month + 1
+        end = first.replace(year=year, month=month, day=min(first.day, monthrange(year, month)[1]))
+        if end > after + timedelta(days=1):         # a moment more or less must not make a month of a second
+            return end
+        n += 1
+
+
 class Mock:
     """The provider for tests. A real one has the same three methods."""
     def __init__(self, secret, base):
@@ -161,10 +174,42 @@ async def _lock(con, org):
     await con.execute("SELECT pg_advisory_xact_lock(7011,%s)", (org,))
 
 
+def settle(events, newest):
+    """What the messages of one company say together, read in the order of their own times. So it does not matter in which order
+    they arrived. newest: the number of its latest checkout. Returns (account, {message: what became of it})."""
+    running, past_due, period_end, said, paid, over = None, False, None, {}, set(), set()
+    for e in sorted(events, key=lambda e: (e["at"], TYPES.index(e["type"]), e["event"])):
+        c, kind, mine = e["checkout_id"], e["type"], "applied"
+        if c in over:
+            mine = "ended"                  # an ended subscription never comes back
+        elif kind == "payment.succeeded":
+            if running in (None, c):
+                running, past_due, period_end = c, False, e["period_end"]
+                paid.add(c)
+            else:
+                mine = "second_payment"
+        else:
+            if running == c:                # a failed payment ends nothing: a security console must not go blind because of a card
+                past_due, running = True, None if kind == "subscription.ended" else c
+            elif running or c != newest:
+                mine = "not_current"
+            if kind == "subscription.ended":
+                over.add(c)
+        said[e["event"]] = mine
+    if running:
+        state = "past_due" if past_due else "active"
+    elif not any(e["checkout_id"] == newest for e in events):
+        state = "waiting"
+    else:
+        state = "cancelled" if newest in paid | over else "none"
+    # plan_of: whose plan the company has. 0: nobody's any more. None: it never paid, so its plan is not our business.
+    return {"state": state, "checkout_id": running or newest, "period_end": period_end if running else None, "plan_of": running or (0 if paid else None)}, said
+
+
 async def apply(con, e):
     """One verified message, once. Returns what became of it."""
-    values = [e["event"], e["type"], e["at"], e["plan"], e["amount"], e["currency"]]
-    keep = ("INSERT INTO billing_events(event,type,at,plan,amount,currency,org_id,checkout_id,result) VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s) "
+    values = [e["event"], e["type"], e["at"], e["period_end"], e["plan"], e["amount"], e["currency"]]
+    keep = ("INSERT INTO billing_events(event,type,at,period_end,plan,amount,currency,org_id,checkout_id,result) VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) "
             "ON CONFLICT (event) DO NOTHING RETURNING id")
     c = await one(con, "SELECT * FROM billing_checkouts WHERE ref=%s", (e["ref"],))
     if not c:
@@ -172,33 +217,30 @@ async def apply(con, e):
         return "unknown_checkout" if new else "repeated"
     org = c["org_id"]
     await _lock(con, org)
-    a = await one(con, "SELECT * FROM billing_accounts WHERE org_id=%s", (org,))
-    before = [(r["at"], TYPES.index(r["type"])) for r in await rows(con, "SELECT at,type FROM billing_events WHERE checkout_id=%s AND result='applied'", (c["id"],))]
     different = [k for k, ours in (("org", org), ("plan", c["plan"]), ("amount", c["amount"]), ("currency", c["currency"])) if e[k] != ours]
-    current, running, paid = a["checkout_id"] == c["id"], a["state"] in ("active", "past_due"), e["type"] == "payment.succeeded"
-    result = ("mismatch" if different else "old" if before and (e["at"], TYPES.index(e["type"])) < max(before)
-              else "ended" if any(kind == TYPES.index("subscription.ended") for _, kind in before)
-              else "second_payment" if paid and running and not current
-              else "not_current" if not paid and not current or e["type"] == "subscription.ended" and not running else "applied")
+    earlier = await rows(con, "SELECT event,type,at,period_end,checkout_id FROM billing_events WHERE org_id=%s AND result<>'mismatch'", (org,))
+    plans = {r["id"]: r["plan"] for r in await rows(con, "SELECT id,plan FROM billing_checkouts WHERE org_id=%s", (org,))}
+    (before, said), (after, says) = settle(earlier, max(plans)), settle([*earlier, e | {"checkout_id": c["id"]}], max(plans))
+    result = "mismatch" if different else says[e["event"]]
+    if result == "applied" and after == before and any(r["checkout_id"] == c["id"] and r["at"] > e["at"] for r in earlier):
+        result = "old"
     if not await one(con, keep, (*values, org, c["id"], result)):
         return "repeated"
-    if result != "applied":
-        await audit(con, org, "billing", "billing.message_refused", f"checkout:{c['id']}", reason=result, **({"different": different} if different else {}))
-        return result
-    if paid:
-        # The checkout may be an earlier one that was still open in another window; the money is there, so it counts.
-        await con.execute("UPDATE billing_accounts SET state='active',checkout_id=%s,period_end=%s,cancel_at=CASE WHEN checkout_id=%s THEN cancel_at END,"
-                          "cancel_by=CASE WHEN checkout_id=%s THEN cancel_by END WHERE org_id=%s", (c["id"], e["period_end"], c["id"], c["id"], org))
-        await con.execute("UPDATE orgs SET plan=%s WHERE id=%s", (c["plan"], org))
-        action = "billing.paid"
-    elif e["type"] == "payment.failed":     # the plan stays: a security console must not go blind because of a card
-        await con.execute("UPDATE billing_accounts SET state=%s WHERE org_id=%s", ("past_due" if running else "none", org))
-        action = "billing.payment_failed"
+    if result in ("applied", "old"):
+        action = {"payment.succeeded": "billing.paid", "payment.failed": "billing.payment_failed", "subscription.ended": "billing.ended"}[e["type"]]
+        await audit(con, org, "billing", action, f"checkout:{c['id']}", plan=c["plan"], **({"late": True} if result == "old" else {}))
     else:
-        await con.execute("UPDATE billing_accounts SET state='cancelled' WHERE org_id=%s", (org,))
-        await con.execute("UPDATE orgs SET plan=%s WHERE id=%s", (FREE, org))
-        action = "billing.ended"
-    await audit(con, org, "billing", action, f"checkout:{c['id']}", plan=c["plan"])
+        await audit(con, org, "billing", "billing.message_refused", f"checkout:{c['id']}", reason=result, **({"different": different} if different else {}))
+    if different:
+        return result
+    for r in earlier:                       # a late message can show that a payment which counted until now was the second one
+        if says[r["event"]] == "second_payment" != said[r["event"]]:
+            await audit(con, org, "billing", "billing.message_refused", f"checkout:{r['checkout_id']}", reason="second_payment")
+    await con.execute("UPDATE billing_accounts SET state=%s,checkout_id=%s,period_end=%s,cancel_at=CASE WHEN checkout_id=%s THEN cancel_at END,"
+                      "cancel_by=CASE WHEN checkout_id=%s THEN cancel_by END WHERE org_id=%s",
+                      (after["state"], after["checkout_id"], after["period_end"], after["checkout_id"], after["checkout_id"], org))
+    if after["plan_of"] != before["plan_of"]:
+        await con.execute("UPDATE orgs SET plan=%s WHERE id=%s", (plans.get(after["plan_of"], FREE), org))
     return result
 
 
@@ -276,34 +318,49 @@ class Billing:
         return {}
 
     # --- what only the mock needs: its page, and the passing of time
+    async def test_checkout(self, con, org, ref):
+        c = await one(con, "SELECT c.*,a.state,a.period_end,a.cancel_at,a.checkout_id=c.id AS current,(SELECT count(*) FROM billing_events e WHERE e.checkout_id=c.id) AS n,"
+                      "(SELECT min(e.at) FROM billing_events e WHERE e.checkout_id=c.id AND e.type='payment.succeeded' AND e.result<>'mismatch') AS first "
+                      "FROM billing_checkouts c JOIN billing_accounts a ON a.org_id=c.org_id WHERE c.org_id=%s AND c.ref=%s", (org, ref))
+        if not c:
+            raise LookupError
+        running = c["current"] and c["state"] in ("active", "past_due")
+        c["page"] = "running" if running and not c["cancel_at"] else "open" if c["current"] and c["state"] == "waiting" and c["expires"] > now() else "closed"
+        c["next"] = next_end(c["first"] or now(), max(c["period_end"] if running else now(), now()))
+        return c
+
     async def test_view(self, u, ref):
         self.allowed(u)
         async with self.db.tenant(u["org_id"]) as con:
-            c = await one(con, "SELECT c.*,a.state,a.period_end,a.checkout_id=c.id AND a.cancel_at IS NULL AS current,(SELECT count(*) FROM billing_events e WHERE e.checkout_id=c.id) AS n,"
-                          "GREATEST(a.period_end,now())+interval '1 month' AS next FROM billing_checkouts c JOIN billing_accounts a ON a.org_id=c.org_id WHERE c.org_id=%s AND c.ref=%s", (u["org_id"], ref))
-        if not c:
-            raise LookupError
-        c["page"] = "closed" if not c["current"] else "running" if c["state"] in ("active", "past_due") else "open" if c["state"] == "waiting" and c["expires"] > now() else "closed"
-        return c
+            return await self.test_checkout(con, u["org_id"], ref)
 
     async def test_choose(self, u, ref, body):
-        c, n = await self.test_view(u, ref), body.get("n")
-        if body.get("result") not in ("paid", "failed") or type(n) is not int or not 0 <= n <= c["n"]:
-            raise Refused("unknown_action")
-        if n == c["n"]:                     # otherwise this choice was already made: the same message goes out again
-            if c["page"] == "closed":
+        self.allowed(u)
+        paid, n = body.get("result") == "paid", body.get("n")
+        async with self.db.door() as con:               # one transaction: a cancellation cannot come between looking and sending
+            await _lock(con, u["org_id"])
+            c = await self.test_checkout(con, u["org_id"], ref)
+            if body.get("result") not in ("paid", "failed") or type(n) is not int or not 0 <= n <= c["n"]:
+                raise Refused("unknown_action")
+            # With a smaller n this choice was already made: the same message goes out again.
+            if n == c["n"] and (c["page"] == "closed" or paid and c["next"] > ago(-366 * 86400)):
                 raise Refused("checkout_closed")
-        paid = body["result"] == "paid"
-        return {"result": await self.receive(*self.provider.message(n, c, "payment.succeeded" if paid else "payment.failed", c["next"] if paid else None))}
+            return {"result": await apply(con, self.provider.read(*self.provider.message(n, c, "payment.succeeded" if paid else "payment.failed", c["next"] if paid else None)))}
 
     async def test_time(self):
         """At the end of a month a real provider takes the next payment, or ends what was cancelled."""
+        due = ("SELECT a.org_id,c.ref FROM billing_accounts a JOIN billing_checkouts c ON c.id=a.checkout_id JOIN orgs o ON o.id=a.org_id "
+               "WHERE a.period_end<=now() AND o.deactivated_at IS NULL AND (a.state='active' OR a.state='past_due' AND a.cancel_at IS NOT NULL)")
         async with self.db.door() as con:
-            due = await rows(con, "SELECT c.*,a.cancel_at,(SELECT count(*) FROM billing_events e WHERE e.checkout_id=c.id) AS n,now()+interval '1 month' AS next "
-                             "FROM billing_accounts a JOIN billing_checkouts c ON c.id=a.checkout_id JOIN orgs o ON o.id=a.org_id "
-                             "WHERE a.period_end<=now() AND o.deactivated_at IS NULL AND (a.state='active' OR a.state='past_due' AND a.cancel_at IS NOT NULL)")
-        for c in due:
-            await self.receive(*(self.provider.message(c["n"], c, "subscription.ended") if c["cancel_at"] else self.provider.message(c["n"], c, "payment.succeeded", c["next"])))
+            found = await rows(con, due)
+        for f in found:
+            async with self.db.door() as con:
+                await _lock(con, f["org_id"])
+                if not await one(con, due + " AND c.ref=%s", (f["ref"],)):          # paid, failed or ended in the meantime
+                    continue
+                c = await self.test_checkout(con, f["org_id"], f["ref"])
+                ends = bool(c["cancel_at"])
+                await apply(con, self.provider.read(*self.provider.message(c["n"], c, "subscription.ended" if ends else "payment.succeeded", None if ends else c["next"])))
 
 
 async def state(ctx, con, user):
