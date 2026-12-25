@@ -16,7 +16,7 @@ Written 2026-12-24 from `design/soc-v2/` (page and DESIGN_PROMPT.md). First clie
 ## Stages
 
 Work order of the owner, 2026-12-25: finish up to "ready to deploy". A boss session plans, reviews and merges; workers write the code,
-each in its own branch and worktree (`.worktrees/<task>`). Nothing is pushed, deployed or sent. Decisions: `docs/decisions.md`.
+each in its own branch and worktree (`.worktrees/<task>`). Finished parts are pushed to the private repository; nothing is deployed or sent. Decisions: `docs/decisions.md`.
 
 The numbers below are the owner's final numbers. The older tags `stage-1` (first console) and `stage-2` (two-step sign-in) came before them;
 from here on the tags are `s01-postgresql`, `s02-deletion`, ...
@@ -34,7 +34,7 @@ from here on the tags are `s01-postgresql`, `s02-deletion`, ...
 | S9 | Response console, dry-run | no code path runs a command; approval by a second step; every request, approval and refusal logged | done, `s09-response`. Simulation only |
 | S10 | Staff app: roles, least privilege | separate app and cookie; each role sees only what it may; access tests between companies; customers refused, staff refused in the customer console | done, `s10-staff-app`. Sent back once after the security review (7 corrections). 668 passed, 1 skipped, 86 browser checks on main; an update and the way back were rehearsed with the real programs |
 | S11 | Payments, mock provider | prices in the settings; signed test webhooks, replay refused; plan changes only from a verified event; no real provider call | done, `s11-payments`. Mock only, off by default. Sent back twice after security reviews (5 and 5 corrections); the last ones were checked by the lead only: include in the final review |
-| S12 | Security, secrets, dependency review; browser check ES and EN; deployment files, `docs/deploy.md` | review findings fixed or listed; all checks pass; deployment files checked without running them here | S12a, S12b (`s12b-deploy`), S12c and S12d (`s12c-fixes-done`) merged. The last independent look at the whole is going on |
+| S12 | Security, secrets, dependency review; browser check ES and EN; deployment files, `docs/deploy.md` | review findings fixed or listed; all checks pass; deployment files checked without running them here | done, `s12-final`. The last review of the whole found 7 problems: 6 corrected (S12e, S12f) and looked at again, 1 small one accepted (the secrets check reads only present files) |
 
 Handed on to later tasks:
 - Every task with a new public path adds it to `@console` in `deploy/server/Caddyfile` (S6 MCP, S11 payment webhook).
@@ -48,16 +48,13 @@ Handed on to later tasks:
 - S10: warn the staff about `mismatch`, `unknown_checkout` and `second_payment` of S11.
 - S12: full licence texts in `web/vendor/LICENSES.txt`.
 
-### To resume (2026-12-25, evening)
+### State (2026-12-25, night): finished
 
-Pushed to GitHub (private): main with everything up to S12d, tag `s12c-fixes-done`. Rule of the owner: every finished part is committed, checked for secrets and pushed at once;
-unfinished work only on its own branch; never by force.
+Everything is on main and pushed to GitHub (private), tag `s12-final`: 731 tests passed, none skipped (with the real Caddy), 90 browser checks, secrets check clean.
+The last independent review of the whole: ready for a test server, not yet for real customers. Report for the owner: `docs/report.md` (Persian).
 
-1. S12: the last independent security review of the whole is done (main 6708e4b): good enough for a test server, not for real customers. Corrections, two workers, no shared files:
-   - `s12e-server`: HIGH the address filter of the staff app in the Caddyfile does nothing; a restore makes withdrawn access valid again; a long log backlog blinds the agent.
-   - `s12f-cases`: the rules overwrite a person's "breach" or "risk"; requests without a session are answered late and without limits; a dismissed case can be opened again.
-   Then read the diffs, a second look by the reviewer, all tests, browser check and secrets check on main; tag; push.
-2. `docs/report.md` in simple Persian, shown to the owner; remove clean worktrees; nothing left running.
+Next, only with the owner: a test server (`docs/deploy.md`, all checks of step 10), a real restore, an update and rollback there, a real mail account,
+the legal questions, and the origin of `web/world.json`. Rule of the owner: a finished, tested part is checked for secrets and pushed at once; unfinished work on its own branch; never by force.
 
 ### Done: corrections from the last reviews of S2 and S11 (S12c)
 
