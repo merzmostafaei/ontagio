@@ -257,6 +257,37 @@ async def test_staff_accounts_can_do_little_with_themselves(w):
     assert (await w.post(c, "account/password", **w.proof(OP, new="another long password")))[0] == 200 and w.n("devices") == 0
 
 
+async def test_an_old_key_for_an_ai_ends(w):
+    """In the console somebody of the staff could once make one."""
+    w.ai = "ontmcp_" + "a" * 43
+    w.con.execute("INSERT INTO mcp_tokens(org_id,user_id,name,token,expires) VALUES(1,%s,'x',%s,now()+interval '9 days')", (w.id[MARTA], auth.token_hash(w.ai)))
+    c = await w.browser()
+    assert await w.mcp(c) == 200
+    for role in ("staff", "operator", "admin"):
+        w.con.execute("UPDATE users SET role=%s WHERE email=%s", (role, MARTA))
+        assert await w.mcp(c) == 401
+
+
+def test_the_migration_revokes_them(cluster, tmp_path):
+    name = "ontagio_test_staff_keys"
+    cluster.create_database(name)
+    files = sorted(pg.MIGRATIONS.glob("*.sql"))
+    for f in files:
+        if f.name < "0010":
+            (tmp_path / f.name).write_text(f.read_text())
+    with cluster.connect(name, pg.OWNER) as con, cluster.connect(name, pg.SUPER) as boss:
+        pg.migrate(con, tmp_path)
+        boss.execute("INSERT INTO orgs(slug,name) VALUES('x','X')")
+        for i, role in enumerate(("customer", "viewer", "staff", "operator", "admin"), 1):
+            boss.execute("INSERT INTO users(org_id,email,name,pw,role) VALUES(1,%s,'X','hash',%s)", (f"{role}@x.test", role))
+            boss.execute("INSERT INTO mcp_tokens(org_id,user_id,name,token,expires) VALUES(1,%s,'x',%s,now()+interval '9 days')", (i, role))
+        for f in files:
+            (tmp_path / f.name).write_text(f.read_text())
+        pg.migrate(con, tmp_path)
+        assert boss.execute("SELECT token FROM mcp_tokens WHERE revoked IS NULL ORDER BY id").fetchall() == [("customer",), ("viewer",)]
+        assert boss.execute("SELECT count(*) FROM pg_class WHERE relname IN ('users','mcp_tokens') AND relforcerowsecurity").fetchone() == (2,)
+
+
 # --- what the database itself allows
 
 READS = {

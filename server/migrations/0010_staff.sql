@@ -16,6 +16,13 @@ END $$;
 CREATE TRIGGER right_app BEFORE INSERT ON sessions FOR EACH ROW EXECUTE FUNCTION right_app();
 CREATE TRIGGER right_app BEFORE INSERT ON challenges FOR EACH ROW EXECUTE FUNCTION right_app();
 
+-- Until now somebody of the staff could make a key for an AI in the console. Those end here. (The owner is under the row rules too.)
+ALTER TABLE mcp_tokens NO FORCE ROW LEVEL SECURITY;
+ALTER TABLE users NO FORCE ROW LEVEL SECURITY;
+UPDATE mcp_tokens t SET revoked = now() FROM users u WHERE u.id = t.user_id AND u.role IN ('staff','operator','admin') AND t.revoked IS NULL;
+ALTER TABLE users FORCE ROW LEVEL SECURITY;
+ALTER TABLE mcp_tokens FORCE ROW LEVEL SECURITY;
+
 -- Which company a person of the staff may look into. An assignment ends; it is never deleted and never comes back (a new row does).
 -- ended_by NULL: a local command ended it.
 CREATE TABLE staff_assignments(
