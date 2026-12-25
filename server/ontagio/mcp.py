@@ -350,6 +350,8 @@ def setup(app, ctx):
         if request.content_type != "application/json":
             return answer({"error": "json_needed"}, status=415)
         raw, m = await request.clone(client_max_size=MAX_BODY).read(), {}
+        if not await owner(db, request):                        # ended while the body was still arriving
+            return answer({"error": "unauthorized"}, status=401, headers={"WWW-Authenticate": 'Bearer realm="ontagio"'})
         try:
             m = parse(raw)
             if "id" not in m:

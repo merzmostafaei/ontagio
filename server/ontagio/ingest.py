@@ -9,6 +9,7 @@ from psycopg.types.json import Jsonb
 
 from . import rules
 from .db import lock_org, now
+from .errors import Refused
 
 MAX_BODY = 512 * 1024
 MAX_EVENTS = 500
@@ -103,7 +104,8 @@ async def handle(con, agent, body):
     good.sort(key=lambda e: e["ts"])
     stored = 0
     await lock_org(con, org)
-    await con.execute("UPDATE agents SET last_seen=%s,version=%s WHERE org_id=%s AND id=%s", (now(), _text(msg.get("version", ""), 20), org, agent["id"]))
+    if not (await con.execute("UPDATE agents SET last_seen=%s,version=%s WHERE org_id=%s AND id=%s AND revoked IS NULL", (now(), _text(msg.get("version", ""), 20), org, agent["id"]))).rowcount:
+        raise Refused("unknown_agent", 401)         # revoked while the message was still arriving
     if snap is not None:
         await con.execute("UPDATE agents SET snapshot=%s WHERE org_id=%s AND id=%s", (Jsonb(snap), org, agent["id"]))
     for e in good:

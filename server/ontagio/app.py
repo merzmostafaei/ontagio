@@ -21,6 +21,7 @@ PROXY = web.AppKey("proxy", bool)
 CTX = web.AppKey("ctx", Ctx)
 COOKIE, PENDING, DEVICE = "ontagio_session", "ontagio_pending", "ontagio_device"
 OPEN = ("/api/login", "/api/link/", "/api/forgot")          # without a session
+VIEWER = ("/api/account/", "/api/devices/", "/api/layout", "/api/logout")       # all that a viewer may change: only their own things
 CSP = ("default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data:; "
        "connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
 
@@ -43,10 +44,13 @@ async def guard(request, handler):
         if request.method != "GET" and request.headers.get("X-Ontagio") != "1":
             return answer({"error": "bad_origin"}, status=403)
         if not request.path.startswith(OPEN):
+            await request.read()            # first: a body that arrives slowly must not outlive the session it came with
             async with request.app[CTX].db.door() as con:
                 user = await auth.session_user(con, request.cookies.get(COOKIE))
             if not user:
                 return answer({"error": "signed_out"}, status=401)
+            if user["role"] == "viewer" and request.method != "GET" and not request.path.startswith(VIEWER):
+                return answer({"error": "not_allowed"}, status=403)
             request[USER] = user
     try:
         response = await handler(request)

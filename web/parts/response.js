@@ -1,5 +1,5 @@
 // Response console, dry-run only. Nothing here or on the server is ever carried out.
-const STATUS = {waiting: ['espera aprobación', 'waiting for approval', 'badge-warn'], simulated: ['simulada', 'simulated', 'badge-ok'], refused: ['rechazada', 'refused', ''], expired: ['caducada', 'expired', '']};
+const STATUS = {waiting: ['espera aprobación', 'waiting for approval', 'badge-warn'], simulated: ['simulada', 'simulated', 'badge-ok'], refused: ['rechazada', 'refused', ''], expired: ['caducada', 'expired', ''], withdrawn: ['retirada', 'withdrawn', '']};
 const PARAM = {address: ['Dirección', 'Address'], user: ['Cuenta del servidor', 'Account on the server'], service: ['Servicio', 'Service'], keep: ['Dirección que conserva el acceso SSH (la tuya)', 'Address that keeps SSH access (yours)'], key: ['Clave', 'Key']};
 const KEY = {agent: ['Clave del agente de Ontagio', 'Key of the Ontagio agent'], ssh_host: ['Claves SSH del servidor', 'SSH keys of the server']};
 const MSG = {
@@ -15,6 +15,7 @@ const MSG = {
   server_unknown: ['Ese servidor ya no está conectado a Ontagio.', 'That server is no longer connected to Ontagio.'], ticket_closed: ['El ticket está cerrado.', 'The ticket is closed.'],
   too_many_waiting: ['Ya hay demasiadas solicitudes esperando. Decide antes sobre ellas.', 'Too many requests are waiting. Decide on them first.'], not_allowed: ['Tu cuenta solo puede mirar.', 'Your account can only look.'],
   own_request: ['Otra persona de tu empresa tiene que aprobar tu solicitud.', 'Another person of your company has to approve your request.'], already_decided: ['Ya se decidió sobre esta solicitud.', 'This request was already decided.'],
+  request_withdrawn: ['Se retiró al desactivar a la persona que la pidió. Haz una nueva.', 'It was withdrawn when the person who asked was deactivated. Make a new one.'],
   request_expired: ['La solicitud ha caducado. Haz una nueva.', 'The request has expired. Make a new one.'], request_changed: ['Algo ha cambiado desde la solicitud. Haz una nueva.', 'Something changed since the request. Make a new one.'],
 };
 

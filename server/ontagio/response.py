@@ -230,7 +230,7 @@ def fingerprint(r):
 
 
 async def approvers(con, org):
-    return [r["id"] for r in await rows(con, "SELECT id FROM users WHERE org_id=%s AND deactivated_at IS NULL AND role = ANY(%s)", (org, list(MAY)))]
+    return [r["id"] for r in await rows(con, "SELECT id FROM users WHERE org_id=%s AND deactivated_at IS NULL AND joined_at IS NOT NULL AND role = ANY(%s)", (org, list(MAY)))]
 
 
 async def agent_of(con, org, agent_id):
@@ -294,7 +294,7 @@ async def check(con, user, number, body, *, own, ip):
         await expire(con, org)
         raise Refused("request_expired", keep=True)
     if r["status"] != "waiting":
-        raise Refused("request_expired" if r["status"] == "expired" else "already_decided")
+        raise Refused({"expired": "request_expired", "withdrawn": "request_withdrawn"}.get(r["status"], "already_decided"))
     if body.get("hash") != r["hash"] or fingerprint(r) != r["hash"]:
         raise Refused("request_changed")
     if approve:

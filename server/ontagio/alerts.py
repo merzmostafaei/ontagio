@@ -141,7 +141,7 @@ async def address_to(con, org_id, s, alert, only=None):
     """One line per receiver. Mail goes to the active people of this company, and to no other address."""
     if s["email_on"]:
         await con.execute("INSERT INTO alert_sends(org_id,alert_id,channel,user_id) SELECT org_id,%s,'email',id FROM users "
-                          "WHERE org_id=%s AND deactivated_at IS NULL AND role IN ('customer','viewer') AND (%s::bigint IS NULL OR id=%s)", (alert, org_id, only, only))
+                          "WHERE org_id=%s AND deactivated_at IS NULL AND joined_at IS NOT NULL AND role IN ('customer','viewer') AND (%s::bigint IS NULL OR id=%s)", (alert, org_id, only, only))
     if s["chat"]:
         await con.execute("INSERT INTO alert_sends(org_id,alert_id,channel) VALUES(%s,%s,'telegram')", (org_id, alert))
 
@@ -474,7 +474,7 @@ async def tick(ctx):
 async def state(ctx, con, user):
     me, org = ctx.alerts, user["org_id"]
     s = await settings(con, org) or {"email_on": False, "min_severity": "high", "lang": "es", "chat": "", "linked_at": None, "code_until": None}
-    people = (await one(con, "SELECT count(*) AS n FROM users WHERE org_id=%s AND deactivated_at IS NULL AND role IN ('customer','viewer')", (org,)))["n"]
+    people = (await one(con, "SELECT count(*) AS n FROM users WHERE org_id=%s AND deactivated_at IS NULL AND joined_at IS NOT NULL AND role IN ('customer','viewer')", (org,)))["n"]
     last = await rows(con, "SELECT a.kind,a.mark,COALESCE(t.number,a.number) AS number,s.channel,s.state,s.error,s.tries,a.created,s.done FROM alert_sends s "
                            "JOIN alerts a ON a.org_id=s.org_id AND a.id=s.alert_id "
                            "LEFT JOIN incidents i ON a.kind='case' AND i.org_id=a.org_id AND i.number=a.number LEFT JOIN tickets t ON t.org_id=i.org_id AND t.id=i.ticket_id "

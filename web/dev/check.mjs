@@ -150,6 +150,7 @@ async function cases(browser) {
   await p.click('#lang [data-l=en]'); await p.click('[data-rsopen]'); await p.waitForSelector('#rsWhat');
   check('the response in English', (await p.textContent('#dlg')).includes('SIMULATION') && (await p.textContent('#rsWhat')).includes('would be blocked')); await p.screenshot({path: join(shots, 'response-en.png')});
   await p.click('[data-act=close]'); await p.click('#lang [data-l=es]');
+  await people(p, pw, mails);
   await p.click('[data-sec=dispositivos]'); await until('my devices', async () => (await p.textContent('#content')).includes('Chrome'));
   await p.screenshot({path: join(shots, 'devices.png')});
   await p.click('[data-sec=ajustes]'); await p.selectOption('#alMail', '1'); await p.selectOption('#alMin', 'medium');
@@ -173,6 +174,21 @@ async function cases(browser) {
   await p.screenshot({path: join(shots, 'phone.png')});
   check('no sideways scroll on a phone', await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
   await p.context().close();
+}
+// Inviting a colleague, who chooses a password in another browser; then the account is deactivated.
+async function people(p, pw, mails) {
+  await p.click('[data-sec=personas]'); await p.click('#people [data-people=end]'); check('the last person who decides cannot be deactivated', !(await p.isVisible('#personEnd')) && (await p.textContent('#dlg')).includes('última persona'));
+  await p.click('[data-act=close]'); await p.click('[data-people=new]'); await p.fill('#peName', 'Eva <b>x</b>'); await p.fill('#peMail', 'eva@example.com'); await p.fill('#acPw', pw);
+  await p.locator('#dlg').screenshot({path: join(shots, 'person-new.png')}); await p.click('#personForm button.btn');
+  await until('the invited person is in the list', async () => /Eva <b>x<\/b>[^]*invitada/.test(await p.textContent('#people')));
+  const other = await p.context().browser().newContext({viewport: {width: 390, height: 800}}), q = await other.newPage();
+  await q.goto(linkIn(await mails())); await q.waitForSelector('#pw'); check('the invitation says for which company', (await q.textContent('#box')).includes('Demo S.L.'));
+  await q.screenshot({path: join(shots, 'invitation.png')});
+  await q.fill('#p1', 'a password of her own'); await q.fill('#p2', 'a password of her own'); await q.click('#pw button'); await q.waitForSelector('#done'); await other.close();
+  await until('and is active after choosing a password', async () => /Eva[^]*solo mira[^]*activa/.test(await p.textContent('#people tr:nth-child(2)')));
+  await p.click('#people tr:nth-child(2) [data-people=end]'); await p.locator('#dlg').screenshot({path: join(shots, 'person-end.png')});
+  await p.fill('#acPw', pw); await p.click('#personEnd button.btn'); await until('deactivated', async () => /Eva[^]*desactivada/.test(await p.textContent('#people')));
+  await p.click('#lang [data-l=en]'); check('people in English', /deactivated/.test(await p.textContent('#people'))); await p.screenshot({path: join(shots, 'people.png')}); await p.click('#lang [data-l=es]');
 }
 async function real(browser) {
   const mail = 'check@ontagio.local', pass = 'only for this check', env = {ONTAGIO_DB: 'ontagio_check'};

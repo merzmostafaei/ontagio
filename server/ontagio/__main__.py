@@ -1,5 +1,5 @@
 """python -m ontagio serve [--demo] | stop | add-user | add-staff | reset-2fa | reset-password | check-log |
-backup | restore FILE [--key-lost] | new-key | import-sqlite FILE | alert-operator WORD"""
+deactivate-user | erase-user | deactivate-org | backup | restore FILE [--key-lost] | new-key | import-sqlite FILE | alert-operator WORD"""
 import argparse
 import asyncio
 import getpass
@@ -16,14 +16,16 @@ from pathlib import Path
 
 from aiohttp import web
 
-from . import alerts, auth, authlog, config, keys as keyfile, mail, pg, signin, sqlite_import
+from . import alerts, auth, authlog, config, keys as keyfile, mail, people, pg, signin, sqlite_import
 from .app import make_app
-from .db import DB, one, rows
+from .db import DB, lock_org, one, rows
 from .demo import seed
+from .errors import Refused
+from .people import STAFF_ORG
 from .web_tools import Ctx
 
-STAFF_ORG = "_ontagio"              # no company can get this short name
-COMMANDS = ("serve", "stop", "add-user", "add-staff", "reset-2fa", "reset-password", "check-log", "backup", "restore", "new-key", "import-sqlite", "alert-operator")
+COMMANDS = ("serve", "stop", "add-user", "add-staff", "reset-2fa", "reset-password", "check-log",
+            "deactivate-user", "erase-user", "deactivate-org", "backup", "restore", "new-key", "import-sqlite", "alert-operator")
 
 
 async def add_user(db, org, email, name, password, role="customer"):
@@ -33,6 +35,7 @@ async def add_user(db, org, email, name, password, role="customer"):
     email, pw = signin.valid_email(email), auth.hash_password(password)
     async with db.door() as con:
         await con.execute("INSERT INTO orgs(slug,name) VALUES(%s,%s) ON CONFLICT (slug) DO NOTHING", (slug, org))
+        await lock_org(con, (await one(con, "SELECT id FROM orgs WHERE slug=%s", (slug,)))["id"])          # it may be deactivated at this moment
         o = await one(con, "SELECT id,deactivated_at FROM orgs WHERE slug=%s", (slug,))
         if o["deactivated_at"]:
             raise ValueError("this company is deactivated")
@@ -67,6 +70,8 @@ async def local_command(a, cluster, database, keys):
                     await signin.reset_second_factor(con, keys, u)
             return print(f"There is a new server.key. Save it now, apart from the backups. The authenticator app was removed for {len(people)} people.\n"
                          "Customers sign in with e-mail again. For everybody of the staff run reset-2fa: it prints a new setup code.")
+        if a.command in ("deactivate-user", "erase-user", "deactivate-org"):
+            return await leaving(db, keys, a.command, cluster.folder / "mail")
         if a.command in ("add-user", "add-staff"):
             staff = a.command == "add-staff"
             org = "Ontagio" if staff else input("Company: ").strip()
@@ -89,7 +94,7 @@ async def local_command(a, cluster, database, keys):
             pw = auth.hash_password(ask_password())
             async with db.door() as con:
                 await signin.locked_user(con, u["id"])
-                await con.execute("UPDATE users SET pw=%s WHERE id=%s", (pw, u["id"]))
+                await con.execute("UPDATE users SET pw=%s,joined_at=COALESCE(joined_at,now()) WHERE id=%s", (pw, u["id"]))
                 await signin.forget(con, u["id"])
                 await authlog.write(con, keys, u, "password.local")
             print("Changed. The second step stays as it was.")
@@ -104,6 +109,58 @@ async def local_command(a, cluster, database, keys):
             print(f"Setup code for the authenticator app, good for 24 hours and shown only now: {code}")
     finally:
         await db.close()
+
+
+NO = {"last_admin": "this is the last active admin of Ontagio. Create another one first (add-staff).",
+      "last_customer": "this is the last person of the company who may decide. Add another one first, or use deactivate-org for the whole company.",
+      "staff_company": "this is Ontagio itself.", "already_deactivated": "it is already deactivated.", "confirmation_needed": "the sentence was not typed exactly like that."}
+
+
+async def leaving(db, keys, command, letters):
+    """deactivate-user, erase-user, deactivate-org: shows who it is, asks for a typed sentence, and only then does it."""
+    try:
+        if command == "deactivate-org":
+            asked = input("Company (its name or short name): ").strip()
+            async with db.door() as con:
+                found = await rows(con, "SELECT o.id,o.slug,o.name,(SELECT count(*) FROM users u WHERE u.org_id=o.id AND u.deactivated_at IS NULL) AS n FROM orgs o "
+                                   "WHERE (o.slug=%s OR o.name=%s) AND o.deactivated_at IS NULL ORDER BY o.id", (asked, asked))
+            if not found:
+                sys.exit("There is no such active company.")
+            for o in found:
+                print(f"{o['slug']}: {o['name']}, {o['n']} active people")
+            print("All its people are signed out for good, the keys of its agents and of its AI stop working, and its alerts stop, also the reminders of the 72 hours.\n"
+                  "Tickets, cases and records stay. There is no command to undo it.")
+            typed = input("Type: " + " or: ".join(people.deactivate_sentence(o["slug"]) for o in found) + "\n").strip()
+            org = next((o["id"] for o in found if typed == people.deactivate_sentence(o["slug"])), None)
+            if not org:
+                raise Refused("confirmation_needed")
+            async with db.door() as con:
+                n = await people.deactivate_org(con, keys, org, "local", typed)
+            return print(f"Deactivated: {n['people']} people, {n['agents']} agents.")
+        email, erase = input("E-mail: ").strip().lower(), command == "erase-user"
+        async with db.door() as con:
+            found = await rows(con, "SELECT u.id,u.name,u.role,u.created,u.deactivated_at,o.name AS org FROM users u JOIN orgs o ON o.id=u.org_id WHERE u.email=%s AND u.erased_at IS NULL "
+                               f"AND u.deactivated_at IS {'NOT ' if erase else ''}NULL ORDER BY u.id", (email,))
+        if not found:
+            sys.exit("There is no such deactivated user. Deactivate the person first." if erase else "There is no such active user.")
+        for u in found:
+            print(f"user {u['id']}: {u['name']}, {u['org']}, {u['role']}, since {u['created']:%Y-%m-%d}" + (f", deactivated {u['deactivated_at']:%Y-%m-%d}" if erase else ""))
+        say = people.erase_sentence if erase else "deactivate user {}".format
+        print("Name and e-mail are erased FOR EVER. The number and all records stay." if erase else "The person is signed out at once and cannot sign in again. All records stay. There is no command to undo it.")
+        typed = input("Type: " + " or: ".join(say(u["id"]) for u in found) + "\n").strip()
+        who = next((u["id"] for u in found if typed == say(u["id"])), None)
+        if not who:
+            raise Refused("confirmation_needed")
+        async with db.door() as con:
+            await (people.erase_user(con, keys, who, "local", typed) if erase else people.deactivate_user(con, keys, who, "local"))
+        if not erase:
+            return print("Deactivated.")
+        async with db.door() as con:                # the same address may belong to a new account
+            again = await one(con, "SELECT 1 FROM users WHERE email=%s AND erased_at IS NULL", (email,))
+        n = 0 if again else mail.forget(letters, email)
+        print(f"Erased. Messages saved in {letters}: {n} removed.\nBackups made before now still have the name and the e-mail. After restoring one of them, do this again.")
+    except Refused as exc:
+        sys.exit(f"Nothing was changed: {NO.get(str(exc), exc)}")
 
 
 # --- the process on record, so that `stop` stops this one and nothing else
@@ -250,6 +307,7 @@ def main():
                 keys = keyfile.load(folder / "server.key")
                 check = {"check": lambda con: authlog.fits(con, keys)}
             before = cluster.restore(a.file, stamp, database, **check)
+            print("People and companies that were deactivated or erased after this backup are active in it again: repeat deactivate-user, erase-user and deactivate-org.")
             print(f"Restored: {sum(cluster.counts(database).values())} rows." + (f" The data from before is kept in the database {before}." if before else "")
                   + (" The key was not checked. If it is lost, run new-key now." if a.key_lost else ""))
         else:

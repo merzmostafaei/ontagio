@@ -92,6 +92,14 @@ class FileMailer:
         pass
 
 
+def forget(folder, address):
+    """Messages saved by the stand-in for somebody whose data are erased. Returns how many there were."""
+    found = [f for f in folder.glob("*.txt") if f.read_text(encoding="utf-8").startswith(f"To: {address}\n")]
+    for f in found:
+        f.unlink()
+    return len(found)
+
+
 class MemoryMailer:
     """For the tests and demo mode."""
     real = False

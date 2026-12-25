@@ -33,6 +33,7 @@ NET_LIMIT = 24                  # wrong passwords from one IPv6 /48 in ten minut
 ACCOUNT_LIMIT = 100             # wrong passwords per account in ten minutes, from all addresses together
 DEVICE_SECONDS = 30 * 86400
 SETUP_SECONDS = 24 * 3600
+INVITE_SECONDS = 24 * 3600
 _EMAIL = re.compile(r"[^@\s,;<>\"]{1,64}@[^@\s,;<>\"]{1,190}")
 
 
@@ -79,20 +80,21 @@ async def reset_second_factor(con, keys, user):
 
 # An account that may be used. Its lock: everything about one person's sign-in happens one after the other. It must be
 # FOR NO KEY UPDATE: every log line refers to the person (KEY SHARE), and FOR UPDATE would make the two wait for each other.
-_ACTIVE = "SELECT u.* FROM users u JOIN orgs o ON o.id=u.org_id WHERE u.deactivated_at IS NULL AND o.deactivated_at IS NULL AND "
+ACTIVE = "SELECT u.* FROM users u JOIN orgs o ON o.id=u.org_id WHERE u.deactivated_at IS NULL AND o.deactivated_at IS NULL AND "
 
 
 async def user_by_email(con, email):
-    return await one(con, _ACTIVE + "u.email=%s", (email,))
+    return await one(con, ACTIVE + "u.email=%s", (email,))
 
 
 async def locked_user(con, user_id):
-    return await one(con, _ACTIVE + "u.id=%s FOR NO KEY UPDATE OF u", (user_id,))
+    return await one(con, ACTIVE + "u.id=%s FOR NO KEY UPDATE OF u", (user_id,))
 
 
 class SignIn:
     """Order of the locks, always: the person's row, then sign-ins in progress, links and devices, then 7004, then the log
-    (7003). After the log nothing else is locked; the references to a person and a company share their locks."""
+    (7003). After the log nothing else is locked; the references to a person and a company share their locks.
+    The company's lock (7002) is never asked for while holding any of these. people.py takes it before all of them."""
     def __init__(self, db, keys, mailer, base_url, timezone="Europe/Madrid"):
         self.db, self.keys, self.mailer = db, keys, mailer
         self.base, self.zone = base_url.rstrip("/"), ZoneInfo(timezone)
@@ -372,7 +374,7 @@ class SignIn:
             raise Refused("too_many", 429)
         kind, _, secret = str(token)[:200].partition(".")
         find = {"a": "SELECT * FROM challenges WHERE link=%s AND method='email' AND status='waiting' AND expires>now()"}
-        find["r"] = find["e"] = f"SELECT * FROM mail_links WHERE token=%s AND kind='{'e' if kind == 'e' else 'r'}' AND used IS NULL AND expires>now()"
+        find |= {k: f"SELECT * FROM mail_links WHERE token=%s AND kind='{k}' AND used IS NULL AND expires>now()" for k in "rei"}
         h = auth.token_hash(secret)
         row = await one(con, find[kind], (h,)) if kind in find else None
         u = row and await locked_user(con, row["user_id"])
@@ -384,14 +386,15 @@ class SignIn:
 
     async def view_link(self, token, ip):
         async with self.work() as con:
-            kind, row, _ = await self.find_link(con, token, ip)
+            kind, row, u = await self.find_link(con, token, ip)
+            org = await one(con, "SELECT name FROM orgs WHERE id=%s", (u["org_id"],))
         if kind == "a":
             return {"kind": kind, "browser": row["browser"], "device": row["device"], "created": row["created"]}
-        return {"kind": kind, "email": row["data"]} if kind == "e" else {"kind": kind}
+        return {"kind": kind} | ({"email": row["data"]} if kind == "e" else {"email": u["email"], "org": org["name"]} if kind == "i" else {})
 
     async def answer_link(self, body, ip):
         token = body.get("token", "")
-        if str(token).startswith("r."):
+        if str(token).startswith(("r.", "i.")):
             async with self.work() as con:                  # a dead link gets its answer before any costly work
                 await self.find_link(con, token, ip)
             pw = await asyncio.to_thread(new_hash, body.get("password", ""))
@@ -403,8 +406,8 @@ class SignIn:
                 out = await self.confirm_email(con, row, u, ip)
             else:
                 await self.use_mail_link(con, row)
-                await self.set_password(con, u, pw, ip, "password.reset")
-                out = {"done": "password"}
+                await self.set_password(con, u, pw, ip, "password.reset" if kind == "r" else "account.joined")
+                out = {"done": "password" if kind == "r" else "joined"}
         if out == {"done": "no"}:
             async with self.db.tenant(u["org_id"]) as con:
                 await lock_org(con, u["org_id"])
@@ -431,12 +434,12 @@ class SignIn:
         if not (await con.execute("UPDATE mail_links SET used=now() WHERE id=%s AND used IS NULL", (row["id"],))).rowcount:
             raise Refused("link_dead")
 
-    async def mail_link(self, con, kind, u, to, mail, lang, data=""):
+    async def mail_link(self, con, kind, u, to, mail, lang, data="", seconds=LIVE):
         token = secrets.token_urlsafe(32)
         await con.execute("DELETE FROM mail_links WHERE user_id=%s AND expires<%s", (u["id"], ago(86400)))
         await con.execute("UPDATE mail_links SET used=now() WHERE user_id=%s AND kind=%s AND used IS NULL", (u["id"], kind))
         await con.execute("INSERT INTO mail_links(org_id,kind,token,user_id,data,expires) VALUES(%s,%s,%s,%s,%s,%s)",
-                          (u["org_id"], kind, auth.token_hash(token), u["id"], data, ago(-LIVE)))
+                          (u["org_id"], kind, auth.token_hash(token), u["id"], data, ago(-seconds)))
         await self.post(con, u, to, mail, lang, link=f"{self.base}/link#{kind}.{token}")
 
     # --- password and e-mail
@@ -462,19 +465,20 @@ class SignIn:
             log.exception("password reset failed")
 
     async def set_password(self, con, u, pw, ip, action, keep=None):
-        await con.execute("UPDATE users SET pw=%s WHERE id=%s", (pw, u["id"]))
+        await con.execute("UPDATE users SET pw=%s,joined_at=COALESCE(joined_at,now()) WHERE id=%s", (pw, u["id"]))
         await forget(con, u["id"], keep)
         # Wrong codes of whoever knew the old password no longer count. With an app not after a reset by e-mail, and only once a
         # day after a change: a thief with the mailbox, or with an open session and the password, would get new guesses each time.
         restart = not u["totp"] or action == "password.changed" and not await authlog.restarted(con, u["id"], 86400)
         await self.note(con, u, action, ip, restart=restart)
         await audit(con, u["org_id"], u["id"], action, "account")
-        await self.post(con, u, u["email"], "password_changed", u["lang"], time=self.clock())
+        if action != "account.joined":
+            await self.post(con, u, u["email"], "password_changed", u["lang"], time=self.clock())
 
     async def confirm(self, me, body, ip):
         """Checks the password of a signed-in person; the hash is what must still be there when the change is made."""
         async with self.work() as con:
-            u = await one(con, _ACTIVE + "u.id=%s", (me["id"],))
+            u = await one(con, ACTIVE + "u.id=%s", (me["id"],))
         if not await self.password_ok(u, body.get("password", ""), {f"confirm:{me['id']}": 8}):
             async with self.work() as con:
                 await self.note(con, me, "confirm.failed", ip)
