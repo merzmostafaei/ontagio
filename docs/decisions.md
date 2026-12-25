@@ -129,6 +129,23 @@ Known limit: Wazuh was not run. The mapping was checked against the official 4.1
 | 12.11 | Caddy comes from its own package source | The worker judged Ubuntu's version too old; not looked up | `docs/deploy.md`, step 4 |
 | 12.12 | `MemoryDenyWriteExecute` is left out of the unit | PostgreSQL's JIT needs it | `ontagio.service` |
 
+## S12b: deployment files, second part (never run on a real server)
+
+| # | Decision | Why | To change it |
+|---|---|---|---|
+| 12b.1 | Python packages are installed only with the exact versions and hashes of `requirements.txt`; pytest is in its own file and never reaches a server | A changed file on pypi.org must not get in | `docs/dependencies.md`, "How to do it again" |
+| 12b.2 | One file for Python 3.11 and 3.12, Intel/AMD and Arm | The four results were the same, line by line | compile again when a package differs |
+| 12b.3 | `install.sh` wants `PUBLIC_ADDRESSES`, filled in by hand, and writes them as `response.own_addresses` | Guessing could be wrong (tunnel, private network), and looking it up would ask an outside service | `server.env`; later the settings file |
+| 12b.4 | The agent runs as its own user without login. Its settings with the key and its state are in `/var/lib/ontagio-agent`, 0700 and 0600 | The program looks for its state beside the settings, so nothing has to be added to the file from the console | the unit in `deploy/agent/` |
+| 12b.5 | Which logs the agent may read is decided by groups. For the journal that is the whole journal | Linux has no smaller right without root | `usermod`, `deploy/agent/README.md` |
+| 12b.6 | The agent gets no right to see the names of other users' programs, so a port arrives without its program | That right would be close to root | not advised |
+| 12b.7 | The WireGuard listener is settled: `deploy/server/wireguard/ingest.caddy`. Caddy 2.11.9 accepts it together with our `Caddyfile`; no certificate was ever asked for it | It is still optional | `docs/deploy.md`, "Optional: WireGuard" |
+| 12b.8 | PostgreSQL must be 16.16 or newer; checked by hand once a month | Before that, row security had a hole (CVE-2026-120154) | `docs/deploy.md`, step 14 |
+| 12b.9 | Secrets of the server stay in the settings file, not in environment variables | The services get no variables; one place is easier to protect | the units in `deploy/server/systemd/` |
+
+Known limits: neither the agent's units nor the server's have run under systemd; `systemd-analyze` only read them. The sandbox may
+refuse something. The full licence texts of the libraries in `web/vendor/` are missing (`docs/dependencies.md`).
+
 ## S5: AI triage
 
 Off until three things are true: `triage.enabled` in the settings file, a key (there as `triage.api_key` or in the variable `ONTAGIO_AI_KEY`),

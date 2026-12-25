@@ -34,32 +34,9 @@ Stop: `docker compose down`. This keeps the volumes and `logs/`.
 ## Connect the intake
 
 1. In Ontagio, **Agentes**, add an agent for this Wazuh and keep its token.
-2. Put `ontagio_agent.py`, `ontagio_wazuh.py` and a copy of `agent/example-wazuh.json` named `wazuh.json` in `/opt/ontagio` on this
-   server. Set `url`, `token` and `alerts_file` (here: the full path of `logs/alerts/alerts.json`). `chmod 600 wazuh.json`.
-3. Let it run as its own user that may only read the alerts. `stat -c %g logs/alerts` shows the group number that may read them.
-4. `python3 ontagio_wazuh.py wazuh.json --show` prints what the last alerts would send, and sends nothing.
-5. Start it without `--show`, for example with this systemd unit:
-
-```ini
-[Unit]
-Description=Ontagio intake for Wazuh
-After=network-online.target
-
-[Service]
-User=ontagio
-SupplementaryGroups=999
-WorkingDirectory=/opt/ontagio
-StateDirectory=ontagio-wazuh
-ExecStart=/usr/bin/python3 /opt/ontagio/ontagio_wazuh.py /opt/ontagio/wazuh.json
-Restart=always
-NoNewPrivileges=true
-ProtectSystem=strict
-
-[Install]
-WantedBy=multi-user.target
-```
-
-Replace 999 with the number from step 3, give `wazuh.json` to the user `ontagio`, and set `"state": "/var/lib/ontagio-wazuh/state.json"` in it.
+2. Install the intake as in `deploy/agent/README.md`, part "With Wazuh": its own user, a unit with a sandbox, the key in a file 0600.
+   In `wazuh.json` set `url`, `token` and `alerts_file` (here: the full path of `logs/alerts/alerts.json`).
+3. `--show` prints what the last alerts would send, and sends nothing. Then start the unit.
 
 `"send_agent_names": false` (the default) sends no machine names. All machines then look like one in Ontagio, and a "service is
 down" ticket is closed by a person, not by the "service is back" event. With `true` the service is shown as `ssh@web-01`.

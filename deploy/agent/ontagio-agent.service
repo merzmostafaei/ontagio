@@ -1,0 +1,51 @@
+# The Ontagio agent, ON THE CLIENT'S SERVER. How to install, check, update and remove it: README.md in this folder.
+[Unit]
+Description=Ontagio agent (only reads)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=exec
+User=ontagio-agent
+Group=ontagio-agent
+# Which logs it may read is decided by the groups of the user ontagio-agent, not here.
+# The settings with the key, and beside them the queue of events that are not sent yet. Only this user can read them.
+StateDirectory=ontagio-agent
+StateDirectoryMode=0700
+WorkingDirectory=/var/lib/ontagio-agent
+ExecStart=/usr/bin/python3 -B /opt/ontagio-agent/ontagio_agent.py /var/lib/ontagio-agent/agent.json
+Restart=always
+RestartSec=30
+MemoryMax=300M
+UMask=0077
+
+# It may read, write only in its own folder, and talk to the network. Nothing else.
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectClock=yes
+ProtectHostname=yes
+ProtectControlGroups=yes
+ProtectKernelLogs=yes
+ProtectKernelModules=yes
+ProtectKernelTunables=yes
+ProtectProc=invisible
+# AF_UNIX: systemctl is-active. AF_NETLINK: ss, the list of open ports.
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+RemoveIPC=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged @resources
+SystemCallErrorNumber=EPERM
+
+[Install]
+WantedBy=multi-user.target

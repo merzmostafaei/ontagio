@@ -13,12 +13,13 @@ TRY=$SERVER/firewall.nft.try
 UNDO=ontagio-firewall-undo
 
 rules() {
-    v4= v6=
+    v4='' v6=''
     for a in $(setting ADMIN_ADDRESSES); do
-        case "$a" in */0|192.0.2.*|198.51.100.*|203.0.113.*|2001:db8:*) die "ADMIN_ADDRESSES: $a is everybody, or only an example" ;; esac
-        if printf '%s\n' "$a" | grep -Eqx '[0-9]{1,3}(\.[0-9]{1,3}){3}(/[0-9]{1,2})?'; then v4="$v4${v4:+, }$a"
-        elif printf '%s\n' "$a" | grep -Eqx '[0-9a-fA-F]*:[0-9a-fA-F:]+(/[0-9]{1,3})?'; then v6="$v6${v6:+, }$a"
-        else die "ADMIN_ADDRESSES: $a is not an address"; fi
+        case "$(kind_of "$a")" in
+            4) v4="$v4${v4:+, }$a" ;;
+            6) v6="$v6${v6:+, }$a" ;;
+            *) die "ADMIN_ADDRESSES: $a is not an address, or it is everybody, or only an example" ;;
+        esac
     done
     [ -n "$v4$v6" ] || die "server.env: ADMIN_ADDRESSES is empty; SSH would be closed for everybody"
     cat <<NFT
