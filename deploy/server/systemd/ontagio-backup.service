@@ -1,0 +1,24 @@
+[Unit]
+Description=Ontagio nightly backup
+After=ontagio.service network-online.target
+
+[Service]
+Type=oneshot
+User=ontagio
+Group=ontagio
+Environment=ONTAGIO_DATA=/var/lib/ontagio ONTAGIO_CONFIG=/etc/ontagio/ontagio.local.json PYTHONDONTWRITEBYTECODE=1
+EnvironmentFile=-/etc/ontagio-server/offsite.env
+ExecStart=/opt/ontagio/current/deploy/server/backup.sh
+ExecStart=/opt/ontagio/current/deploy/server/offsite.sh
+TimeoutStartSec=2h
+Nice=10
+IOSchedulingClass=idle
+UMask=0077
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+ProtectSystem=strict
+ReadWritePaths=/var/lib/ontagio /etc/ontagio
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+RestrictSUIDSGID=yes

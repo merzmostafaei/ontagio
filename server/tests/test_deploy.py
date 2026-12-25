@@ -1,0 +1,436 @@
+"""deploy/server: the scripts run in a temporary folder with stand-ins for system programs. Nothing on this machine changes."""
+import configparser
+import os
+import re
+import shutil
+import subprocess
+import tarfile
+from pathlib import Path
+
+import pytest
+
+REPO = Path(__file__).resolve().parents[2]
+SERVER = REPO / "deploy" / "server"
+SCRIPTS = sorted(SERVER.glob("*.sh"))
+UNITS = sorted((SERVER / "systemd").iterdir())
+
+# $T is the temporary "/". The invented database is a file with the names of the migrations it has had.
+STUBS = {
+    "systemctl": """
+echo "systemctl $*" >> "$T/calls"
+case "$1" in
+  start|restart) echo active > "$T/state"; [ -e "$T/opt/ontagio/current/server/BROKEN" ] || (cd "$T/opt/ontagio/current/server/migrations" && ls; cat "$T/db") | sort -u > "$T/db.new" && mv "$T/db.new" "$T/db" ;;
+  stop) case "$2" in ontagio) echo inactive > "$T/state" ;; esac ;;
+  is-active) cat "$T/state"; grep -qx active "$T/state" ;;
+esac""",
+    # healthy: running, not broken, and the release knows every migration in the database
+    "curl": """
+grep -qx active "$T/state" && [ ! -e "$T/mute" ] && [ ! -e "$T/opt/ontagio/current/server/BROKEN" ] || exit 7
+for m in $(cat "$T/db"); do [ -e "$T/opt/ontagio/current/server/migrations/$m" ] || exit 7; done
+echo '{"ok": true}'""",
+    "runuser": """
+echo "runuser $*" >> "$T/calls"
+while [ "$1" != -- ]; do shift; done; shift; exec "$@" """,
+    "python3": """
+[ "$1 $2" = "-m venv" ] || exit 9
+mkdir -p "$3/bin"; cp "$T/fakes/release-python" "$3/bin/python" """,
+    "release-python": """
+echo "python $*" >> "$T/calls"
+case "$2 ${3:-}" in
+  "pip install") [ ! -e "$T/no-pip" ] ;;
+  "ontagio backup") [ ! -e "$T/no-backup" ] || exit 1
+      n=$(($(cat "$T/count") + 1)); echo $n > "$T/count"; mkdir -p "$ONTAGIO_DATA/backups"
+      cp "$T/db" "$ONTAGIO_DATA/backups/ontagio-20270101_$(printf %06d $n).dump" ;;
+  "ontagio restore") [ ! -e "$T/no-restore" ] || exit 1; cp "$T/db" "$T/db.kept"; cp "$4" "$T/db" ;;
+esac""",
+    "nft": """
+echo "nft $*" >> "$T/calls"
+case "$1" in -c) [ ! -e "$T/bad-rules" ] ;; -f) touch "$T/table" ;; list) [ -e "$T/table" ] ;; delete) rm "$T/table" ;; esac""",
+    "caddy": 'echo "caddy $*" >> "$T/calls"; [ ! -e "$T/bad-caddy" ]',
+    "pg_restore": '[ ! -e "$T/bad-dump" ]',
+    "age": 'echo "age $*" >> "$T/calls"; cp "$5" "$4"',
+    "sftp": 'echo "sftp $*" >> "$T/calls"; cat "$2" >> "$T/calls"',
+    **{name: f'echo "{name} $*" >> "$T/calls"' for name in ("systemd-run", "apt-get", "useradd", "chown")},
+}
+
+
+class Machine:
+    def __init__(self, root):
+        self.root, self.opt = root, root / "opt/ontagio"
+        self.backups = root / "var/lib/ontagio/backups"
+        for d in ("fakes", "etc/ontagio-server", "etc/caddy", "run/ontagio-health", "in"):
+            (root / d).mkdir(parents=True)
+        for name, body in STUBS.items():
+            f = root / "fakes" / name
+            f.write_text(f"#!/bin/sh\nT={root}\n{body}\n")
+            f.chmod(0o755)
+        for name, text in {"calls": "", "state": "inactive\n", "db": "", "count": "0", "etc/machine-id": "abc123\n", "etc/ontagio-server/target": "abc123\n",
+                           "etc/ontagio-server/server.env": "DOMAIN=console.test.invalid\nADMIN_ADDRESSES=10.1.2.3 fd00::/8\nWIREGUARD=no\n"}.items():
+            (root / name).write_text(text)
+        self.env = {"PATH": f"{root}/fakes:/usr/bin:/bin", "ONTAGIO_ROOT": str(root), "ONTAGIO_HEALTH_TRIES": "2", "ONTAGIO_HEALTH_PAUSE": "0",
+                    "ONTAGIO_PG_BIN": f"{root}/fakes"}
+
+    def run(self, script, *args, ok=True, **env):
+        done = subprocess.run([str(SERVER / script), *map(str, args)], env=self.env | env, capture_output=True, text=True, timeout=20, cwd=self.root)
+        assert (done.returncode == 0) == ok, done.stdout + done.stderr
+        return done.stdout + done.stderr
+
+    def archive(self, version, migrations=("0001_first.sql",), broken=False, extra=None):
+        src = self.root / "in" / version
+        for name in ("server/ontagio/__main__.py", "server/requirements.txt", "web/index.html", *(f"server/migrations/{m}" for m in migrations),
+                     *(["server/BROKEN"] if broken else []), *([extra] if extra else [])):
+            (src / name).parent.mkdir(parents=True, exist_ok=True)
+            (src / name).write_text(version)
+        shutil.copytree(SERVER, src / "deploy/server")
+        file = self.root / "in" / f"ontagio-{version}.tar.gz"
+        with tarfile.open(file, "w:gz") as t:
+            for f in sorted(src.rglob("*")):
+                if f.is_file():
+                    t.add(f, str(f.relative_to(src)))
+        return file
+
+    def installed(self, version="1.0", **kind):
+        self.run("install.sh", self.archive(version, **kind))
+        subprocess.run([str(self.root / "fakes/systemctl"), "start", "ontagio"], check=True, timeout=5)
+        return self
+
+    def touch(self, name):
+        (self.root / name).touch()
+
+    def current(self):
+        return os.readlink(self.opt / "current").split("/")[-1]
+
+    def calls(self):
+        return (self.root / "calls").read_text()
+
+    def state(self):
+        return (self.root / "state").read_text().strip()
+
+    def db(self):
+        return (self.root / "db").read_text().split()
+
+
+@pytest.fixture
+def machine(tmp_path):
+    return Machine(tmp_path)
+
+
+# --- the files themselves
+@pytest.mark.parametrize("script", SCRIPTS, ids=lambda p: p.name)
+def test_shell_syntax(script):
+    shells = [["sh", "-n"], ["bash", "-n"]] + ([["shellcheck", "-x", "-S", "warning", "-e", "SC1091,SC2154,SC2034"]] if shutil.which("shellcheck") else [])
+    for shell in shells:
+        done = subprocess.run([*shell, str(script)], capture_output=True, text=True, timeout=20)
+        assert done.returncode == 0, done.stdout + done.stderr
+    if script.name != "lib.sh":
+        assert os.access(script, os.X_OK) and "\nset -eu\n" in script.read_text()
+
+
+def unit(name):
+    p = configparser.RawConfigParser(strict=False, delimiters=("=",), comment_prefixes=("#",))
+    p.optionxform = str
+    p.read_string((SERVER / "systemd" / name).read_text())
+    return p
+
+
+def test_units():
+    for f in UNITS:
+        for section in unit(f.name).values():
+            for key, value in section.items():
+                if key.startswith("Exec") and "/opt/ontagio/current/deploy" in value:
+                    assert (REPO / value.removeprefix("/opt/ontagio/current/")).is_file()
+    s = unit("ontagio.service")["Service"]
+    assert (s["User"], s["KillMode"], s["Restart"], s["ProtectSystem"]) == ("ontagio", "mixed", "always", "strict")
+    assert s["ReadWritePaths"].split() == ["/var/lib/ontagio", "/etc/ontagio"] and "MemoryDenyWriteExecute" not in s
+    assert "--behind-https" in s["ExecStart"]
+
+
+@pytest.mark.skipif(not shutil.which("systemd-analyze"), reason="no systemd-analyze")
+def test_units_with_systemd(tmp_path):
+    """Only reads the files; the paths of the server are replaced by a program that exists here."""
+    names = []
+    for f in UNITS:
+        text = re.sub(r"(?m)^(Exec\w+=)\S+", r"\1/bin/true", f.read_text())
+        (tmp_path / f.name).write_text(text.replace("/opt/ontagio/current/server", "/"))
+        names.append(str(tmp_path / f.name))
+    done = subprocess.run(["systemd-analyze", "verify", "--man=no", "--recursive-errors=no", *names], capture_output=True, text=True, timeout=30,
+                          env={**os.environ, "SYSTEMD_UNIT_PATH": f"{tmp_path}:"})
+    ours = [line for line in done.stderr.splitlines() if "ontagio" in line]
+    assert done.returncode == 0 and not ours, done.stderr
+
+
+def test_caddyfile():
+    text = "\n".join(line for line in (SERVER / "Caddyfile").read_text().splitlines() if not line.lstrip().startswith("#"))
+    assert "trusted_proxies" not in text and "X-Forwarded-For" not in text      # Caddy's own behaviour is the safe one
+    assert not re.search(r"(?m)^\s*log\b", text) and "admin off" in text and "8091" not in text
+    assert text.count("{") == text.count("}") and set(re.findall(r"reverse_proxy (\S+)", text)) == {"127.0.0.1:8090"}
+    listener = (SERVER / "wireguard/ingest.caddy").read_text()
+    assert "bind 10.77.0.1" in listener and "reverse_proxy" not in listener
+
+
+@pytest.mark.skipif(not shutil.which("caddy"), reason="Caddy is not installed here")
+def test_caddyfile_with_caddy():
+    done = subprocess.run(["caddy", "adapt", "--adapter", "caddyfile", "--config", str(SERVER / "Caddyfile")], capture_output=True, text=True, timeout=20)
+    assert done.returncode == 0, done.stderr
+
+
+# --- never on the wrong machine
+@pytest.mark.parametrize("script,args", [("install.sh", ["x"]), ("update.sh", ["x"]), ("rollback.sh", []), ("firewall.sh", ["try"]), ("health.sh", []), ("ontagio.sh", ["backup"])])
+def test_refuses_another_machine(machine, script, args):
+    assert "not marked" in machine.run(script, *args, ok=False, ONTAGIO_ROOT="")        # this very computer
+    (machine.root / "etc/ontagio-server/target").write_text("another\n")
+    assert "not marked" in machine.run(script, *args, ok=False)
+    (machine.root / "etc/ontagio-server/target").unlink()
+    assert "not marked" in machine.run(script, *args, ok=False)
+    assert machine.calls() == ""
+    (machine.root / "fakes/systemctl").unlink()
+    assert "without its own systemctl" in machine.run(script, *args, ok=False)          # tests never reach the real one
+
+
+# --- install
+def test_install(machine):
+    m = machine
+    (m.root / "etc/caddy/Caddyfile").write_text("the package's own\n")
+    m.run("install.sh", m.archive("1.0"))
+    settings = m.root / "etc/ontagio/ontagio.local.json"
+    assert m.current() == "1.0" and settings.stat().st_mode & 0o777 == 0o600 and "https://console.test.invalid" in settings.read_text()
+    assert (m.root / "var/lib/ontagio").stat().st_mode & 0o777 == 0o700
+    caddy = m.root / "etc/caddy/Caddyfile"
+    assert "\nconsole.test.invalid {" in caddy.read_text() and "ontagio.example" not in caddy.read_text()
+    assert (m.root / "etc/caddy/Caddyfile.before-ontagio").read_text() == "the package's own\n"
+    assert {f.name for f in UNITS} == {f.name for f in (m.root / "etc/systemd/system").iterdir()}
+    assert "systemctl start" not in m.calls() and "nft" not in re.findall(r"(?m)^\w+", m.calls())
+    # again, after the owner changed things: nothing of his is lost
+    settings.write_text('{"mine": 1}')
+    caddy.write_text(caddy.read_text() + "# mine\n")
+    (m.root / "var/lib/ontagio/data").write_text("data")
+    assert "stays" in m.run("install.sh", m.archive("2.0"))
+    assert m.current() == "1.0" and settings.read_text() == '{"mine": 1}' and caddy.read_text().endswith("# mine\n")
+    assert (m.root / "var/lib/ontagio/data").read_text() == "data"
+
+
+@pytest.mark.parametrize("domain", ["ontagio.example", "", "a b.com", "x.com;reboot", "x.com/y", "X.com", "-x.com"])
+def test_install_bad_domain(machine, domain):
+    (machine.root / "etc/ontagio-server/server.env").write_text(f"DOMAIN={domain}\n")
+    assert "DOMAIN" in machine.run("install.sh", machine.archive("1.0"), ok=False)
+    assert machine.calls() == ""
+
+
+def test_bad_archives(machine):
+    m = machine.installed()
+    before = m.calls()
+    good = m.archive("2.0")
+    for name in ("x.tar.gz", "ontagio-.tar.gz", "ontagio-a b.tar.gz", "ontagio-..tar.gz", "ontagio-2.zip"):
+        shutil.copy(good, m.root / "in" / name)
+        assert "ontagio-VERSION" in m.run("update.sh", m.root / "in" / name, ok=False)
+    assert "no file" in m.run("update.sh", m.root / "in/ontagio-9.tar.gz", ok=False)
+    (m.root / "in/ontagio-3.tar.gz").write_text("no archive")
+    assert "not a .tar.gz" in m.run("update.sh", m.root / "in/ontagio-3.tar.gz", ok=False)
+    with tarfile.open(m.root / "in/ontagio-4.tar.gz", "w:gz") as t:
+        t.add(good, "../../escape")
+    assert "outside" in m.run("update.sh", m.root / "in/ontagio-4.tar.gz", ok=False)
+    with tarfile.open(m.root / "in/ontagio-5.tar.gz", "w:gz") as t:
+        t.add(good, "prefix/server/ontagio/__main__.py")
+    assert "--prefix" in m.run("update.sh", m.root / "in/ontagio-5.tar.gz", ok=False)
+    m.run("update.sh", ok=False)
+    assert m.calls() == before and m.current() == "1.0" and m.state() == "active"
+
+
+# --- update
+def test_update(machine):
+    m = machine.installed()
+    m.run("update.sh", m.archive("2.0", migrations=("0001_first.sql", "0002_more.sql")))
+    assert m.current() == "2.0" and m.state() == "active" and m.db() == ["0001_first.sql", "0002_more.sql"]
+    order = [m.calls().rindex(x) for x in ("pip install", "systemctl stop ontagio", "ontagio backup", "systemctl start ontagio")]
+    assert order == sorted(order)
+    assert len(list(m.backups.glob("*.dump"))) == 1 and (m.opt / "releases/1.0/.ready").exists()
+    assert "already in use" in m.run("update.sh", m.root / "in/ontagio-2.0.tar.gz", ok=False)
+
+
+def test_update_returns_by_itself(machine):
+    m = machine.installed()
+    assert "release 1.0 works again" in m.run("update.sh", m.archive("2.0", broken=True), ok=False)
+    assert m.current() == "1.0" and m.state() == "active" and "restore" not in m.calls()
+
+
+def test_update_returns_with_the_database(machine):
+    """The new release changed the database and then did not answer: the earlier one cannot open that database."""
+    m = machine.installed()
+    file = m.archive("2.0", migrations=("0001_first.sql", "0002_more.sql"))
+    stub = m.root / "fakes/curl"
+    stub.write_text(stub.read_text().replace("\ngrep", '\n[ "$(readlink "$T/opt/ontagio/current")" != releases/2.0 ] || exit 7\ngrep'))
+    assert "works again" in m.run("update.sh", file, ok=False)
+    assert m.current() == "1.0" and m.db() == ["0001_first.sql"]
+    assert "0002_more.sql" in (m.root / "db.kept").read_text()
+
+
+@pytest.mark.parametrize("trouble", ["no-pip", "no-backup"])
+def test_update_stops_early(machine, trouble):
+    m = machine.installed()
+    m.touch(trouble)
+    m.run("update.sh", m.archive("2.0"), ok=False)
+    assert m.current() == "1.0" and m.state() == "active"
+    (m.root / trouble).unlink()
+    m.run("update.sh", m.root / "in/ontagio-2.0.tar.gz")            # the same archive again
+    assert m.current() == "2.0"
+
+
+# --- rollback
+def test_rollback(machine):
+    m = machine.installed()
+    m.run("update.sh", m.archive("2.0"))
+    m.run("rollback.sh")
+    assert m.current() == "1.0" and m.state() == "active" and "restore" not in m.calls()
+    m.run("rollback.sh", "2.0")
+    assert m.current() == "2.0"
+    for bad in (["9.9"], ["../1.0"], ["--force"], ["1.0", "2.0"], ["2.0"], ["1.0", "--restore-database"], ["1.0", "--restore-database", "/etc/passwd"],
+                ["1.0", "--restore-database", f"{m.backups}/../x.dump"], ["1.0", "--restore-database", f"{m.backups}/none.dump"]):
+        m.run("rollback.sh", *bad, ok=False)
+    assert m.current() == "2.0" and m.state() == "active"
+
+
+def test_rollback_with_database_only_when_asked(machine):
+    m = machine.installed()
+    m.run("update.sh", m.archive("2.0", migrations=("0001_first.sql", "0002_more.sql")))
+    before = m.calls()
+    text = m.run("rollback.sh", ok=False)
+    dump = next(m.backups.glob("*.dump"))
+    assert "0002_more.sql" in text and str(dump) in text and "nothing was changed" in text
+    assert m.calls() == before and m.current() == "2.0"
+    m.touch("no-restore")
+    m.run("rollback.sh", "--restore-database", dump, ok=False)
+    assert m.current() == "2.0" and m.state() == "active"
+    (m.root / "no-restore").unlink()
+    m.run("rollback.sh", "--restore-database", dump)
+    assert m.current() == "1.0" and m.db() == ["0001_first.sql"] and dump.exists()
+
+
+# --- health check
+def test_health(machine):
+    m = machine.installed()
+    m.run("health.sh")
+    m.touch("mute")
+    for _ in range(4):
+        m.run("health.sh")
+    assert "restart ontagio" not in m.calls()
+    (m.root / "mute").unlink()
+    m.run("health.sh")                                              # one good answer starts the count again
+    m.touch("mute")
+    for _ in range(4):
+        m.run("health.sh")
+    assert "restart ontagio" not in m.calls()
+    lock = subprocess.Popen(["flock", str(m.opt / "deploy.lock"), "sh", "-c", "echo ready; read x"], stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+    try:
+        lock.stdout.readline()
+        m.run("health.sh")                                          # a deployment is working
+        assert "restart ontagio" not in m.calls()
+    finally:
+        lock.stdin.close()
+        lock.stdout.close()
+        lock.wait(5)
+    m.run("health.sh")
+    assert m.calls().count("restart ontagio") == 1
+    (m.root / "state").write_text("inactive\n")
+    for _ in range(6):
+        m.run("health.sh")                                          # stopped on purpose
+    assert m.calls().count("restart ontagio") == 1
+
+
+# --- backups
+def backup_env(m):
+    return {"ONTAGIO_DATA": str(m.root / "var/lib/ontagio")}
+
+
+def test_backup_rotation(machine):
+    m = machine.installed()
+    daily = m.backups / "daily"
+    daily.mkdir(parents=True)
+    old = [f"ontagio-202601{d:02}_023000.dump" for d in range(1, 21)]
+    strange = ["ontagio-mine.dump", "ontagio-20200101_000000.dump.txt", "notes.txt", "x ontagio-20200101_000000.dump"]
+    for name in old + strange:
+        (daily / name).write_text("x")
+    (m.backups / "ontagio-20200101_000000.dump").write_text("by hand")
+    (daily / "ontagio-20190101_000000.dump").symlink_to(m.root / "db")
+    m.touch("bad-dump")
+    m.run("backup.sh", ok=False, **backup_env(m))
+    assert all((daily / n).exists() for n in old)                   # a bad backup deletes nothing
+    (m.root / "bad-dump").unlink()
+    m.run("backup.sh", **backup_env(m))
+    left = {f.name for f in daily.iterdir()}
+    assert set(strange) < left and "ontagio-20190101_000000.dump" in left and (m.root / "db").exists()
+    assert sorted(left & set(old)) == old[-13:] and (m.backups / "ontagio-20200101_000000.dump").exists()
+    m.touch("mute")
+    assert "does not answer" in m.run("backup.sh", ok=False, **backup_env(m))
+
+
+def test_offsite(machine):
+    m = machine.installed()
+    assert "off" in m.run("offsite.sh")
+    good = {"OFFSITE_RECIPIENT": "age1" + "q" * 58, "OFFSITE_TARGET": "u1@backup.invalid"}
+    for bad in ({"OFFSITE_TARGET": ""}, {"OFFSITE_RECIPIENT": ""}, {"OFFSITE_TARGET": "-oProxyCommand=x@y"}, {"OFFSITE_RECIPIENT": "AGE-SECRET-KEY-1"}, {"OFFSITE_PORT": "x"}):
+        m.run("offsite.sh", ok=False, **good | bad)
+    m.run("backup.sh", **backup_env(m))
+    assert "missing" in m.run("offsite.sh", ok=False, **good)
+    for name in ("offsite_key", "offsite_key.known_hosts"):
+        m.touch(f"etc/ontagio/{name}")
+    m.run("offsite.sh", TMPDIR=str(m.root / "in"), **good)
+    assert "StrictHostKeyChecking=yes" in m.calls() and ".dump.age.part" in m.calls()
+    assert not list((m.root / "in").glob("tmp.*"))
+
+
+# --- firewall
+def test_firewall_rules(machine):
+    m, settings = machine, machine.root / "etc/ontagio-server/server.env"
+    text = m.run("firewall.sh", "show")
+    assert "policy drop" in text and "ip saddr { 10.1.2.3 } tcp dport 22" in text and "ip6 saddr { fd00::/8 } tcp dport 22" in text
+    assert "51820" not in text and "8443" not in text and len(re.findall("dport 22", text)) == 2
+    settings.write_text("ADMIN_ADDRESSES=10.1.2.3\nWIREGUARD=yes\n")
+    assert "udp dport 51820" in m.run("firewall.sh", "show")
+    for bad in ("", "0.0.0.0/0", "::/0", "203.0.113.10", "10.0.0.1;drop", "home"):
+        settings.write_text(f"ADMIN_ADDRESSES={bad}\n")
+        assert "ADMIN_ADDRESSES" in m.run("firewall.sh", "try", ok=False)
+    assert m.calls() == ""
+
+
+def test_firewall_cannot_lock_out(machine):
+    m, folder = machine, machine.root / "etc/ontagio-server"
+    m.run("firewall.sh", "keep", ok=False)
+    m.touch("bad-rules")
+    m.run("firewall.sh", "try", ok=False)
+    assert "nft -f" not in m.calls()
+    (m.root / "bad-rules").unlink()
+    m.run("firewall.sh", "try")
+    assert m.calls().index("systemd-run") < m.calls().index("nft -f")   # the way back comes first
+    m.run("firewall.sh", "undo")
+    assert not (m.root / "table").exists() and not (folder / "firewall.nft").exists()
+    m.run("firewall.sh", "try")
+    m.run("firewall.sh", "keep")
+    assert (folder / "firewall.nft").exists() and "enable ontagio-firewall.service" in m.calls()
+    m.run("firewall.sh", "undo")                                        # a late timer changes nothing
+    assert (m.root / "table").exists()
+    m.run("firewall.sh", "try")
+    m.run("firewall.sh", "undo")                                        # back to the kept rules
+    assert (m.root / "table").exists() and m.calls().rstrip().endswith(str(folder / "firewall.nft"))
+
+
+# --- stop
+def test_stop(machine):
+    """The program first, then PostgreSQL if it is still there."""
+    m, data = machine, machine.root / "var/lib/ontagio"
+    (data / "pg").mkdir(parents=True)
+    (data / "pg/PG_VERSION").write_text("16\n")
+    ctl = m.root / "fakes/pg_ctl"
+    ctl.write_text(f'#!/bin/sh\necho "pg_ctl $1" >> {m.root}/calls\n')
+    ctl.chmod(0o755)
+    m.run("stop.sh", **backup_env(m))
+    assert m.calls() == ""
+    (data / "pg/postmaster.pid").write_text("1\n")
+    # its own parent collects it, as systemd does on the server
+    keeper = subprocess.Popen(["sh", "-c", "sleep 30 & echo $!; wait; read x"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+    pid = keeper.stdout.readline().strip()
+    try:
+        m.run("stop.sh", MAINPID=pid, **backup_env(m))
+        assert not Path(f"/proc/{pid}").exists()
+    finally:
+        keeper.communicate(timeout=35)
+    assert m.calls().split("\n")[:2] == ["pg_ctl status", "pg_ctl stop"]

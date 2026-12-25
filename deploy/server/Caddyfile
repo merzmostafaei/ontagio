@@ -1,0 +1,74 @@
+# Ontagio proxy. install.sh puts the real name in place of ontagio.example.
+# After a change: caddy validate --adapter caddyfile --config /etc/caddy/Caddyfile && systemctl restart caddy
+{
+	# Otherwise any program on the server could change the proxy through port 2019. The price: "reload" does not
+	# work, only "restart".
+	admin off
+	servers {
+		# No HTTP/3, so UDP 443 stays closed.
+		protocols h1 h2
+		timeouts {
+			read_header 10s
+			read_body 30s
+			idle 2m
+		}
+	}
+}
+
+# X-Forwarded-For: Caddy throws away what the client sent and writes the address of the connection itself, as long as
+# "trusted_proxies" is not set. Do not set it, and do not put a CDN in front, without changing this.
+(ontagio_ingest) {
+	@ingest {
+		method POST
+		path /ingest
+	}
+	handle @ingest {
+		request_body {
+			max_size 512KiB
+		}
+		reverse_proxy 127.0.0.1:8090
+	}
+}
+
+ontagio.example {
+	# No access log: there is no "log" line, and Caddy writes none by itself.
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		-Server
+	}
+
+	# When every agent uses the tunnel, delete this line to close /ingest to the internet.
+	import ontagio_ingest
+
+	# Only what the console needs. A new page or entrance of Ontagio must be added here.
+	@console {
+		path / /link /static/* /api/* /agent/ontagio_agent.py /healthz
+		not path /static/dev /static/dev/* /static/demo-mail.html
+	}
+	handle @console {
+		request_body {
+			max_size 128KiB
+		}
+		reverse_proxy 127.0.0.1:8090
+	}
+
+	handle {
+		respond 404
+	}
+}
+
+# LATER: the staff app. Only for the addresses in remote_ip; everybody else gets no answer.
+# staff.ontagio.example {
+# 	@outside not remote_ip 203.0.113.10/32
+# 	abort @outside
+# 	header {
+# 		Strict-Transport-Security "max-age=31536000"
+# 		-Server
+# 	}
+# 	request_body {
+# 		max_size 128KiB
+# 	}
+# 	reverse_proxy 127.0.0.1:8091
+# }
+
+import /etc/caddy/ontagio.d/*.caddy
