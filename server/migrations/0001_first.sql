@@ -66,7 +66,7 @@ CREATE TABLE agents(
 CREATE TABLE events(
   id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY, org_id bigint NOT NULL REFERENCES orgs(id) ON DELETE RESTRICT,
   agent_id bigint NOT NULL, uid text NOT NULL, ts timestamptz NOT NULL, kind text NOT NULL, service text NOT NULL,
-  src_ip text NOT NULL, suspicious boolean NOT NULL, data jsonb NOT NULL, UNIQUE(agent_id, uid),
+  src_ip text NOT NULL, suspicious boolean NOT NULL, data jsonb NOT NULL, UNIQUE(org_id, agent_id, uid),
   FOREIGN KEY (org_id, agent_id) REFERENCES agents(org_id, id) ON DELETE RESTRICT);
 CREATE INDEX events_org ON events(org_id, ts);
 CREATE INDEX events_rule ON events(agent_id, kind, ts);
@@ -81,10 +81,10 @@ CREATE TABLE tickets(
 CREATE UNIQUE INDEX tickets_open ON tickets(org_id, dedupe) WHERE stage <> 'closed';
 CREATE TABLE incidents(
   id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY, org_id bigint NOT NULL REFERENCES orgs(id) ON DELETE RESTRICT,
-  ticket_id bigint UNIQUE NOT NULL, number bigint NOT NULL, status text NOT NULL CHECK (status IN ('open','approved','notified','dismissed')),
+  ticket_id bigint NOT NULL, number bigint NOT NULL, status text NOT NULL CHECK (status IN ('open','approved','notified','dismissed')),
   aware_at timestamptz NOT NULL, created timestamptz NOT NULL DEFAULT now(), fields jsonb NOT NULL DEFAULT '{}',
   approved_by bigint REFERENCES users(id) ON DELETE RESTRICT, approved_at timestamptz, notified_at timestamptz,
-  dismiss_reason text NOT NULL DEFAULT '', UNIQUE(org_id, number), UNIQUE(org_id, id),
+  dismiss_reason text NOT NULL DEFAULT '', UNIQUE(org_id, number), UNIQUE(org_id, id), UNIQUE(org_id, ticket_id),
   FOREIGN KEY (org_id, ticket_id) REFERENCES tickets(org_id, id) ON DELETE RESTRICT);
 -- Every state a breach case has been in, word for word.
 CREATE TABLE incident_history(

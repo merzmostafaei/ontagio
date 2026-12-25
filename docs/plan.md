@@ -23,15 +23,15 @@ from here on the tags are `s01-postgresql`, `s02-deletion`, ...
 
 | Task | Content | Done when these pass | State |
 |---|---|---|---|
-| S1 | PostgreSQL instead of SQLite; private cluster; migrations; forced RLS; backup and restore; import from SQLite; `run.sh stop` | all old tests on PostgreSQL; app and sign-in roles are not owner/superuser/BYPASSRLS; no company set = no rows; a connection given back keeps no company; one company cannot read or change another's rows by SQL; audit, sign-in log and case history refuse UPDATE/DELETE/TRUNCATE; applied migration files cannot change; real restore gives equal counts and content; import from both old SQLite versions gives equal counts and keeps the file; Ctrl+C and `stop` leave no process | built and tested on its branch, waits for review and merge |
-| S2 | Deactivate instead of delete; erase personal data | schema test: every foreign key RESTRICT; no DELETE right on orgs, users, tickets, incidents; tickets, cases, audit stay after deactivation and erasure; cannot sign in; sessions, devices, codes, 2FA secrets gone; last active admin refused; same e-mail registers again as a new user without the old data | waits for S1 |
-| S3 | Two-step sign-in | built before this order (tag `stage-2`, 32 tests); verify on PostgreSQL, review by another worker | waits for S1 |
-| S4 | Telegram and e-mail alerts | the message has only ticket ID, severity, generic title, time left; no IP, name, host or log text can appear; fake receivers only; repeated and failed sends limited | waits for S2 |
-| S5 | AI triage (Claude API) | off by default; only listed fields leave; cap stops spending before the call; every error falls back to rules; no path from AI to breach, approval or L3 closing; prompt injection in fields changes nothing; fake API only | waits for S2 |
-| S6 | MCP server, read-only | no token = 401; one company only; no write tool exists; every call logged; tokens hashed, revocable | waits for S2 |
+| S1 | PostgreSQL instead of SQLite; private cluster; migrations; forced RLS; backup and restore; import from SQLite; `run.sh stop` | all old tests on PostgreSQL; app and sign-in roles are not owner/superuser/BYPASSRLS; no company set = no rows; a connection given back keeps no company; one company cannot read or change another's rows by SQL; audit, sign-in log and case history refuse UPDATE/DELETE/TRUNCATE; applied migration files cannot change; real restore gives equal counts and content; import from both old SQLite versions gives equal counts and keeps the file; Ctrl+C and `stop` leave no process | done, `s01-postgresql`. Sent back twice after security reviews (10 and 4 corrections) |
+| S2 | Deactivate instead of delete; erase personal data | schema test: every foreign key RESTRICT; no DELETE right on orgs, users, tickets, incidents; tickets, cases, audit stay after deactivation and erasure; cannot sign in; sessions, devices, codes, 2FA secrets gone; last active admin refused; same e-mail registers again as a new user without the old data | next |
+| S3 | Two-step sign-in | built before this order (tag `stage-2`, 32 tests); verify on PostgreSQL, review by another worker | done, `s03-signin`: verified on PostgreSQL and reviewed together with S1 |
+| S4 | Telegram and e-mail alerts | the message has only ticket ID, severity, generic title, time left; no IP, name, host or log text can appear; fake receivers only; repeated and failed sends limited | PAUSED unfinished: branch `s04-alerts`, not reviewed; continue from its worktree |
+| S5 | AI triage (Claude API) | off by default; only listed fields leave; cap stops spending before the call; every error falls back to rules; no path from AI to breach, approval or L3 closing; prompt injection in fields changes nothing; fake API only | accepted by the boss (45 tests), branch `s05-triage`, NOT merged: bring main in, rerun, merge |
+| S6 | MCP server, read-only | no token = 401; one company only; no write tool exists; every call logged; tokens hashed, revocable | accepted by the boss (27 tests), branch `s06-mcp`, NOT merged: bring main in, rerun, merge |
 | S7 | Wazuh intake adapter | sample alerts become the right events; unknown and broken alerts are counted, not sent; no raw text leaves; Docker files checked by `docker compose config`, not run | done, `s07-wazuh`. Wazuh itself never run |
 | S8 | WireGuard templates and docs | templates parse; no real key in them; nothing on this laptop's network changes | done, `s08-wireguard`. Never run on a real machine. S12 must add the proxy listener for it |
-| S9 | Response console, dry-run | no code path runs a command; approval by a second step; every request, approval and refusal logged | waits for S4-S6 |
+| S9 | Response console, dry-run | no code path runs a command; approval by a second step; every request, approval and refusal logged | accepted by the boss (66 tests), branch `s09-response`, NOT merged: merge after S5 and S6 |
 | S10 | Staff app: roles, least privilege | separate app and cookie; each role sees only what it may; access tests between companies; customers refused, staff refused in the customer console | waits for S2 |
 | S11 | Payments, mock provider | prices in the settings; signed test webhooks, replay refused; plan changes only from a verified event; no real provider call | waits for S10 |
 | S12 | Security, secrets, dependency review; browser check ES and EN; deployment files, `docs/deploy.md` | review findings fixed or listed; all checks pass; deployment files checked without running them here | S12a (deployment files, `docs/deploy.md`) merged; S12b last |
@@ -41,6 +41,11 @@ Handed on to later tasks:
 - Every task with a new public path adds it to `@console` in `deploy/server/Caddyfile` (S6 MCP, S11 payment webhook).
 - S10: systemd unit for the staff app on 8091.
 - S12b: requirements with hashes and without pytest; systemd unit for the agent; check the scripts against the real S1 commands (backup names, migrations folder); reviews; browser check ES and EN.
+
+- S2: erasure must also blank `mcp_tokens.name` (needs a grant) and consider account names in `responses.params`; deactivation ends MCP keys.
+- S10: if a role may act for a company, add it to `MAY` in `response.py`.
+- S12b: `response.own_addresses` in `install.sh` and `docs/deploy.md`; try the manual commands of S9 on a throw-away machine; new settings groups in the example file.
+- S5, S6 and S9 branched before the S1 corrections: `web/app.js` (`ticket(t)` line), `web/parts/README.md`, `web/dev/check.mjs`, `docs/decisions.md` and `signin.forget` will meet in the merges.
 
 Rules for every task: own ports and own PostgreSQL test cluster; a time limit on every test run; what a run starts, it stops, also after a failure;
 browser checks one at a time (shared lock); no test is skipped or weakened. Migration numbers: S1 0001, S2 0002, S4 0004, S5 0005, S6 0006, S9 0009, S10 0010, S11 0011.

@@ -524,9 +524,11 @@ async def test_address_behind_the_proxy(w):
     await c.start_server()
     w.clients.append(c)
     await c.post("/api/login", json={"email": "a@one.test", "password": "x"}, headers=H | {"X-Forwarded-For": "6.6.6.6, 203.0.113.7"})
+    await w.door.drain()
     assert w.con.execute("SELECT ip FROM auth_log ORDER BY id DESC LIMIT 1").fetchone()[0] == "203.0.113.7"
     plain = await w.browser()
     await plain.post("/api/login", json={"email": "a@one.test", "password": "x"}, headers=H | {"X-Forwarded-For": "6.6.6.6"})
+    await w.door.drain()
     assert w.con.execute("SELECT ip FROM auth_log ORDER BY id DESC LIMIT 1").fetchone()[0] == "127.0.0.1"
 
 
@@ -606,3 +608,244 @@ async def test_no_mail_when_the_transaction_fails(w):
             await w.door.post(con, await w.staff(), "x@y.test", "code", "es", code="1", browser="", device="", time="")
             raise ZeroDivisionError
     assert await w.mails() == [] and "mail.sent" not in w.actions()
+
+
+# --- strangers against the owner
+
+def forget_log(w):
+    w.con.execute("SET session_replication_role=replica")
+    w.con.execute("TRUNCATE auth_log")
+    w.con.execute("SET session_replication_role=origin")
+    w.door.throttle.seen.clear()
+
+
+def deadlocks(w):
+    w.con.execute("SELECT pg_stat_clear_snapshot()")
+    return w.con.execute("SELECT deadlocks FROM pg_stat_database WHERE datname=current_database()").fetchone()[0]
+
+
+async def test_strangers_and_the_owner_at_the_same_time(w):
+    """Wrong passwords, right ones and wrong codes together: no deadlock, no error, and every wrong code is counted."""
+    x, before = await w.browser(), deadlocks(w)
+    for _ in range(4):
+        forget_log(w)
+        me, again, two = await w.browser(), await w.browser(), await w.browser()
+        await w.start(me)
+        w.later(31)
+        await w.post(me, "login/code")
+        rs = await asyncio.gather(*(f for _ in range(4) for f in (w.start(x, password="wrong"), w.post(me, "login/verify", code="x"))),
+                                  w.start(again), w.start(again), w.start(two, "b@two.test"), w.start(two, "b@two.test"))
+        assert [r[0] for r in rs] == [401] * 8 + [200] * 4
+        await w.door.drain()
+        assert w.con.execute("SELECT max(wrong) FROM challenges WHERE method='code'").fetchone()[0] == 4
+        assert w.actions().count("second.failed") == 4 and w.actions().count("login.failed") == 4 and (await w.check_log())[1] is None
+        w.con.execute("UPDATE challenges SET status='dead',wrong=0")
+    assert deadlocks(w) == before
+
+
+async def test_cleaning_up_never_blocks_sign_ins(w):
+    s = await w.browser()
+    _, codes = await register_staff(w, s)
+    before = deadlocks(w)
+    for i in range(8):
+        forget_log(w)
+        a, b = await w.browser(), await w.browser()
+        _, r = await w.start(a)
+        await w.post(a, "link/answer", token=await w.token(), answer="yes", number=r["number"])
+        await w.start(b, "s@staff.test")
+        w.con.execute("INSERT INTO sessions(token,org_id,user_id,expires) SELECT %s||g||'-'||id,org_id,id,now()-interval '1 second' FROM users,generate_series(1,1000) g", (f"old{i}-",))
+        cleaning = [auth.clean(w.db), auth.clean(w.db)] if i % 2 else []         # and without it: signing in must not clean up
+        rs = await asyncio.gather(w.post(b, "login/verify", code=codes[i]), w.post(a, "login/status"), w.start(a, password="wrong"), *cleaning)
+        assert [r[0] for r in rs[:3]] == [200, 200, 401]
+        await w.door.drain()
+        await auth.clean(w.db)
+        assert w.con.execute("SELECT count(*) FROM sessions WHERE expires<now()").fetchone()[0] == 0
+    assert deadlocks(w) == before
+
+
+async def test_cleaning_up_waits_for_nobody(w):
+    w.con.execute("INSERT INTO sessions(token,org_id,user_id,expires) SELECT 'old'||g,org_id,id,now()-interval '1 second' FROM users,generate_series(1,2) g WHERE email='a@one.test'")
+    async with w.db.door() as con:
+        await con.execute("SELECT 1 FROM sessions WHERE token='old1' FOR UPDATE")
+        await asyncio.wait_for(auth.clean(w.db), 5)
+        assert w.con.execute("SELECT token FROM sessions").fetchall() == [("old1",)]
+
+
+async def test_a_setup_code_registers_one_app_only(w):
+    owner, thief, third = await w.browser(), await w.browser(), await w.browser()
+    code = await w.setup_code()
+    for c in (owner, thief, third):
+        await w.start(c, "s@staff.test")
+    _, a = await w.post(owner, "login/setup", code=code)
+    _, b = await w.post(thief, "login/setup", code=code)
+    rs = await asyncio.gather(w.post(owner, "login/verify", code=app_code(a["secret"])), w.post(thief, "login/verify", code=app_code(b["secret"])))
+    assert sorted(r[0] for r in rs) == [200, 401]
+    assert sorted([await w.inside(owner), await w.inside(thief)]) == [False, True]
+    assert (await w.post(third, "login/setup", code=code)) == (401, {"error": "signin_expired"})
+    # also if the other sign-in had stayed open
+    w.con.execute("UPDATE challenges SET status='waiting' WHERE method='enroll' AND status='dead'")
+    mine = w.con.execute("SELECT totp FROM users WHERE email='s@staff.test'").fetchone()
+    for c, r in ((owner, a), (thief, b)):
+        assert (await w.post(c, "login/verify", code=app_code(r["secret"], 1)))[1] == {"error": "signin_expired"}
+    assert w.con.execute("SELECT totp FROM users WHERE email='s@staff.test'").fetchone() == mine and w.actions().count("totp.on") == 1
+
+
+async def from_address(w, ip, email="a@one.test", password="wrong", token=None):
+    """A sign-in as it arrives from another address."""
+    try:
+        return await w.door.login({"email": email, "password": password}, ip, H["User-Agent"], token)
+    except signin.Refused as exc:
+        return str(exc)
+
+
+async def test_reset_mails_do_not_use_up_the_sign_in_mails(w):
+    x = await w.browser()
+    for _ in range(3):
+        for _ in range(8):
+            await w.post(x, "forgot", email="a@one.test")
+        await w.door.drain()
+        w.door.throttle.seen.clear()                    # another address, or later
+    assert len(w.mailer.box) == signin.RESETS_PER_HOUR
+    c = await w.browser()
+    assert [(await w.start(c))[0] for _ in range(signin.MAILS_PER_HOUR + 1)] == [200] * signin.MAILS_PER_HOUR + [429]
+
+
+async def test_a_stranger_cannot_lock_out_the_owner(w):
+    assert [await from_address(w, "6.6.6.6") for _ in range(10)] == ["bad_login"] * 8 + ["too_many"] * 2
+    assert (await from_address(w, "1.2.3.4", password=PW))["step"] == "email"
+    # one IPv6 network is one address, the next is not; an IPv4 address in IPv6 dress is the same one
+    assert [await from_address(w, f"2001:db8:0:1::{n:x}") for n in range(1, 10)] == ["bad_login"] * 8 + ["too_many"]
+    assert await from_address(w, "2001:db8:0:2::1") == "bad_login" and await from_address(w, "::ffff:6.6.6.6") == "too_many"
+
+
+async def test_an_attack_from_many_addresses_meets_the_account_limit(w, monkeypatch):
+    monkeypatch.setattr(signin, "ACCOUNT_LIMIT", 20)
+    owner = await w.enter(await w.browser())
+    token = next(c.value for c in owner.session.cookie_jar if "device" in c.key)
+    for email in ("a@one.test", "nobody@one.test"):                             # the same answers for both
+        assert [await from_address(w, f"10.0.0.{n}", email) for n in range(22)] == ["bad_login"] * 20 + ["too_many"] * 2
+    assert await from_address(w, "1.2.3.4", password=PW) == "too_many"
+    assert "session" in await from_address(w, "10.0.0.1", password=PW, token=token)          # the remembered browser gets in
+    assert await from_address(w, "1.2.3.4", "b@two.test", PW, token) != "too_many"          # and is nothing special for another account
+    # the remembered browser has a limit too, and a wrong cookie gives no counter of its own
+    assert [await from_address(w, "9.9.9.9", token=token) for _ in range(9)] == ["bad_login"] * 8 + ["too_many"]
+    assert await from_address(w, "9.9.9.9", token="invented") == "too_many"
+
+
+def test_the_counters_stay_small():
+    t = auth.Throttle(limit=2, most=100)
+    for n in range(1000):
+        t.attempt(n)
+    assert len(t.seen) == 100 and 999 in t.seen
+    t.attempt(999)
+    assert t.blocked(999) and not t.blocked(999, 3) and not t.blocked("new") and "new" not in t.seen
+    t.seen = {n: [time.time() - 700] for n in range(50)}
+    t.attempt("now")
+    assert list(t.seen) == ["now"]
+
+
+async def test_the_answer_does_not_wait_for_the_note(w):
+    """Writing it down takes longer for a known address, so it happens afterwards. The counting does not wait."""
+    async with w.db.door() as con:
+        await con.execute("SELECT pg_advisory_xact_lock(7003)")                 # nobody can write to the log now
+        rs = await asyncio.wait_for(asyncio.gather(*(from_address(w, "6.6.6.6", e) for e in ("a@one.test", "nobody@one.test") for _ in range(5))), 5)
+        assert sorted(rs) == ["bad_login"] * 8 + ["too_many"] * 2 and w.actions() == []
+    await w.door.drain()
+    assert w.actions() == ["login.failed"] * 8
+
+
+async def test_guessed_codes_meet_a_daily_limit_and_make_one_ticket(w):
+    c = await w.enter(await w.browser())
+    _, r = await w.post(c, "account/totp-start", password=PW)
+    await w.post(c, "account/totp-confirm", password=PW, code=app_code(r["secret"], -1))
+    d = await w.browser()
+    await w.start(d)
+    await w.post(d, "login/verify", code=app_code(r["secret"]))
+    device = next(x.value for x in d.session.cookie_jar if "device" in x.key)
+    x, tickets = await w.browser(), "SELECT severity,data->>'service',(data->>'user_id')::int FROM tickets WHERE rule='second_factor_guessing'"
+
+    async def guess(n):
+        for i in range(n):
+            if i % 5 == 0:
+                assert (await w.start(x))[1] == {"step": "totp"}
+            await w.post(x, "login/verify", code="000000" if app_code(r["secret"]) != "000000" else "000001")
+        await w.door.drain()
+
+    async def age(hours):
+        w.con.execute("SET session_replication_role=replica")
+        w.con.execute("UPDATE auth_log SET ts=ts-make_interval(hours=>%s)", (hours,))
+        w.con.execute("SET session_replication_role=origin")
+
+    for _ in range(2):
+        await guess(signin.FAILS)
+        assert (await w.start(x))[0] == 429
+        await age(1)
+    assert w.con.execute(tickets).fetchall() == []
+    await guess(signin.FAILS)
+    assert w.con.execute(tickets).fetchall() == [("high", "ontagio", 1)]
+    await age(1)
+    assert await w.start(x) == (429, {"error": "too_many"})                     # ten minutes are over, the day is not
+    assert "session" in await from_address(w, "1.2.3.4", password=PW, token=device)    # it is not asked for a code
+    async with w.db.door() as con:
+        u = await signin.user_by_email(con, "a@one.test")
+        await signin.reset_second_factor(con, w.keys, u)
+    assert (await w.start(x))[1]["step"] == "email"                             # the local command clears it
+    await w.door._guessing(u)
+    assert len(w.con.execute(tickets).fetchall()) == 1                          # once a day
+
+
+async def wrong_codes(w, n, email="a@one.test"):
+    async with w.db.door() as con:
+        u = await signin.user_by_email(con, email)
+        for _ in range(n):
+            await authlog.write(con, w.keys, u, "second.failed", method="totp")
+
+
+async def with_app(w):
+    c = await w.enter(await w.browser())
+    _, r = await w.post(c, "account/totp-start", password=PW)
+    await w.post(c, "account/totp-confirm", password=PW, code=app_code(r["secret"], -1))
+    return c
+
+
+async def by_mail(w, new):
+    x = await w.browser()
+    await w.post(x, "forgot", email="a@one.test")
+    assert (await w.post(x, "link/answer", token=await w.token(), password=new))[0] == 200
+
+
+@pytest.mark.parametrize("app", [False, True])
+async def test_a_new_password_starts_the_count_of_wrong_codes_again(w, app):
+    c = await (with_app(w) if app else w.enter(await w.browser()))
+    new = await w.browser()
+    await wrong_codes(w, signin.FAILS_PER_DAY)
+    assert (await w.start(new))[0] == 429
+    assert (await w.post(c, "account/password", password=PW, new="a brand new one"))[0] == 200
+    assert (await w.start(new, password="a brand new one"))[0] == 200
+    # the old password is worth nothing, before and after new failures
+    assert (await w.start(new))[0] == 401
+    await wrong_codes(w, signin.FAILS_PER_DAY)
+    assert (await w.start(new))[0] == 401 and (await w.start(new, password="a brand new one"))[0] == 429
+    # with an app a second change on the same day gives no new guesses: a stolen session could go on for ever
+    assert (await w.post(c, "account/password", password="a brand new one", new="yet another one"))[0] == 200
+    assert (await w.start(new, password="yet another one"))[0] == (429 if app else 200)
+    async with w.db.door() as con:
+        await authlog.write(con, w.keys, await signin.user_by_email(con, "a@one.test"), "password.local")
+    assert (await w.start(new, password="yet another one"))[0] == 200
+
+
+@pytest.mark.parametrize("app", [False, True])
+async def test_a_reset_by_mail_starts_the_count_again_only_without_an_app(w, app):
+    if app:
+        await with_app(w)
+    await wrong_codes(w, signin.FAILS_PER_DAY)
+    for new in ("a brand new one", "yet another one"):
+        await by_mail(w, new)
+        assert (await w.start(await w.browser(), password=new))[0] == (429 if app else 200)
+
+
+async def test_one_ipv6_line_with_many_networks(w):
+    for n in range(3):
+        assert [await from_address(w, f"2001:db8:7:{n}::1") for _ in range(8)] == ["bad_login"] * 8
+    assert await from_address(w, "2001:db8:7:9::1") == "too_many"
+    assert await from_address(w, "2001:db8:8:9::1") == "bad_login" and await from_address(w, "10.0.0.1") == "bad_login"

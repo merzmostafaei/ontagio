@@ -1,6 +1,7 @@
 """Passwords, sessions and agent tokens. Tokens are stored only as hashes."""
 import hashlib
 import hmac
+import ipaddress
 import secrets
 import time
 
@@ -36,7 +37,6 @@ def token_hash(token):
 
 async def new_session(con, user, device_id=None):
     token = secrets.token_urlsafe(32)
-    await con.execute("DELETE FROM sessions WHERE expires<now()")
     await con.execute("INSERT INTO sessions(token,org_id,user_id,expires,device_id) VALUES(%s,%s,%s,%s,%s)",
                       (token_hash(token), user["org_id"], user["id"], ago(-SESSION_SECONDS), device_id))
     return token
@@ -50,28 +50,45 @@ async def session_user(con, token):
                      "WHERE s.token=%s AND s.expires>now() AND u.deactivated_at IS NULL AND o.deactivated_at IS NULL", (token_hash(token),))
 
 
-async def clean(con):
-    """Expired sessions, devices and sign-ins in progress. Nothing else is ever deleted here."""
-    await con.execute("DELETE FROM sessions WHERE expires<now()")
-    await con.execute("DELETE FROM devices d WHERE expires<now() AND NOT EXISTS(SELECT 1 FROM sessions s WHERE s.device_id=d.id)")
-    await con.execute("DELETE FROM challenges WHERE expires<now()-interval '1 day'")
-    await con.execute("DELETE FROM mail_links WHERE expires<now()-interval '1 day'")
+async def clean(db):
+    """Expired sessions, devices and sign-ins in progress. Nothing else is ever deleted here.
+    Rows that somebody is using are left for the next time: this waits for nobody, so it cannot be part of a deadlock.
+    Devices get an hour more, for a sign-in that began while they were still good."""
+    for table, key, old in (("sessions", "token", "x.expires<now()"),
+                            ("devices", "id", "x.expires<now()-interval '1 hour' AND NOT EXISTS(SELECT 1 FROM sessions s WHERE s.device_id=x.id)"),
+                            ("challenges", "id", "x.expires<now()-interval '1 day'"), ("mail_links", "id", "x.expires<now()-interval '1 day'")):
+        async with db.door() as con:
+            await con.execute(f"DELETE FROM {table} WHERE {key} IN (SELECT {key} FROM {table} x WHERE {old} FOR UPDATE SKIP LOCKED)")
+
+
+def network(ip, bits=64):
+    """What counts as one address. With IPv6 one home or server has a whole /64."""
+    try:
+        a = ipaddress.ip_address(ip)
+    except ValueError:
+        return ip
+    if a.version == 6 and a.ipv4_mapped:
+        return str(a.ipv4_mapped)
+    return str(a) if a.version == 4 else str(ipaddress.ip_network((a, bits), strict=False))
 
 
 class Throttle:
-    """At most `limit` failures per key in `window` seconds."""
-    def __init__(self, limit=8, window=600):
-        self.limit, self.window, self.seen = limit, window, {}
+    """At most `limit` failures per key in `window` seconds. It remembers at most `most` keys; the oldest go first."""
+    def __init__(self, limit=8, window=600, most=50000):
+        self.limit, self.window, self.most, self.seen = limit, window, most, {}        # seen: in order of the last failure
 
-    def blocked(self, key):
-        now = time.time()
-        self.seen = {k: r for k, v in self.seen.items() if (r := [t for t in v if t > now - self.window])}
-        return len(self.seen.get(key, ())) >= self.limit
+    def blocked(self, key, limit=None):
+        fresh = [t for t in self.seen.get(key, ()) if t > time.time() - self.window]
+        if key in self.seen:
+            self.seen[key] = fresh
+        return len(fresh) >= (limit or self.limit)
 
     def attempt(self, key):
         """Counts it as a failure before the answer is known, so many at once cannot slip past the limit."""
         t = time.time()
-        self.seen.setdefault(key, []).append(t)
+        self.seen[key] = [*self.seen.pop(key, ()), t]
+        while (first := next(iter(self.seen))) != key and (len(self.seen) > self.most or not self.seen[first] or self.seen[first][-1] < t - self.window):
+            del self.seen[first]
         return t
 
     def forgive(self, key, t):

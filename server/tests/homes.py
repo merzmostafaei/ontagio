@@ -27,14 +27,15 @@ class Home:
         self.env = {**os.environ, "ONTAGIO_DATA": str(folder), "ONTAGIO_CONFIG": str(folder / "settings.local.json"), "ONTAGIO_PG_FAST": "1"}
         self.env.pop("ONTAGIO_DB", None)
 
-    def start(self, *args):
-        return subprocess.Popen([sys.executable, "-m", "ontagio", *map(str, args)], cwd=SERVER, env=self.env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+    def start(self, *args, stdin=subprocess.DEVNULL):
+        return subprocess.Popen([sys.executable, "-m", "ontagio", *map(str, args)], cwd=SERVER, env=self.env, stdin=stdin, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                                 text=True, start_new_session=True)
 
-    def run(self, *args, ok=True):
-        p = self.start(*args)
+    def run(self, *args, ok=True, text=None):
+        """text: what a person would type."""
+        p = self.start(*args, stdin=subprocess.DEVNULL if text is None else subprocess.PIPE)
         try:
-            out = p.communicate(timeout=40)[0]
+            out = p.communicate(text, timeout=40)[0]
         finally:
             if p.poll() is None:
                 p.kill()
