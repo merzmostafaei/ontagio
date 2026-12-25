@@ -7,6 +7,8 @@ ROOT = Path(__file__).resolve().parents[2]
 DEFAULTS = {
     "base_url": "",                 # the address people open, for links in e-mails; empty: http://localhost:<port>
     "timezone": "Europe/Madrid",
+    # Written by Ontagio itself the first time it starts its database.
+    "database": {"port": 0, "super_password": "", "owner_password": "", "login_password": "", "app_password": ""},
     # Empty host: messages are only saved as files in server/data/mail/.
     "mail": {"host": "", "port": 587, "user": "", "password": "", "from": ""},
 }
@@ -28,8 +30,24 @@ def merge(base, given, where=""):
     return out
 
 
-def load(path=None):
-    path = Path(path or os.environ.get("ONTAGIO_CONFIG") or ROOT / "config" / "ontagio.local.json")
+def where():
+    return Path(os.environ.get("ONTAGIO_CONFIG") or ROOT / "config" / "ontagio.local.json")
+
+
+def save_group(name, values):
+    """Changes one group of the settings file and leaves the rest as the owner wrote it."""
+    path = where()
+    whole = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+    path.parent.mkdir(parents=True, exist_ok=True)
+    part = path.with_name(path.name + ".part.local.json")
+    with os.fdopen(os.open(part, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w", encoding="utf-8") as f:
+        json.dump(whole | {name: values}, f, indent=2, ensure_ascii=False)
+        f.write("\n")
+    part.replace(path)
+
+
+def load():
+    path = where()
     if not path.exists():
         return merge(DEFAULTS, {})
     if path.stat().st_mode & 0o077:
