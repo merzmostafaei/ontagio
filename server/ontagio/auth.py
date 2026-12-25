@@ -105,16 +105,15 @@ class Throttle:
 
 
 class Gate:
-    """Before the database is asked about a session or an agent's key. Tokens that were good are remembered (as hashes) and always looked up;
-    all others only one at a time, and not at all after `limit` wrong ones a minute from the same address. So a flood with invented tokens
-    costs one connection at most, and those who are already in do not notice it, also behind the same address."""
+    """Before the database is asked about a session or an agent's key. Tokens that are good are remembered (as hashes) and always looked up;
+    all others only one at a time, and invented ones not at all after `limit` wrong ones a minute from the same address. So a flood costs
+    one connection at most, and those who are already in do not notice it, also behind the same address."""
     def __init__(self, limit=60, most=50000):
-        self.wrong, self.most, self.seen = Throttle(limit, 60), most, {}        # seen: hash -> still good? A token that has ended never comes back.
+        self.wrong, self.most, self.seen = Throttle(limit, 60), most, {}        # seen: hash -> was it good the last time?
         self.turn = Turns(1, 5)
 
-    def known(self, token):
-        """True, False when it has ended, None when it was never seen."""
-        return self.seen.get(token_hash(token))
+    def good(self, token):
+        return self.seen.get(token_hash(token), False)
 
     def remember(self, token, good=True):
         key = token_hash(token)
@@ -125,21 +124,20 @@ class Gate:
 
     async def look(self, ip, token, find):
         """What find() gives for this token, or None. It asks the database; Refused("too_many", 429): not now."""
-        known = self.known(token) if token else False
-        if known is False:
+        if not token:
             return None
-        if known:
+        if self.good(token):
             found = await find()
         else:
-            ip = network(ip)
-            if self.wrong.blocked(ip):          # before standing in line, and again after it
+            ip, real = network(ip), token_hash(token) in self.seen          # real: it was good once and has ended. That is no guessing
+            if not real and self.wrong.blocked(ip):          # before standing in line, and again after it
                 raise Refused("too_many", 429)
             async with self.turn.take(None):
-                if self.wrong.blocked(ip):
+                if not real and self.wrong.blocked(ip):
                     raise Refused("too_many", 429)
                 found = await find()
-                if not found:
+                if not found and not real:
                     self.wrong.attempt(ip)
-        if found or known:
-            self.remember(token, bool(found))
+                    return None
+        self.remember(token, bool(found))
         return found

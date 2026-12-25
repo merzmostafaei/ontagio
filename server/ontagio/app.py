@@ -55,7 +55,7 @@ async def signed_in(request, cookie, app="console", awake=False):
     async def find():
         async with request.app[CTX].db.door() as con:
             return await auth.session_user(con, token, app, awake)
-    if not token or gate.known(token) is None and request.can_read_body and not await gate.look(request[IP], token, find):
+    if not token or not gate.good(token) and request.can_read_body and not await gate.look(request[IP], token, find):
         return None             # nobody: the body is not worth reading
     # The look that counts comes after the body: one that arrives slowly must not outlive the session it came with.
     await request.read()

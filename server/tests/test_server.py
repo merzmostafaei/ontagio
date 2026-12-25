@@ -392,8 +392,7 @@ async def test_unknown_tokens_do_not_reach_the_database(env, monkeypatch):
     assert (await send(c, b["token"], [])).status == 200                # a new key works at once
     await c.post(f"/api/agents/{b['id']}/revoke", json={}, headers=H)
     assert (await send(c, b["token"], [])).status == 401
-    asked.clear()
-    assert (await send(c, b["token"], [])).status == 401 and not asked           # ended is ended
+    assert [r.status for r in await asyncio.gather(*(send(c, b["token"], []) for _ in range(80)))] == [401] * 80           # a key that has ended is no guessing
 
 
 async def test_health_is_cheap_and_true(env, monkeypatch):
