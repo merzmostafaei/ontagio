@@ -257,6 +257,20 @@ class Agent:
                 return
             msg = {"version": VERSION, "events": self.queue[:400]}
 
+    def forever(self):
+        problem = None
+        while True:
+            try:
+                self.step()
+                if problem:
+                    print("connected again", file=sys.stderr, flush=True)
+                problem = None
+            except (OSError, ValueError) as exc:
+                if str(exc) != problem:
+                    problem = str(exc)
+                    print(f"cannot send, will keep trying: {problem}", file=sys.stderr, flush=True)
+            time.sleep(max(5, self.c.get("every_seconds", 15)))
+
 
 class NoRedirect(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, *_):
@@ -289,18 +303,7 @@ def main():
     check_url(config["url"])
     os.umask(0o077)
     a = Agent(config, config.get("state", os.path.splitext(sys.argv[1])[0] + ".state.local.json"))
-    problem = None
-    while True:
-        try:
-            a.step()
-            if problem:
-                print("connected again", file=sys.stderr, flush=True)
-            problem = None
-        except (OSError, ValueError) as exc:
-            if str(exc) != problem:
-                problem = str(exc)
-                print(f"cannot send, will keep trying: {problem}", file=sys.stderr, flush=True)
-        time.sleep(max(5, config.get("every_seconds", 15)))
+    a.forever()
 
 
 if __name__ == "__main__":

@@ -1,0 +1,42 @@
+# Wazuh manager only, for a separate server. Read README.md first.
+# Shortened from single-node/docker-compose.yml of wazuh-docker v4.14.12 (GPLv2).
+name: ontagio-wazuh
+services:
+  manager:
+    image: wazuh/wazuh-manager:4.14.12
+    hostname: wazuh.manager
+    restart: unless-stopped
+    mem_limit: ${WAZUH_MEMORY:-4g}
+    ulimits:
+      nofile: {soft: 655360, hard: 655360}
+    ports:
+      - "${WAZUH_BIND:-127.0.0.1}:1514:1514"      # events from the Wazuh agents
+      - "${WAZUH_BIND:-127.0.0.1}:1515:1515"      # registration of new Wazuh agents
+      - "127.0.0.1:55000:55000"                   # management API
+    environment:
+      API_USERNAME: ${WAZUH_API_USER:?set it in .env}
+      API_PASSWORD: ${WAZUH_API_PASSWORD:?set it in .env}
+    volumes:
+      - ./logs:/var/ossec/logs                    # the Ontagio intake reads logs/alerts/alerts.json
+      - api:/var/ossec/api/configuration
+      - etc:/var/ossec/etc
+      - queue:/var/ossec/queue
+      - multigroups:/var/ossec/var/multigroups
+      - integrations:/var/ossec/integrations
+      - active_response:/var/ossec/active-response/bin
+      - agentless:/var/ossec/agentless
+      - wodles:/var/ossec/wodles
+      - filebeat_etc:/etc/filebeat
+      - filebeat_var:/var/lib/filebeat
+
+volumes:
+  api:
+  etc:
+  queue:
+  multigroups:
+  integrations:
+  active_response:
+  agentless:
+  wodles:
+  filebeat_etc:
+  filebeat_var:
