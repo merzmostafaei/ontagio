@@ -128,6 +128,9 @@ One program that sends big messages without a pause makes the other agents of th
 never two at the same moment (23 MiB); and of up to 60 companies the cleaned events of one message each (0.7 MiB each). The small network buffers of open connections come on top.
 With more than 60 messages at the same moment some agents get 503 and try again in their next round (15 seconds): raise `all_bodies` when there are that many.
 
+Known limit: five companies that each keep 12 slow messages open hold all 60 places, and then the agents of everybody get 503 until they stop. The agents keep their events,
+signing in and the pages are not affected. The program's log then says, at most once a minute, which companies hold the most places (numbers only): revoke those keys.
+
 **No `MemoryMax` or `MemoryHigh` in `ontagio.service`:** PostgreSQL runs in the same unit. At a hard limit the kernel may kill one of its processes, and then PostgreSQL ends all
 connections and recovers; its file cache counts too. `MemoryHigh` slows down everything in the unit, also a transaction that holds a lock. The program limits itself instead,
 and 4 GB (`docs/deploy.md`) leave room. For a real limit PostgreSQL would first need a unit of its own.

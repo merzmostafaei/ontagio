@@ -5,6 +5,7 @@ the pool, and without it Row-Level Security shows no rows at all."""
 import asyncio
 import contextlib
 import logging
+import time
 from datetime import datetime, timedelta, timezone
 
 from psycopg.errors import LockNotAvailable
@@ -71,6 +72,7 @@ class DB:
         self.messages = Turns(1, 8)         # agents' messages, one per company (ingest.py); an agent gives up after 15 seconds
         # Messages in memory, counted before their body is read: of one company the one at work and 11 that wait; and of all companies together.
         self.bodies, self.all_bodies = Turns(12, 0), Turns(60, 0)
+        self.full_said = -60
 
     async def open(self):
         for p in self.pools.values():
@@ -151,6 +153,14 @@ class DB:
 
     def door(self):
         return self._transaction(self.login)
+
+    def say_if_full(self):
+        """A line in the log, at most one a minute, when no company can send: who holds the places for messages. Numbers only."""
+        if self.all_bodies.used.get(None, (None, 0))[1] < self.all_bodies.most or time.monotonic() < self.full_said + 60:
+            return
+        self.full_said = time.monotonic()
+        most = sorted(((held[1], org) for org, held in self.bodies.used.items()), reverse=True)[:5]
+        log.warning("all %d places for messages of agents are taken; most by %s", self.all_bodies.most, ", ".join(f"company {org} ({n})" for n, org in most))
 
     @contextlib.asynccontextmanager
     async def company_door(self, org_id, ending=False, who=None, seconds=None):

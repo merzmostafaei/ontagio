@@ -128,7 +128,7 @@ async def test_a_message_cut_in_the_middle(w, monkeypatch):         # noqa: F811
     assert w.n("events") == 350 and not w.db.messages.used
 
 
-async def test_waiting_messages_take_little_memory(w, monkeypatch):         # noqa: F811
+async def test_waiting_messages_take_little_memory(w, monkeypatch, caplog):         # noqa: F811
     """Many big messages at once while the company is busy: a few wait, unread, and the others hear it at once. Also a full server, and a slow sender."""
     c, two = await w.person(MARTA), await w.person("b@two.test")
     mine, other = [{"Authorization": "Bearer " + (await w.post(x, "agents", name="a", platform="x"))[1]["token"]} for x in (c, two)]
@@ -146,8 +146,12 @@ async def test_waiting_messages_take_little_memory(w, monkeypatch):         # no
         w.con.execute(FREE, (1,))
     assert [r.status for r in await asyncio.gather(*jobs - done)] == [200] * 12 and len(read) == 13
     monkeypatch.setattr(w.db.all_bodies, "most", 1)
-    async with w.db.all_bodies.take(None):          # the server is full
-        assert (await two.post("/ingest", json={"events": []}, headers=other)).status == 503
+    assert "places for messages" not in caplog.text
+    monkeypatch.setattr(w.db, "full_said", -60)
+    async with w.db.bodies.take(1), w.db.all_bodies.take(None):          # the server is full
+        for _ in range(2):
+            assert (await two.post("/ingest", json={"events": []}, headers=other)).status == 503
+    assert [m.getMessage() for m in caplog.records if "places for messages" in m.getMessage()] == ["all 1 places for messages of agents are taken; most by company 1 (1)"]
 
     async def slow():
         yield b'{"events":'

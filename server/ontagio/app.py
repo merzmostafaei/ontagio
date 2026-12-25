@@ -208,6 +208,7 @@ def make_app(ctx, *, secure_cookie=False, retention_days=30, background=True):
                               (auth.token_hash(token),))
         if not agent:
             return answer({"error": "unknown_agent"}, status=401)
+        db.say_if_full()
         async with db.bodies.take(agent["org_id"]), db.all_bodies.take(None):
             try:
                 async with asyncio.timeout(ingest.BODY_SECONDS):
