@@ -245,7 +245,7 @@ class Cluster:
         part.rename(file)
 
     def restore(self, file, stamp, database=REAL, check=lambda con: None):
-        """Into a new database first; only if that works, and `check` accepts it, do the names change. The one before is kept."""
+        """Into a new database first; only if that works, and `check` accepts it (restore.py also ends old access there), do the names change. The one before is kept."""
         if self.exists(database) and self.users_of(database):
             raise SystemExit("Stop Ontagio first.")
         new, before = f"{database}_new_{stamp}", f"{database}_before_{stamp}"

@@ -61,7 +61,7 @@ the port itself is there. Giving the agent root for that is not worth it.
 systemctl daemon-reload
 systemctl enable --now ontagio-agent
 systemctl status ontagio-agent
-journalctl -u ontagio-agent -n 20              # silence is good; "cannot send" says why
+journalctl -u ontagio-agent -n 20              # silence is good; "cannot send" and "cannot read" say why
 ```
 
 | Check | Good result |
@@ -75,7 +75,20 @@ journalctl -u ontagio-agent -n 20              # silence is good; "cannot send" 
 If you watch a separate disk under `/home`, the sandbox hides it. Then `systemctl edit ontagio-agent` and write `[Service]` and
 `ProtectHome=read-only`.
 
-It starts again 30 seconds after any end, also after a restart of the server. While Ontagio does not answer, it keeps the newest 5000 events.
+It starts again 30 seconds after any end, also after a restart of the server. While Ontagio does not answer, it keeps
+up to 4500 events and then stops reading. Afterwards it goes on where it stopped, at most 5000 lines at a time, divided among the logs, as long as
+the logs still have those lines. Ontagio refuses events older than 7 days. Lines of a *file* get the time at which they are read.
+
+After a rotation it first finishes the old file, but only under the name `FILE.1` and not compressed. **If a file is rotated twice, or compressed
+at once, while the agent is behind, the rest of those lines is lost and nobody is told.** In logrotate use `delaycompress`, and do not rotate by
+size too often. The systemd journal does not have this problem as long as it is large enough.
+
+**A log that cannot be read:** the third time in a row Ontagio opens the ticket "Service down" with the service `log: NAME`, and closes it when
+all logs of that service can be read again. The reason is only on this server: `journalctl -u ontagio-agent`, "cannot read ...". With "Failed to
+seek to cursor" the journal was replaced or damaged: stop the agent, delete `agent.state.local.json` (events that still wait are lost), start it. A log that can be read
+but has nothing in it looks like a quiet server: do the check with one wrong password below step 4 after each change.
+
+Version 0.1.0 (the console shows the number) could stop reporting after a long backlog and still look active. Update it: step 5.
 
 ## 5. Update
 

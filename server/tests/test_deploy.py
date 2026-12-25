@@ -1,14 +1,19 @@
 """deploy/server: the scripts run in a temporary folder with stand-ins for system programs. Nothing on this machine changes."""
 import configparser
+import http.client
 import importlib.metadata
 import json
 import os
 import re
 import shutil
+import socket
 import subprocess
 import sys
 import tarfile
 import tempfile
+import threading
+import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 import pytest
@@ -195,7 +200,12 @@ def test_the_proxy_block_of_the_staff_app():
     """Commented out, and right once the marks are removed: an address filter first, and only the paths that the program has."""
     text = (SERVER / "Caddyfile").read_text()
     block = "\n".join(line.removeprefix("# ") for line in re.search(r"(?ms)^# staff\.ontagio\.example \{\n.*?^# \}$", text)[0].splitlines())
-    assert block.count("{") == block.count("}") == 5 and "reverse_proxy 127.0.0.1:8091" in block and block.index("abort @outside") < block.index("handle @staff")
+    assert block.count("{") == block.count("}") == 7 and "reverse_proxy 127.0.0.1:8091" in block
+    # Inside "route" the order is the written one. Outside it Caddy puts "abort" after every "handle".
+    assert re.findall(r"(?m)^\t*(?:route|handle|abort|respond|reverse_proxy)\b.*", block) == [
+        "\troute {", "\t\thandle @outside {", "\t\t\tabort", "\t\thandle @staff {", "\t\t\treverse_proxy 127.0.0.1:8091", "\t\thandle {", "\t\t\trespond 404"]
+    for f in (SERVER / "Caddyfile", SERVER / "wireguard/ingest.caddy"):
+        assert not re.search(r"(?m)^[#\s]*(abort|respond|error|redir) @", f.read_text()), f
     assert re.search(r"@staff path (.*)", block)[1].split() == ["/", "/static/*", "/api/*"] and "/static/staff*" in text
     served = set(re.findall(r"""routes\.\w+\(f?"(/[^"]*)\"""", (REPO / "server/ontagio/staff.py").read_text()))
     assert {p for p in served if not p.startswith(("/api/", "/static/"))} == {"/", "/healthz"}
@@ -248,6 +258,93 @@ def test_caddyfile():
 def test_caddyfile_with_caddy():
     done = subprocess.run(["caddy", "adapt", "--adapter", "caddyfile", "--config", str(SERVER / "Caddyfile")], capture_output=True, text=True, timeout=20)
     assert done.returncode == 0, done.stderr
+
+
+@pytest.fixture
+def proxy(tmp_path):
+    """The real Caddy with our files on 127.0.0.1: other names, ports and addresses, the staff block open, and small servers behind it."""
+    seen, servers, ports = [], [], []
+    for name in ("console", "staff"):
+        class Behind(BaseHTTPRequestHandler):
+            def do_GET(self, name=name):
+                self.rfile.read(int(self.headers.get("Content-Length", 0)))
+                seen.append((name, self.path, self.headers["X-Forwarded-For"]))
+                self.send_response(200)
+                self.end_headers()
+                self.wfile.write(name.encode())
+            do_POST = do_GET
+
+            def log_message(self, *_):
+                pass
+        servers.append(ThreadingHTTPServer(("127.0.0.1", 0), Behind))
+        threading.Thread(target=servers[-1].serve_forever, daemon=True).start()
+        ports.append(servers[-1].server_port)
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        port = s.getsockname()[1]
+    text = (SERVER / "Caddyfile").read_text().replace("import /etc/caddy/ontagio.d/*.caddy\n", (SERVER / "wireguard/ingest.caddy").read_text())
+    text = re.sub(r"(?ms)^# staff\.ontagio\.example \{\n.*?^# \}$", lambda m: re.sub(r"(?m)^# ", "", m[0]), text)
+    for old, new in (("\nontagio.example {", f"\nhttp://console.test:{port} {{"), ("\nstaff.ontagio.example {", f"\nhttp://staff.test:{port} {{"),
+                     ("https://ingest.ontagio.example:8443 {", f"http://ingest.test:{port} {{"), ("bind 10.77.0.1", "bind 127.0.0.1"), ("\tadmin off\n", "\tadmin off\n\tdefault_bind 127.0.0.1\n"),
+                     ("not remote_ip 203.0.113.10/32", "not remote_ip 127.0.0.1/32"), ("127.0.0.1:8090", f"127.0.0.1:{ports[0]}"), ("127.0.0.1:8091", f"127.0.0.1:{ports[1]}")):
+        assert old in text, old
+        text = text.replace(old, new)
+    (tmp_path / "Caddyfile").write_text(text)
+    env = {"PATH": os.environ["PATH"], "HOME": str(tmp_path), "XDG_DATA_HOME": str(tmp_path / "data"), "XDG_CONFIG_HOME": str(tmp_path / "config")}
+    with (tmp_path / "log").open("w") as log:
+        caddy = subprocess.Popen(["caddy", "run", "--adapter", "caddyfile", "--config", str(tmp_path / "Caddyfile")], env=env, stdout=log, stderr=log)
+
+    def ask(host, path, source="127.0.0.1", body=None, **headers):
+        """The status, or None: closed without an answer."""
+        con = http.client.HTTPConnection("127.0.0.1", port, timeout=10, source_address=(source, 0))
+        try:
+            con.request("GET" if body is None else "POST", path, body, {"Host": f"{host}.test:{port}", **headers})
+            return con.getresponse().status
+        except (http.client.RemoteDisconnected, ConnectionResetError):
+            return None
+        finally:
+            con.close()
+    ask.seen = seen
+    try:
+        for _ in range(100):
+            assert caddy.poll() is None, (tmp_path / "log").read_text()
+            try:
+                socket.create_connection(("127.0.0.1", port), 1).close()
+                break
+            except OSError:
+                time.sleep(.1)
+        yield ask
+    finally:
+        caddy.terminate()
+        try:
+            caddy.wait(10)
+        except subprocess.TimeoutExpired:
+            caddy.kill()
+            caddy.wait(10)
+        for s in servers:
+            s.shutdown()
+            s.server_close()
+
+
+@pytest.mark.skipif(not shutil.which("caddy"), reason="Caddy is not installed here")
+def test_what_the_proxy_lets_through(proxy):
+    stranger = "127.0.0.2"
+    for path in ("/", "/static/staff.js", "/api/state", "/healthz", "/nothing"):
+        assert proxy("staff", path, stranger) is None, path
+        assert proxy("staff", path, stranger, **{"X-Forwarded-For": "127.0.0.1", "X-Real-IP": "127.0.0.1", "Forwarded": "for=127.0.0.1"}) is None, path
+        assert proxy("staff", path, stranger, body=b"{}") is None, path
+    assert not proxy.seen
+    assert [proxy("staff", p) for p in ("/", "/static/staff.js", "/api/state", "/healthz", "/nothing", "/ingest", "/mcp")] == [200, 200, 200, 404, 404, 404, 404]
+    assert {s[0] for s in proxy.seen} == {"staff"} and proxy("staff", "/api/x", body=b"x" * 200_000) in (413, None)
+    # the console is for everybody, and gets the visitor's real address
+    proxy.seen.clear()
+    assert [proxy("console", p, stranger, **{"X-Forwarded-For": "6.6.6.6"}) for p in ("/", "/static/app.js", "/api/state", "/healthz")] == [200] * 4
+    assert {(s[0], s[2]) for s in proxy.seen} == {("console", stranger)}
+    for path in ("/static/staff.js", "/static/dev", "/static/dev/check.mjs", "/static/demo-mail.html", "/demo/mail", "/ingest", "/nothing"):
+        assert proxy("console", path) == 404, path
+    big = b"x" * 200_000
+    assert proxy("console", "/ingest", body=big) == proxy("ingest", "/ingest", body=big) == 200 and proxy("console", "/api/x", body=big) in (413, None)
+    assert [proxy("ingest", p) for p in ("/", "/ingest", "/api/state")] == [404] * 3 and proxy("ingest", "/", body=b"x") == 404
 
 
 def test_the_proxy_knows_every_entrance():

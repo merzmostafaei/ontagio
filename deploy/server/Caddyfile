@@ -58,23 +58,28 @@ ontagio.example {
 }
 
 # The app of Ontagio's own staff: off. To open it, see "The staff app" in docs/deploy.md. Only for the addresses in
-# remote_ip; everybody else gets no answer.
+# remote_ip; everybody else gets no answer. Caddy sorts directives by kind, not as they are written: a bare "abort @outside"
+# would come after every "handle" and stop nobody. "route" keeps the order that is written here. Do not change it.
 # staff.ontagio.example {
-# 	@outside not remote_ip 203.0.113.10/32
-# 	abort @outside
 # 	header {
 # 		Strict-Transport-Security "max-age=31536000"
 # 		-Server
 # 	}
+# 	@outside not remote_ip 203.0.113.10/32
 # 	@staff path / /static/* /api/*
-# 	handle @staff {
-# 		request_body {
-# 			max_size 128KiB
+# 	route {
+# 		handle @outside {
+# 			abort
 # 		}
-# 		reverse_proxy 127.0.0.1:8091
-# 	}
-# 	handle {
-# 		respond 404
+# 		handle @staff {
+# 			request_body {
+# 				max_size 128KiB
+# 			}
+# 			reverse_proxy 127.0.0.1:8091
+# 		}
+# 		handle {
+# 			respond 404
+# 		}
 # 	}
 # }
 

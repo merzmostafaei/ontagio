@@ -38,6 +38,7 @@ go_back() {
     # stopped, so it is complete; "restore" also keeps the changed database under another name.
     if [ -n "$(unknown_migrations "$NEW" "$OLD")" ]; then
         say "putting back the database from $BACKUP"
+        say "everybody will have to sign in again, and the keys for an AI are revoked"
         ontagio restore "$BACKUP" || say "THE DATABASE WAS NOT PUT BACK. See docs/deploy.md, When it fails."
     fi
     systemctl start ontagio

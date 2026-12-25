@@ -16,7 +16,7 @@ from pathlib import Path
 
 from aiohttp import web
 
-from . import alerts, auth, authlog, config, keys as keyfile, mail, people, pg, signin, sqlite_import, staff
+from . import alerts, auth, authlog, config, keys as keyfile, mail, people, pg, restore, signin, sqlite_import, staff
 from .app import make_app
 from .cases import AEPD_SECONDS
 from .db import DB, StaffDB, lock_org, now, one, rows
@@ -323,14 +323,7 @@ def main():
             print(f"Saved {file}\nKeep a copy on another machine. Keep {folder / 'server.key'} as well, in a DIFFERENT place: "
                   "without it the authenticator apps stop working, and together with the backup it opens them.")
         elif a.command == "restore":
-            check = {}
-            if not a.key_lost:
-                keys = keyfile.load(folder / "server.key")
-                check = {"check": lambda con: authlog.fits(con, keys)}
-            before = cluster.restore(a.file, stamp, database, **check)
-            print("People and companies that were deactivated or erased after this backup are active in it again: repeat deactivate-user, erase-user and deactivate-org.")
-            print(f"Restored: {sum(cluster.counts(database).values())} rows." + (f" The data from before is kept in the database {before}." if before else "")
-                  + (" The key was not checked. If it is lost, run new-key now." if a.key_lost else ""))
+            restore.run(cluster, database, a.file, stamp, None if a.key_lost else keyfile.load(folder / "server.key"))
         else:
             cluster.prepare(database)
             old = a.command == "import-sqlite"

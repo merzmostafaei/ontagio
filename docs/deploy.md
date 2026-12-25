@@ -127,7 +127,7 @@ apt update && apt install caddy
 ```
 
 Automatic updates do not cover this source by default: step 14, "Once a month".
-Our `Caddyfile` was checked with Caddy 2.11.9 (`caddy validate`, on 2026-12-25), not served by it.
+Our `Caddyfile` was checked with Caddy 2.11.9 on 2026-12-25: `caddy validate`, and served on one machine without certificates (a test does it wherever `caddy` is installed).
 
 ## 5. Install Ontagio
 
@@ -296,8 +296,25 @@ data, so also in the EU, and delete it afterwards), not on the real one:
 5. Write down the date and how long it took.
 
 On the real server, a restore is: `systemctl stop ontagio`, `ontagio restore FILE`, `systemctl start ontagio`. `server.key` must
-be the one of that backup; if not, the restore stops and nothing changes. The database from
-before is kept inside PostgreSQL as `ontagio_before_DATE_TIME`. It needs disk space and holds personal data, so remove it when you are
+be the one of that backup; if not, the restore stops and nothing changes.
+
+**After a restore old access is valid again**, because the backup does not know what you withdrew later. The restore itself signs everybody
+out, forgets all browsers, revokes all keys for an AI, and makes links in e-mails and setup codes useless; each company sees a line in its log.
+It compares the backup with the data it replaces and prints numbers of what was withdrawn since. Repeat all of this, best before the start:
+
+| Done after the backup | Repeat it with |
+|---|---|
+| Person or company deactivated, person erased | `ontagio deactivate-user`, `erase-user`, `deactivate-org` |
+| Authenticator app reset or replaced, recovery codes used | `ontagio reset-2fa`; the person sets the app up again |
+| Password changed (the old one works again) | `ontagio reset-password`, or the person uses "I forgot my password" |
+| E-mail address changed (the old one counts again) | the person, in the console |
+| Access of Ontagio's staff to a company ended | staff app, the company's page |
+| Agent removed, Telegram chat unlinked, AI switched off | the company, in its console: tell it |
+
+If the replaced data is damaged or on another server, there is no list: use your own notes. **After a break-in** the list is not enough, and
+whoever got in could have changed it: new passwords, authenticator apps and agent keys for everybody.
+
+The database from before is kept inside PostgreSQL as `ontagio_before_DATE_TIME`. It needs disk space and holds personal data, so remove it when you are
 sure that you do not need it. This cannot be undone:
 
 ```sh
@@ -309,6 +326,9 @@ set --
 
 Never remove `ontagio` itself. Ontagio must be running for this.
 
+A restore that was killed in the middle (power cut, `kill -9`) changes nothing, but leaves a half-filled database `ontagio_new_DATE_TIME`, also with
+personal data. After such an accident look at the list above and, when no restore is running, remove it in the same way with its own name.
+
 ## 12. Update
 
 Your computer: make a new archive with a new name (step 5) and copy it. Server:
@@ -319,7 +339,8 @@ Your computer: make a new archive with a new name (step 5) and copy it. Server:
 
 It installs the new release beside the old one, stops Ontagio, makes a backup, switches and waits for `/healthz`. Ontagio is off
 for about a minute; browsers get an error, agents send their events later. If the check fails, the old release comes back by
-itself. If the new release had changed the database, the backup from a minute before comes back with it.
+itself. If the new release had changed the database, the backup from a minute before comes back with it; then everybody signs in again and
+the keys for an AI must be made again.
 
 Changes in `Caddyfile` are **not** copied, because you may have edited yours. Compare:
 `diff /etc/caddy/Caddyfile /opt/ontagio/current/deploy/server/Caddyfile`.
@@ -339,7 +360,7 @@ cannot open it. The script then says so and does nothing. You choose:
 - better: correct the problem in a new release and update; nothing is lost;
 - or `rollback.sh --restore-database /var/lib/ontagio/backups/FILE.dump` with the backup from before the update (the script names
   it). **Everything written since then is missing in Ontagio:** tickets, breach decisions, the 72 h clock, the log. Write down the
-  open cases first.
+  open cases first. Access withdrawn since then is valid again: see "After a restore" in step 11.
 
 ## 14. Watching it and keeping it up to date
 
@@ -433,7 +454,11 @@ customers, the data processing agreement must say that Ontagio's staff can look 
    (Its cookies are only for HTTPS; these two make an exception for `localhost`, Safari does not.)
 4. Or with its own name: a DNS record `staff.console.your-domain.es`; in `/etc/caddy/Caddyfile` remove the `#` in front of the block at the end and put
    **your own fixed address** in `remote_ip` (several, with spaces). `caddy validate --adapter caddyfile --config /etc/caddy/Caddyfile && systemctl restart caddy`.
-   Everybody else gets no answer. The certificate still comes: Caddy answers Let's Encrypt itself, before the filter. **Not tried on a real server.**
+   Everybody else gets no answer. The certificate still comes: Caddy answers Let's Encrypt itself, before the filter. The filter was tried with a real Caddy 2.11.9 on one machine, **not on a real server**: do the check from another network in step 10.
+   **If you opened this block before 2026-12-26, correct it now.** It had `abort @outside` in a line of its own, and that stopped nobody: Caddy
+   sorts directives by kind and ran it after `handle`. Updates do not change your `/etc/caddy/Caddyfile`. Copy the new block, in which `route`
+   keeps the order, put in your name and address, validate and restart as above. The app also asks for a password and a code, so
+   the page was open to everybody, but not the data.
 5. Sign in, type the setup code, scan the picture, keep the recovery codes in the password manager. Then the checks of step 10.
 
 | What | How it behaves |
