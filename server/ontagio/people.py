@@ -28,7 +28,7 @@ ACTIVE = "deactivated_at IS NULL AND joined_at IS NOT NULL"
 
 async def _may(con, who, org_id=None):
     """org_id: a customer of this company may do it too. For them other companies' numbers do not exist."""
-    if who == "local":
+    if who in ("local", "rules"):
         return
     a = await one(con, signin.ACTIVE + "u.id=%s", (who,))
     if a and a["role"] == "admin":
@@ -116,9 +116,14 @@ async def erase_user(con, keys, user_id, who, typed):
 
 
 def _names(text, u):
-    """The address, or the full name. A first name alone could be somebody else's."""
-    words = [u["email"]] + ([u["name"]] if " " in u["name"].strip() else [])
-    return any(re.search(rf"(?<!\w){re.escape(w.strip())}(?!\w)", text, re.I) for w in words)
+    """The address, or the full name. A first name alone could be somebody else's, and so is maria.ana@one.test or ana@one.test.mx."""
+    name = u["name"].strip()
+    return bool(re.search(rf"(?<![\w.+-]){re.escape(u['email'])}(?![\w-]|\.\w)", text, re.I) or " " in name and re.search(rf"(?<!\w){re.escape(name)}(?!\w)", text, re.I))
+
+
+async def cases_left(con, org_id):
+    """Breach cases that nobody will be reminded of any more: {"n": open or approved but not finished, "aware_at": of the oldest, or None}."""
+    return await one(con, "SELECT n,aware_at FROM cases_left(%s)", (org_id,))
 
 
 def deactivate_sentence(slug):
@@ -126,7 +131,8 @@ def deactivate_sentence(slug):
 
 
 async def deactivate_org(con, keys, org_id, who, typed):
-    """Only Ontagio's admin or a local command, who must have typed deactivate_sentence(slug). Returns how many people and agents it ended."""
+    """Only Ontagio's admin or a local command, who must have typed deactivate_sentence(slug). Show that person cases_left() before.
+    Returns how many people and agents it ended and how many breach cases were not finished."""
     await _may(con, who)
     o = await one(con, "SELECT slug FROM orgs WHERE id=%s", (org_id,))
     if not o:
@@ -145,7 +151,24 @@ async def deactivate_org(con, keys, org_id, who, typed):
     for a in agents:
         await audit(con, org_id, who, "agent.revoke", f"agent:{a['id']}")
     await audit(con, org_id, who, "org.deactivate", "org")
-    return {"people": len(people), "agents": len(agents)}
+    return {"people": len(people), "agents": len(agents), "cases": (await cases_left(con, org_id))["n"]}
+
+
+async def end_invitations(con, keys, org_id):
+    """Nobody accepted them in time. An open invitation holds its address, for every company, so it must not stay for ever."""
+    await lock_org(con, org_id)
+    people = await rows(con, "SELECT * FROM users WHERE org_id=%s AND joined_at IS NULL AND deactivated_at IS NULL AND created<%s ORDER BY id FOR NO KEY UPDATE",
+                        (org_id, ago(signin.OPEN_SECONDS)))
+    if people:
+        await _end(con, keys, org_id, people, "rules")
+
+
+async def tick(ctx):
+    async with ctx.db.door() as con:
+        orgs = [r["org_id"] for r in await rows(con, "SELECT DISTINCT org_id FROM users WHERE joined_at IS NULL AND deactivated_at IS NULL AND created<%s", (ago(signin.OPEN_SECONDS),))]
+    for org in orgs:
+        async with ctx.door.work() as con:
+            await end_invitations(con, ctx.door.keys, org)
 
 
 # --- the customer's own page

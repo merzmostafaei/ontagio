@@ -6,6 +6,10 @@ ALTER TABLE response_history DROP CONSTRAINT response_history_step_check, DROP C
   ADD CONSTRAINT response_history_step_check CHECK (step IN ('request','approve','refuse','expire','withdraw')),
   ADD CONSTRAINT response_history_check CHECK (step = 'withdraw' OR (step = 'expire') = (user_id IS NULL));        -- withdraw without a number: a local command
 
+-- There was somebody else who could approve when it was asked for. Then it stays that way, also if that person is deactivated afterwards.
+-- The console cannot change it later. true for rows from before: the safe side.
+ALTER TABLE responses ADD COLUMN needs_second boolean NOT NULL DEFAULT true, ADD CHECK (NOT (needs_second AND self_approved)) NOT VALID;
+
 -- Deactivation is one transaction of the sign-in role, which has no right to these tables and gets none: only this function, for one company.
 DO $$ DECLARE t text; BEGIN
   FOREACH t IN ARRAY ARRAY['alert_sends','alert_settings','ai_settings','responses','response_history'] LOOP
@@ -35,3 +39,13 @@ DECLARE linked boolean; r record; BEGIN
 END $$;
 REVOKE ALL ON FUNCTION stop_waiting(bigint, bigint[], bigint) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION stop_waiting(bigint, bigint[], bigint) TO ontagio_login;
+
+-- Before a company is deactivated somebody must know that a 72-hour clock is running. A number and a time; nothing of the cases themselves.
+CREATE POLICY leaving ON incidents FOR SELECT TO ontagio_owner USING (org_id = current_org());
+CREATE FUNCTION cases_left(company bigint, OUT n bigint, OUT aware_at timestamptz)
+  LANGUAGE plpgsql SECURITY DEFINER SET search_path = public, pg_temp AS $$ BEGIN
+  PERFORM set_config('app.org_id', company::text, true);
+  SELECT count(*), min(i.aware_at) INTO n, aware_at FROM incidents i WHERE i.org_id = company AND i.status IN ('open','approved');
+END $$;
+REVOKE ALL ON FUNCTION cases_left(bigint) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION cases_left(bigint) TO ontagio_login;

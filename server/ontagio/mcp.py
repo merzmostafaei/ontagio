@@ -394,7 +394,7 @@ def setup(app, ctx):
     async def revoke(request):
         u, n = request[USER], int(request.match_info["n"])
         may_decide(u)
-        async with db.tenant(u["org_id"]) as con:
+        async with db.acting(u) as con:
             if not (await con.execute("UPDATE mcp_tokens SET revoked=now() WHERE org_id=%s AND id=%s AND revoked IS NULL", (u["org_id"], n))).rowcount:
                 raise LookupError
             await audit(con, u["org_id"], u["id"], "mcp.token_revoke", f"mcp:{n}")

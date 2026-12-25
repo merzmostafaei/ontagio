@@ -129,12 +129,18 @@ async def test_four_eyes(w):
     r = await w.asked(a)
     assert await w.decide(a, r) == (403, {"error": "own_request"}) and w.table()[0][1] == "waiting"
     assert (await w.decide(a, r, "refuse"))[0] == 200                       # taking one's own request back is always safe
-    # the other one leaves: now there is nobody else, and it is marked
+    # the other one leaves: what needed a second person still does, and cannot be made to need none
     r = await w.asked(a)
     w.con.execute("UPDATE users SET deactivated_at=now() WHERE email='a2@one.test'")
     assert (await w.decide(b, r))[0] == 401
-    assert (await w.decide(a, r))[0] == 200
-    assert w.table()[1][1] == "simulated" and w.table()[1][4] is True
+    assert await w.decide(a, r) == (403, {"error": "own_request"}) and (await w.see(a, 2))["needs_second"] is True
+    with pytest.raises(psycopg.errors.InsufficientPrivilege):
+        async with w.db.tenant(1) as con:
+            await con.execute("UPDATE responses SET needs_second=false WHERE number=2")
+    assert (await w.decide(a, r, "refuse"))[0] == 200
+    # a request made when there is nobody else: allowed, and it is marked
+    assert (await w.decide(a, await w.asked(a)))[0] == 200
+    assert w.table()[2][1] == "simulated" and w.table()[2][4] is True
     with pytest.raises(psycopg.errors.CheckViolation):                      # the mark cannot be left out
         w.con.execute("INSERT INTO responses(org_id,number,ticket_id,agent_id,action,params,preview,hash,requested_by,expires,status,decided_by,self_approved) "
                       "SELECT org_id,99,ticket_id,agent_id,action,params,preview,hash,requested_by,expires,'simulated',requested_by,false FROM responses WHERE number=2")

@@ -10,7 +10,7 @@ from psycopg.types.json import Jsonb
 
 from homes import home          # noqa: F401
 from ontagio import mail, pg, people, signin
-from ontagio.__main__ import add_user
+from ontagio.__main__ import add_user, leaving
 from ontagio.app import tick
 from ontagio.errors import Refused
 from test_signin import H, PW, World, app_code, deadlocks
@@ -432,9 +432,14 @@ async def test_somebody_elses_contact_stays(w):
     for dpo in ("Ana, dpo@one.test", "diana@one.test", "ana@one.test.example"):
         w.con.execute("UPDATE orgs SET dpo=%s WHERE id=1", (dpo,))
         assert not people._names(dpo, {"name": "Ana", "email": "xana@one.test"})
-    w.con.execute("UPDATE orgs SET dpo='diana@one.test' WHERE id=1")
+    ana = {"name": "Ana", "email": "ana@one.test"}
+    for dpo in ("maria.ana@one.test", "dpo-ana@one.test", "x+ana@one.test", "x_ana@one.test", "ana@one.test.mx", "ana@one.testing", "ana@one.test-x.example"):
+        assert not people._names(dpo, ana), dpo
+    for dpo in ("ana@one.test", "Ana <ANA@one.test>", "Write to ana@one.test.", "ana@one.test, tel. 600", "mailto:ana@one.test", "(ana@one.test)"):
+        assert people._names(dpo, ana), dpo
+    w.con.execute("UPDATE orgs SET dpo='maria.ana@one.test' WHERE id=1")
     await w.erase("ana@one.test")
-    assert w.con.execute("SELECT dpo FROM orgs WHERE id=1").fetchone()[0] == "diana@one.test"
+    assert w.con.execute("SELECT dpo FROM orgs WHERE id=1").fetchone()[0] == "maria.ana@one.test"
 
 
 async def test_the_same_address_begins_again(w):
@@ -469,7 +474,7 @@ async def test_a_company_ends_and_its_records_stay(w):
     before = {t: w.all(t) for t in HAPPENED if t != "agents"}
     await w.refuses("confirmation_needed", w.close_company("one", typed="deactivate company two"))
     assert await w.inside(ana)
-    assert await w.close_company("one") == {"people": 3, "agents": 1}
+    assert await w.close_company("one") == {"people": 3, "agents": 1, "cases": 1}
     same_but_new(before, {t: w.all(t) for t in before})
     assert not await w.inside(c) and not await w.inside(ana) and await w.inside(b)
     for email in (MARTA, "ana@one.test", "vera@one.test"):
@@ -488,6 +493,53 @@ async def test_a_company_ends_and_its_records_stay(w):
         await add_user(w.db, "One", "x@one.test", "X", PW)
     await w.erase(MARTA)                                                    # its people can still be erased
     await tick(w.ctx)
+
+
+async def test_old_events_of_a_closed_company_still_go(w):
+    """They hold IP addresses. Nothing else of a closed company changes any more."""
+    await w.history()
+    w.telegram(MARTA, True)
+    await w.close_company("one")
+    # one event is old; a quiet ticket and a silent agent would mean work in an active company
+    w.con.execute("UPDATE events SET ts=now()-interval '31 days' WHERE uid='event-0001'")
+    w.con.execute("UPDATE tickets SET last_ts=now()-interval '40 days' WHERE stage<>'closed'")
+    w.con.execute("UPDATE agents SET revoked=NULL,last_seen=now()-interval '2 days'")
+    before = {t: w.all(t) for t in HAPPENED if t != "events"}
+    await tick(w.ctx)
+    await w.db.settle()
+    assert {t: w.all(t) for t in before} == before and w.n("events") == 2 and w.n("events", "uid='event-0001'") == 0
+
+
+async def test_open_breach_cases_are_named_before_a_company_ends(w):
+    async def cases(org):
+        async with w.db.door() as con:
+            return await people.cases_left(con, org)
+    await w.history()
+    assert await cases(2) == {"n": 0, "aware_at": None}
+    aware = w.con.execute("SELECT aware_at FROM incidents").fetchone()[0]
+    assert await cases(1) == {"n": 1, "aware_at": aware}                                      # approved, not sent
+    for status, n in (("open", 1), ("notified", 0), ("dismissed", 0)):
+        w.con.execute("UPDATE incidents SET status=%s,approved_by=NULL,approved_at=NULL", (status,))
+        assert (await cases(1))["n"] == n, status
+    with pytest.raises(psycopg.errors.InsufficientPrivilege):                 # and no more than that
+        async with w.db.door() as con:
+            await con.execute("SELECT 1 FROM incidents")
+
+
+@pytest.mark.parametrize("hours,says", [(1.5, "1. Of the 72 hours of the oldest 70 h "), (80, "1. The 72 hours of the oldest ended 8 h 0 min ago")])
+async def test_the_command_shows_the_clock_before_it_asks(w, monkeypatch, capsys, hours, says):
+    await w.history()
+    w.con.execute("UPDATE incidents SET aware_at=now()-make_interval(mins=>%s)", (int(hours * 60),))
+    seen = []
+
+    def typed(question):
+        seen.append(capsys.readouterr().out)
+        return "one" if question.startswith("Company") else "no"
+    monkeypatch.setattr("builtins.input", typed)
+    with pytest.raises(SystemExit, match="Nothing was changed"):
+        await leaving(w.db, w.keys, "deactivate-org", None)
+    assert "BREACH CASES NOT FINISHED: " + says in seen[1]
+    assert await w.inside(await w.person(MARTA))
 
 
 # --- inviting
@@ -535,6 +587,39 @@ async def test_an_invitation_ends_after_24_hours(w):
     await w.enter(await w.browser(), "new@one.test", "another long password")
 
 
+async def test_an_invitation_nobody_accepts_ends_after_7_days(w):
+    c, other = await w.person(MARTA), await w.person("b@two.test")
+    for n in ("new", "newer"):
+        assert (await w.post(c, "people", name="N", email=f"{n}@x.test", role="customer", password=PW))[0] == 200
+    old = w.con.execute("UPDATE users SET created=created-interval '7 days' WHERE email='new@x.test' RETURNING id").fetchone()[0]
+    sent = len(await w.mails())
+    await w.post(c, "forgot", email="new@x.test")                           # no way back in, also before the clean-up came
+    assert len(await w.mails()) == sent
+    w.con.execute("UPDATE users SET created=created-interval '400 days' WHERE joined_at IS NOT NULL")
+    active = w.n("users", "deactivated_at IS NULL")
+    await tick(w.ctx)
+    await tick(w.ctx)
+    assert w.con.execute("SELECT email FROM users WHERE deactivated_at IS NOT NULL").fetchall() == [("new@x.test",)] and w.n("users", "deactivated_at IS NULL") == active - 1
+    assert w.con.execute("SELECT actor,user_id,target FROM audit WHERE action='user.deactivate'").fetchall() == [("rules", None, f"user:{old}")]
+    assert await w.post(other, "people", name="N", email="newer@x.test", role="viewer", password=PW) == (400, {"error": "email_taken"})
+    assert (await w.post(other, "people", name="N", email="new@x.test", role="viewer", password=PW))[0] == 200           # the address is free again
+    await w.post(c, "forgot", email="newer@x.test")                         # within the 7 days it stays a way in
+    assert (await w.post(c, "link/answer", token=await w.token(), password="another long password"))[0] == 200
+
+
+async def test_an_invitation_accepted_at_the_last_moment_stays(w):
+    c = await w.person(MARTA)
+    _, r = await w.post(c, "people", name="N", email="new@one.test", role="viewer", password=PW)
+    w.con.execute("UPDATE users SET created=created-interval '8 days' WHERE id=%s", (r["id"],))
+    async with w.db.door() as con:
+        await con.execute("UPDATE users SET pw='x',joined_at=now() WHERE id=%s", (r["id"],))
+        job = asyncio.create_task(w.do(people.end_invitations, 1))
+        await asyncio.sleep(.3)
+        assert not job.done()
+    await job
+    assert w.n("users", "id=%s AND deactivated_at IS NULL", r["id"]) == 1
+
+
 async def test_an_invitation_ends_with_the_invited(w):
     c = await w.person(MARTA)
     _, r = await w.post(c, "people", name="N", email="new@one.test", role="viewer", password=PW)
@@ -569,7 +654,8 @@ async def test_rights(w):
     for role in ("ontagio_app", "ontagio_login"):
         for t in ("users", "orgs", "tickets", "incidents", "responses", "alert_sends", "mcp_tokens"):
             assert not w.con.execute("SELECT has_table_privilege(%s,%s,'DELETE')", (role, t)).fetchone()[0], (role, t)
-    assert not w.con.execute("SELECT has_function_privilege('ontagio_app','stop_waiting(bigint,bigint[],bigint)','EXECUTE')").fetchone()[0]
+    for f in ("stop_waiting(bigint,bigint[],bigint)", "cases_left(bigint)"):
+        assert not w.con.execute("SELECT has_function_privilege('ontagio_app',%s,'EXECUTE')", (f,)).fetchone()[0], f
     for sql in ("DELETE FROM users WHERE id=1", "DELETE FROM orgs WHERE id=1"):
         with pytest.raises(psycopg.errors.InsufficientPrivilege):
             async with w.db.door() as con:
@@ -627,5 +713,6 @@ def test_commands(home, monkeypatch):               # noqa: F811
     assert "no such deactivated user" in home.run("erase-user", text="b@c.test\n", ok=False)
     assert "no such active company" in home.run("deactivate-org", text="Nobody\n", ok=False)
     assert "Nothing was changed" in home.run("deactivate-org", text="C Uno\nyes\n", ok=False)
-    assert "1 people, 0 agents" in home.run("deactivate-org", text="C Uno\ndeactivate company c-uno\n")
+    out = home.run("deactivate-org", text="C Uno\ndeactivate company c-uno\n")
+    assert "1 active people, no open breach cases" in out and "1 people, 0 agents. Breach cases not finished: 0." in out
     assert "intact" in home.run("check-log")

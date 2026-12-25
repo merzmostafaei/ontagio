@@ -293,7 +293,7 @@ def setup(app, ctx):
             raise Refused("bad_body")
         if enabled and not ai.on:
             raise Refused("ai_unavailable")
-        async with ctx.db.tenant(u["org_id"]) as con:
+        async with ctx.db.acting(u, ("customer",)) as con:
             changed = await one(con, "INSERT INTO ai_settings AS s(org_id,enabled,changed_by) VALUES(%s,%s,%s) ON CONFLICT (org_id) DO UPDATE "
                                 "SET enabled=EXCLUDED.enabled,changed_by=EXCLUDED.changed_by,changed_at=now() WHERE s.enabled<>EXCLUDED.enabled RETURNING enabled",
                                 (u["org_id"], enabled, u["id"]))

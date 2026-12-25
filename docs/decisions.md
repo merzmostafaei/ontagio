@@ -64,12 +64,14 @@ S2 takes it before all of them.
 | S2.5 | The last active admin of Ontagio and the last active `customer` of a company cannot be deactivated. An invitation that was not accepted does not count. The company as a whole can be | Nobody should be locked out by accident | `LAST` |
 | S2.6 | Erasing is a second step, only after deactivation, only by Ontagio's admin or the local command, with a typed sentence that the function itself checks. The database refuses any later change of that row | It cannot be undone | `erase_user()`, `0002_people.sql` |
 | S2.7 | The e-mail becomes `deleted-<number>`, the name "Deleted user"; the console shows "Deleted user (12)" | It has no @, so nobody can register or sign in with it. With the number, two erased people can still be told apart in an approval | `erase_user()`, `whoText()` in `app.js` |
-| S2.8 | A new colleague gets a link for 24 hours and chooses the password. Until then the account gets no alerts and is no second approver. After 24 hours "I forgot my password" does the same | Nobody else ever knows the password, and a mistyped address gets nothing. The message names neither the company nor the inviter: that text could be misused to deceive strangers | `invite()`, column `joined_at` |
+| S2.8 | A new colleague gets a link for 24 hours and chooses the password. Until then the account gets no alerts and is no second approver. After 24 hours "I forgot my password" does the same, up to 7 days after the invitation. Then the invitation ends by itself, as a deactivation by "rules", and the address is free again | Nobody else ever knows the password, and a mistyped address gets nothing. The message names neither the company nor the inviter: that text could be misused to deceive strangers | `invite()`, `end_invitations()`, column `joined_at`, `OPEN_SECONDS` in `signin.py` |
 | S2.9 | 20 invitations per company and day; refused ones count. "This e-mail cannot be used" does tell that an address has an account somewhere | The list of people would show it in any case; the limit, the password and the log make trying many addresses useless | `people.invitations_per_day` |
 | S2.10 | Only role `customer` sees and manages people. **A `viewer` can now change nothing of the company** (tickets, cases, agents, settings), only the own password, devices and board | Until now viewers could; with viewers made in the console that had to end | `VIEWER` in `app.py` |
-| S2.11 | The body of a request is read before the session is checked; agents and AI keys are checked again after it | A request sent slowly could otherwise still act after the deactivation | `guard()` in `app.py`, `ingest.py`, `mcp.py` |
+| S2.11 | **Every change by a signed-in person goes through `db.acting()`:** it takes the company's lock, the same as a deactivation, and only then looks again whether person and company are active and the role allows it. If not: "signed out", and nothing is written. Routes of the sign-in role check in their own transaction (`still()`, `_may()`). The body is read before the session is checked; agents and AI keys are checked again after it | The session is checked in one transaction and the change is made in a later one. A request that waited in between acted after the deactivation | `acting()` in `db.py`. `test_acting.py` fails when a new changing route is not listed there with a test or a reason |
 | S2.12 | Password and app code are checked in a transaction that ends before the deactivation begins; who acts is checked again under the company's lock | A used code writes to the sign-in log, and after that nothing may be locked | `confirmed()`, `_may()` |
-| S2.13 | Ending a company also ends its reminders of the 72 hours. The command says so | Alerts must stop. **Look at its open breach cases first** | `deactivate_org()` |
+| S2.13 | Ending a company also ends its reminders of the 72 hours. The command says so, and shows before the typed sentence how many breach cases are not finished and how much of the 72 hours the oldest has left | Alerts must stop, but the clock of Art. 33 does not. **Finish those cases first** | `deactivate_org()`, function `cases_left()` in the database: one number and one time, no right to the cases |
+| S2.14 | A response request that needed a second person when it was made keeps needing one, also if that person is deactivated afterwards. It can still be refused or left to expire | Otherwise somebody deactivates the only colleague who could say no and approves the own request | column `responses.needs_second`, which the console cannot change |
+| S2.15 | Events of a deactivated company are still deleted after 30 days. Nothing else of it changes: no new tickets, no closing, no alerts | They hold IP addresses, and the order to keep names tickets, cases and the log, not raw events | `tick()` in `rules.py` |
 
 **What erasing empties:** `users` name, e-mail, password, board layout, language, app and setup codes; `mcp_tokens.name`; `orgs.dpo` if it holds the
 person's e-mail or full name (then a new contact must be entered). `mail_links.data`, `devices`, `challenges`, `sessions` and `recovery_codes` were
@@ -86,6 +88,7 @@ deleted at the deactivation, like the Telegram chat. The local command also remo
 | `agents.name`, `platform`, `snapshot`; `agent.add` in `audit.details`; `tickets.data` with the names in it | Names of servers and services, chosen by the company | They name machines. A server called `laptop-marta` stays |
 | `events.src_ip`, `tickets.data`, `tickets.dedupe` | Addresses of visitors and attackers | Not known to belong to that person; events go after 30 days |
 | `orgs.name`, `slug`; `orgs.dpo` when only a first name or a phone number fits | The company's own data | For a self-employed person it can be their name: edit it in the settings |
+| `server/data/mail/`, only when no mail account is set | Saved messages to an EARLIER address of the person | Ontagio does not keep earlier addresses anywhere, so it cannot find them. Delete the folder by hand if the person had changed the e-mail |
 | Backups, the databases `ontagio_before_<time>`, old SQLite files, exported PDFs, the mail provider | Everything from before | Outside the program. **After restoring an older backup, deactivate and erase again**; the restore command says so |
 
 **Open legal questions: how long to keep.** Nothing below has a period yet, except events. To be decided with a lawyer or the data protection officer:
@@ -93,9 +96,15 @@ deleted at the deactivation, like the Telegram chat. The local command also remo
 - `audit`, and the sign-in log with its IP addresses
 - calls and keys of the customer's AI, the list of alerts, AI questions
 - the numbers of deactivated people who never asked for erasure: after how long do we erase by ourselves?
-- all data of a deactivated company, and who decides (contract, Art. 28(3)(g): return or delete). **Its events are not deleted after 30 days any more**, because the clean-up only runs for active companies and the order was that everything else stays
+- all data of a deactivated company, and who decides (contract, Art. 28(3)(g): return or delete). Only its events go, after 30 days
+- name and address of somebody who never accepted an invitation: today they stay, like those of any deactivated person, until somebody erases them
 - backups: 14 nightly ones stay, those made by hand for ever
 - whether an erasure may be refused or limited for records needed for legal claims (Art. 17(3))
+
+What `acting()` does not look at is the session itself. If somebody signs out, signs out everywhere, or changes or resets the password, a request that
+passed the session check before that can still finish: at most the few seconds it waits for a lock or a connection (15 s for a connection). It is still the act of an
+active person with a session that was good when it was sent. If the reason was a stolen session, look at the log for that minute. To close this
+too, the console's database role would need to see sessions, which S1.1 does not want.
 
 Known limits: a message that was already being sent at that moment still arrives; its link is dead. If somebody else typed the Telegram code for the
 person who left, Ontagio cannot know it: unlink the chat by hand. Counters of wrong passwords in memory hold the e-mail address until they are replaced or the server restarts.
@@ -252,7 +261,7 @@ limit writes 86,400 rows a day. The filter in 6.6 knows shapes, not people: a se
 | 9.1 | Nothing is ever carried out. There is no state "executed" in the database, and the agent has no way to receive an order | Order of the owner; see the list below | not by a setting |
 | 9.2 | Five fixed actions: block an address, end a user's sessions, restart a service, isolate a server, rotate a key. No free command | Free text cannot be checked | `CATALOGUE` in `response.py` and the CHECK in migration 0009 |
 | 9.3 | Only role `customer` asks and approves. A viewer only looks; staff accounts cannot act for a company | Staff access is S10 and needs its own rules | `MAY` |
-| 9.4 | With more than one such active account, another person must approve. With one, the same person may, and it is marked. Taking back one's own request is always allowed | Four eyes where there are four | `check()` |
+| 9.4 | With more than one such active account when it is asked for or when it is decided, another person must approve (S2.14). With one, the same person may, and it is marked. Taking back one's own request is always allowed | Four eyes where there are four | `check()` |
 | 9.5 | Approving and refusing both need the password, and the app code if it is on | One separate step for every decision | `decision()` |
 | 9.6 | An approval names the hash of the request. The preview is also built again: if the server, its services or its SSH port changed, a new request is needed | The person approves what they read, not something else | `fingerprint()`, `check()` |
 | 9.7 | A request lives 30 minutes; at most 20 wait at once per company | Old requests describe an old situation | `response.minutes` in the settings, `MAX_WAITING` |
@@ -273,7 +282,7 @@ None of this exists. All of it is needed, and it is a new project with its own r
 1. **Signed commands.** Each order signed with a key that is not on the web server, for one agent, with a number used once and a short life. The agent checks it itself.
 2. **A list on the agent.** The owner of the server writes there which actions, services and addresses are allowed; empty by default. The agent takes an action name and parameters, never a command line, and checks everything again.
 3. **Least rights.** A small separate helper with only the rights of those actions. Today's agent only reads and stays that way.
-4. **Separate approval.** Always a second person, for each action, shown the exact text; no approval by an AI, a rule or Ontagio's staff alone. An emergency stop for the company.
+4. **Separate approval.** Always a second person, who was already there some time before the request: today somebody can deactivate the only colleague FIRST, then ask and approve alone (S2.14 only covers requests that already exist). So no approving of one's own request at all, or not for 24 hours after an approver was deactivated; for each action, shown the exact text; no approval by an AI, a rule or Ontagio's staff alone. An emergency stop for the company.
 5. **Way back.** Every action with an automatic undo and a time limit, a check of the result, and a report that is honest about "unknown".
 6. **Records** of the order, the approval, the result and the undo, also kept on the client's server.
 7. **Legal and contract basis.** A contract that names the actions, who is liable for an outage, and support hours; the data processing agreement (GDPR Art. 28) and the security measures (Art. 32) extended; insurance; for financial clients the DORA duties. A lawyer has to look at it.

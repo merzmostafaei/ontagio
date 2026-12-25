@@ -27,6 +27,8 @@ from .errors import Refused
 from .rules import SEVERITIES
 from .web_tools import USER, answer, body_of
 
+CHANGERS = ("customer",)            # who may change the alerts of a company
+
 log = logging.getLogger("ontagio")
 DEFAULTS = {
     "telegram_token": "",           # one bot for the whole installation; empty: no Telegram
@@ -385,7 +387,7 @@ class Alerts:
         if email and not self.ready("email"):
             raise Refused("no_mail_account")
         org = u["org_id"]
-        async with self.ctx.db.tenant(org) as con:
+        async with self.ctx.db.acting(u, CHANGERS) as con:
             await queue(con, org, await settings(con, org, change=True))        # what happened before belongs to the old settings
             await con.execute("UPDATE alert_settings SET email_on=%s,min_severity=%s,lang=%s WHERE org_id=%s", (email, severity, lang, org))
             s = await settings(con, org)
@@ -399,7 +401,7 @@ class Alerts:
 
     async def test(self, u, b):
         org = u["org_id"]
-        async with self.ctx.db.tenant(org) as con:
+        async with self.ctx.db.acting(u, CHANGERS) as con:
             s = await settings(con, org, change=True)
             if not is_on(s):
                 raise Refused("nothing_on")
@@ -417,7 +419,7 @@ class Alerts:
         if self.codes.blocked(org):
             raise Refused("too_many_codes", 429)
         code = f"{org}-{totp.random_code(16)}"
-        async with self.ctx.db.tenant(org) as con:
+        async with self.ctx.db.acting(u, CHANGERS) as con:
             if (await settings(con, org, change=True))["chat"]:
                 raise Refused("already_linked")
             await con.execute("UPDATE alert_settings SET code=%s,code_until=%s,code_by=%s WHERE org_id=%s",
@@ -429,7 +431,7 @@ class Alerts:
 
     async def unlink(self, u, b):
         org = u["org_id"]
-        async with self.ctx.db.tenant(org) as con:
+        async with self.ctx.db.acting(u, CHANGERS) as con:
             await settings(con, org, change=True)
             await con.execute("UPDATE alert_settings SET chat='',linked_at=NULL,code='',code_until=NULL WHERE org_id=%s", (org,))
             await stop(con, org, "telegram")
@@ -449,7 +451,7 @@ def setup(app, ctx):
         u, job = request[USER], jobs.get(request.match_info["job"])
         if not job:
             raise LookupError
-        if u["role"] != "customer":
+        if u["role"] not in CHANGERS:
             raise Refused("not_allowed", 403)
         return answer(await job(u, await body_of(request)))
     app.router.add_post("/api/alerts/{job:[a-z-]{1,20}}", change)

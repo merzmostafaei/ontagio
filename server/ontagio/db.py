@@ -15,6 +15,8 @@ from . import pg
 from .errors import Refused
 
 log = logging.getLogger("ontagio")
+CHANGE = ("customer", "staff", "operator", "admin")         # a viewer changes nothing of the company
+EVERYBODY = (*CHANGE, "viewer")
 
 
 def now():
@@ -81,6 +83,22 @@ class DB:
 
     def tenant(self, org_id):
         return self._transaction(self.app, org_id)
+
+    @contextlib.asynccontextmanager
+    async def acting(self, user, roles=CHANGE):
+        """EVERY change that a signed-in person makes in the company's data goes through here (tests/test_acting.py checks it).
+        The session was checked before, in another transaction; while this one waited, the person or the company may have been
+        deactivated. Deactivating takes the same lock, so either the change was first, or it does not happen."""
+        async with self.tenant(user["org_id"]) as con:
+            await lock_org(con, user["org_id"])
+            # A statement of its own: it must see what was saved while we waited for the lock.
+            u = await one(con, "SELECT u.role FROM users u JOIN orgs o ON o.id=u.org_id WHERE u.id=%s AND u.org_id=%s AND u.deactivated_at IS NULL "
+                          "AND u.joined_at IS NOT NULL AND o.deactivated_at IS NULL", (user["id"], user["org_id"]))
+            if not u:
+                raise Refused("signed_out", 401)
+            if u["role"] not in roles:
+                raise Refused("not_allowed", 403)
+            yield con
 
     def door(self):
         return self._transaction(self.login)

@@ -254,7 +254,8 @@ async def expire(con, org):
 async def request_action(con, user, ticket, body, *, own, minutes, ip):
     org, me, agent_id = user["org_id"], user["id"], body.get("agent")
     await lock_org(con, org)
-    if me not in await approvers(con, org):
+    may = await approvers(con, org)
+    if me not in may:
         raise Refused("not_allowed", 403)
     t = await one(con, "SELECT id,stage FROM tickets WHERE org_id=%s AND number=%s", (org, ticket))
     if not t:
@@ -272,8 +273,8 @@ async def request_action(con, user, ticket, body, *, own, minutes, ip):
     r = {"org_id": org, "number": n["next"], "ticket_id": t["id"], "agent_id": agent_id, "action": action, "params": params,
          "preview": preview(action, params, n["next"], agent, own), "requested_by": me, "expires": ago(-60 * minutes)}
     r["hash"] = fingerprint(r)
-    r = await one(con, "INSERT INTO responses(org_id,number,ticket_id,agent_id,action,params,preview,hash,requested_by,expires) VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) RETURNING *",
-                  (org, r["number"], r["ticket_id"], agent_id, action, Jsonb(params), Jsonb(r["preview"]), r["hash"], me, r["expires"]))
+    r = await one(con, "INSERT INTO responses(org_id,number,ticket_id,agent_id,action,params,preview,hash,requested_by,expires,needs_second) VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) RETURNING *",
+                  (org, r["number"], r["ticket_id"], agent_id, action, Jsonb(params), Jsonb(r["preview"]), r["hash"], me, r["expires"], len(may) > 1))
     await _note(con, r, me, "request")
     return {"number": r["number"]}
 
@@ -298,7 +299,8 @@ async def check(con, user, number, body, *, own, ip):
     if body.get("hash") != r["hash"] or fingerprint(r) != r["hash"]:
         raise Refused("request_changed")
     if approve:
-        if r["requested_by"] == me and len(may) > 1:
+        # needs_second: there was somebody else when it was made. Deactivating that person does not open the way to approving one's own.
+        if r["requested_by"] == me and (r["needs_second"] or len(may) > 1):
             raise Refused("own_request", 403)
         if (await one(con, "SELECT stage FROM tickets WHERE org_id=%s AND id=%s", (org, r["ticket_id"])))["stage"] == "closed":
             raise Refused("ticket_closed")
@@ -319,7 +321,7 @@ async def decide(con, user, number, body, *, own, ip):
 
 
 # How a request is shown. Somebody of the staff is not visible to this company.
-_LIST = ("SELECT r.number,t.number AS ticket,r.agent_id,a.name AS server,r.action,r.params,r.created,r.expires,r.decided_at,r.self_approved,r.requested_by=%s AS mine,"
+_LIST = ("SELECT r.number,t.number AS ticket,r.agent_id,a.name AS server,r.action,r.params,r.created,r.expires,r.decided_at,r.self_approved,r.needs_second,r.requested_by=%s AS mine,"
          "CASE WHEN r.status='waiting' AND r.expires<=now() THEN 'expired' ELSE r.status END AS status,"
          "COALESCE((SELECT u.email FROM users u WHERE u.id=r.requested_by),'Ontagio') AS requester,"
          "CASE WHEN r.decided_by IS NOT NULL THEN COALESCE((SELECT u.email FROM users u WHERE u.id=r.decided_by),'Ontagio') END AS decider{more} "
@@ -352,7 +354,7 @@ def setup(app, ctx):
 
     async def ask(request):
         b, u = await body_of(request), request[USER]
-        async with ctx.db.tenant(u["org_id"]) as con:
+        async with ctx.db.acting(u) as con:
             return answer(await request_action(con, u, int(request.match_info["n"]), b, own=own, minutes=minutes, ip=request[IP]))
 
     async def show(request):
@@ -365,7 +367,7 @@ def setup(app, ctx):
 
     async def decision(request):
         b, u, n, ip = await body_of(request), request[USER], int(request.match_info["n"]), request[IP]
-        async with ctx.db.tenant(u["org_id"]) as con:
+        async with ctx.db.acting(u) as con:
             await check(con, u, n, b, own=own, ip=ip)
         pw = await ctx.door.confirm(u, b, ip)
         # Sign-in and the company's work are two database roles, so this is a transaction of its own. It ends first: an app code
@@ -374,7 +376,7 @@ def setup(app, ctx):
             person = await ctx.door.still(con, u, pw)
             if person["totp"]:
                 await ctx.door.confirm_code(con, person, b, ip)
-        async with ctx.db.tenant(u["org_id"]) as con:
+        async with ctx.db.acting(u) as con:
             return answer(await decide(con, u, n, b, own=own, ip=ip))
 
     app.router.add_get("/api/responses/catalogue", catalogue)

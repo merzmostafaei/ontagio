@@ -34,6 +34,7 @@ ACCOUNT_LIMIT = 100             # wrong passwords per account in ten minutes, fr
 DEVICE_SECONDS = 30 * 86400
 SETUP_SECONDS = 24 * 3600
 INVITE_SECONDS = 24 * 3600
+OPEN_SECONDS = 7 * 86400        # so long an invited person can still join with "I forgot my password"; then the invitation ends (people.tick)
 _EMAIL = re.compile(r"[^@\s,;<>\"]{1,64}@[^@\s,;<>\"]{1,190}")
 
 
@@ -411,7 +412,8 @@ class SignIn:
         if out == {"done": "no"}:
             async with self.db.tenant(u["org_id"]) as con:
                 await lock_org(con, u["org_id"])
-                await rules.raise_ticket(con, u["org_id"], None, "signin_denied", str(u["id"]), "high", now(), 1, {"service": "ontagio", "user_id": u["id"]})
+                if await one(con, "SELECT 1 FROM orgs WHERE id=%s AND deactivated_at IS NULL", (u["org_id"],)):          # it may have ended meanwhile
+                    await rules.raise_ticket(con, u["org_id"], None, "signin_denied", str(u["id"]), "high", now(), 1, {"service": "ontagio", "user_id": u["id"]})
         return out
 
     async def answer_approval(self, con, c, u, body, ip):
@@ -458,7 +460,7 @@ class SignIn:
             async with self.work() as con:
                 found = await user_by_email(con, email)
                 u = found and await locked_user(con, found["id"])
-                if u and u["role"] not in STAFF and await authlog.mails(con, u["id"], True) < RESETS_PER_HOUR:
+                if u and u["role"] not in STAFF and (u["joined_at"] or u["created"] > ago(OPEN_SECONDS)) and await authlog.mails(con, u["id"], True) < RESETS_PER_HOUR:
                     await self.note(con, u, "password.reset_asked", ip)
                     await self.mail_link(con, "r", u, u["email"], "reset", lang)
         except Exception:
