@@ -1,0 +1,13 @@
+[Unit]
+Description=Ontagio health check
+
+[Service]
+Type=oneshot
+ExecStart=/opt/ontagio/current/deploy/server/health.sh
+RuntimeDirectory=ontagio-health
+RuntimeDirectoryPreserve=yes
+TimeoutStartSec=300
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes

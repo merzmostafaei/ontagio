@@ -1,0 +1,12 @@
+# Ontagio tunnel, CLIENT side ({{CLIENT_NAME}}). Filled by render.py; never put a real key in this file.
+# Only the Ontagio address goes through the tunnel. DNS and all other traffic stay as they are.
+[Interface]
+Address = {{CLIENT_ADDRESS}}
+PrivateKey = {{CLIENT_PRIVATE_KEY}}
+
+[Peer]
+PublicKey = {{SERVER_PUBLIC_KEY}}
+PresharedKey = {{PRESHARED_KEY}}
+Endpoint = {{ENDPOINT}}
+AllowedIPs = {{SERVER_ADDRESS}}
+PersistentKeepalive = 25

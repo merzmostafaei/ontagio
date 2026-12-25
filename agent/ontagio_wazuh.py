@@ -1,0 +1,219 @@
+#!/usr/bin/env python3
+"""Ontagio intake for Wazuh 4.x: reads the manager's alerts.json and sends only recognised facts. Python 3.9+, no packages.
+Keep it next to ontagio_agent.py.
+
+    python3 ontagio_wazuh.py wazuh.json            run
+    python3 ontagio_wazuh.py wazuh.json --show     print what the last alerts would send, and send nothing
+
+What is sent: kind of event, time, service, remote address, port, and the Wazuh agent's name if "send_agent_names" is true.
+Log text, user names and commands never leave. Alerts without a translation are only counted, on this machine.
+
+Another product: write a function like translate() and give it to main().
+"""
+import collections
+import datetime
+import glob
+import ipaddress
+import json
+import os
+import re
+import sys
+import time
+
+import ontagio_agent as oa
+
+ALERTS = "/var/ossec/logs/alerts/alerts.json"
+COUNT_EVERY = 3600
+
+# --- Wazuh alert -> event. Groups and rule numbers were read in the ruleset of Wazuh 4.14.12.
+FAILED = {"authentication_failed", "authentication_failures", "invalid_login"}
+# Faults of the ssh server itself (5728, 5738, 5755), and the second report of a sign-in that its own program also logs.
+IGNORED = {"5728", "5738", "5755", "pam", "access_control"}
+# kind, service ("" = see PROGRAMS), a mark the alert must have ("" = none), and one of these marks. The first match wins.
+# The marks of an alert are its rule number, its rule groups and its decoder.
+TABLE = (
+    ("ssh.accepted", "ssh", "sshd", {"authentication_success"}),
+    ("ssh.failed", "ssh", "sshd", FAILED),
+    ("sip.failed", "asterisk", "asterisk", FAILED | {"6250", "6251", "6252", "6254", "6257"}),
+    ("service.down", "wazuh-agent", "ossec", {"504", "506"}),
+    ("service.up", "wazuh-agent", "ossec", {"501", "503"}),
+    ("port.new", "host", "ossec", {"533"}),
+    ("disk.high", "disk", "", {"low_diskspace"}),
+    ("service.down", "", "", {"3333", "12109", "50120", "50521"}),
+    ("service.up", "", "", {"50121"}),
+    ("service.failed_start", "", "", {"40703"}),
+    ("signin.refused", "", "", FAILED),
+    ("service.error", "", "", {"system_error", "service_availability", "6203", "40704"}),
+)
+# rule group: service name shown in Ontagio
+PROGRAMS = {"nginx": "nginx", "apache": "apache", "web": "web", "mysql_log": "mysql", "postgresql_log": "postgresql",
+            "postfix": "postfix", "dovecot": "dovecot", "named": "dns", "asterisk": "asterisk", "vsftpd": "ftp",
+            "proftpd": "ftp", "wordpress": "wordpress", "nextcloud": "nextcloud", "windows": "windows"}
+WITH_ADDRESS = {"ssh.accepted", "ssh.failed", "sip.failed", "signin.refused"}
+LISTENING = re.compile(r"^(tcp|udp)6? (\S+):(\d{1,5}) ", re.M)
+
+
+def part(d, *keys):
+    """A nested value, or None when anything on the way is not an object."""
+    for k in keys:
+        d = d.get(k) if isinstance(d, dict) else None
+    return d
+
+
+def address(v):
+    """A clean IP address, or "". Asterisk may write it with its port."""
+    if not isinstance(v, str) or len(v) > 60 or "%" in v:
+        return ""
+    for text in (v, v.rpartition(":")[0].strip("[]")):
+        try:
+            return str(ipaddress.ip_address(text))
+        except ValueError:
+            continue
+    return ""
+
+
+def when(v):
+    """The alert's time; now if it is missing, unreadable or in the future."""
+    now = time.time()
+    try:
+        return min(now, datetime.datetime.strptime(v, "%Y-%m-%dT%H:%M:%S.%f%z").timestamp())
+    except (TypeError, ValueError, OverflowError):
+        return now
+
+
+def new_port(alert):
+    """The lowest public port in the new `netstat` list that is not in the one before."""
+    def ports(text):
+        return {(proto, int(port)) for proto, local, port in LISTENING.findall(text)
+                if not local.startswith("127.") and local != "::1" and 0 < int(port) < (65536 if proto == "tcp" else 10000)}
+    before, now = alert.get("previous_log"), alert.get("full_log")
+    if not isinstance(before, str) or not isinstance(now, str):
+        return None
+    return min((port for _, port in ports(now) - ports(before)), default=None)
+
+
+def marks_of(alert):
+    groups = part(alert, "rule", "groups")
+    found = [part(alert, "rule", "id"), *(groups if isinstance(groups, list) else []),
+             part(alert, "decoder", "name"), part(alert, "decoder", "parent")]
+    return {m for m in found if isinstance(m, str)}
+
+
+def translate(alert):
+    """One alert as {kind, service, ts, src_ip, host, data}, or None if Ontagio has no word for it."""
+    marks = marks_of(alert)
+    if marks & IGNORED:
+        return None
+    for kind, service, needed, any_of in TABLE:
+        if marks & any_of and (not needed or needed in marks):
+            break
+    else:
+        return None
+    data = {}
+    if kind == "port.new":
+        data["port"] = new_port(alert)
+        if not data["port"]:
+            return None                                             # a port was closed, or is not public
+    source = part(alert, "data", "srcip") or part(alert, "data", "win", "eventdata", "ipAddress")
+    return {"kind": kind, "service": service or next((name for g, name in PROGRAMS.items() if g in marks), "server"),
+            "ts": when(alert.get("timestamp")), "src_ip": address(source) if kind in WITH_ADDRESS else "",
+            "host": part(alert, "agent", "name"), "data": data}
+
+
+def label(alert):
+    """Groups and number of an alert, safe to print."""
+    groups = part(alert, "rule", "groups")
+    words = [*(groups[:3] if isinstance(groups, list) else []), part(alert, "rule", "id")]
+    return " ".join(w for w in words if isinstance(w, str) and re.fullmatch(r"[A-Za-z0-9_.-]{1,40}", w)) or "no rule"
+
+
+class Intake(oa.Agent):
+    """The agent's queue, state file and sending, with an alert file as its only source."""
+
+    def __init__(self, config, state_path, translate=translate):
+        super().__init__(config, state_path)
+        self.path_in, self.translate = config.get("alerts_file", ALERTS), translate
+        self.skipped, self.counted = collections.Counter(), time.time()
+
+    def lines(self):
+        """New lines. After a rotation the rest of the old file comes too: Wazuh keeps it as YEAR/Month/ossec-alerts-DD.json."""
+        files = self.state.setdefault("files", {})
+        old = files.get(self.path_in)
+        new = self.tail(self.path_in)
+        if old and files[self.path_in][0] != old[0]:
+            folder = glob.escape(os.path.dirname(os.path.abspath(self.path_in)))
+            for path in glob.glob(folder + "/*") + glob.glob(folder + "/*/*/*.json"):
+                try:
+                    if os.stat(path).st_ino != old[0]:
+                        continue
+                except OSError:
+                    continue
+                files[path] = old
+                while rest := self.tail(path):
+                    yield from rest
+                del files[path]
+                break
+        yield from new
+
+    def read_logs(self):
+        for _, _, line in self.lines():
+            if not line:
+                continue
+            try:
+                alert = json.loads(line)
+                if not isinstance(alert, dict):
+                    raise ValueError("not an object")
+                e = self.translate(alert)
+            except Exception:                                       # whatever is in a line, the next one must be read
+                self.skip("unreadable")
+                continue
+            host = e and self.host(e)
+            # Without a name, "back" from one machine would close the ticket of another one.
+            if not e or e["kind"] == "service.up" and not host:
+                self.skip(label(alert))
+                continue
+            self.add(e["kind"], e["service"] + (f"@{host}" if host else ""), e["src_ip"], e["ts"], "alert:" + line, **e["data"])
+
+    def host(self, e):
+        name = e.get("host")
+        ok = self.c.get("send_agent_names") is True and isinstance(name, str) and re.fullmatch(r"[A-Za-z0-9_.-]{1,45}", name)
+        return name if ok else ""
+
+    def skip(self, what):
+        self.skipped[what if what in self.skipped or len(self.skipped) < 500 else "others"] += 1
+
+    def print_skipped(self):
+        for what, n in self.skipped.most_common():
+            print(f"not sent: {n} x {what}", file=sys.stderr, flush=True)
+        self.skipped.clear()
+        self.counted = time.time()
+
+    def message(self):
+        self.read_logs()
+        if time.time() - self.counted > COUNT_EVERY:
+            self.print_skipped()
+        return {"version": oa.VERSION, "snapshot": {"host": self.c.get("name", "wazuh")}, "events": self.queue[:400]}
+
+
+def main(translate=translate):
+    if len(sys.argv) < 2:
+        sys.exit(__doc__)
+    with open(sys.argv[1], encoding="utf-8") as f:
+        config = json.load(f)
+    if "--show" in sys.argv:
+        a = Intake(config, os.devnull + ".none", translate)
+        try:
+            st = os.stat(a.path_in)
+        except OSError as exc:
+            sys.exit(f"cannot read {a.path_in}: {exc.strerror}")
+        a.state["files"] = {a.path_in: [st.st_ino, max(0, st.st_size - oa.MAX_READ)]}
+        print(json.dumps(a.message(), indent=1))
+        a.print_skipped()
+        return
+    oa.check_url(config["url"])
+    os.umask(0o077)
+    Intake(config, config.get("state", os.path.splitext(sys.argv[1])[0] + ".state.local.json"), translate).forever()
+
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,12 @@
+# OPTIONAL. Copy to /etc/caddy/ontagio.d/ingest.caddy when the tunnel works (deploy/wireguard/README.md).
+# Only the tunnel address listens, and only POST /ingest is passed on.
+# The certificate: Let's Encrypt must find this name on the public ports 80 and 443 of this server, so the public DNS
+# record of ingest.ontagio.example points to the PUBLIC address. Only the clients' /etc/hosts says 10.77.0.1.
+https://ingest.ontagio.example:8443 {
+	bind 10.77.0.1
+	header -Server
+	import ontagio_ingest
+	handle {
+		respond 404
+	}
+}
