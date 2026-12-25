@@ -13,6 +13,7 @@ from .errors import Refused
 
 MAX_BODY = 512 * 1024
 MAX_EVENTS = 500
+BODY_SECONDS = 15       # for one body to arrive: a slow sender must not keep a place (db.bodies) for ever
 PART = 100              # events in one transaction: nobody waits longer than that for the company's lock
 _UID = re.compile(r"[A-Za-z0-9_.:-]{8,80}")
 
@@ -88,10 +89,11 @@ def _place(p):
 async def take(db, agent, body):
     """One message at a time per company, stored in parts. Between two parts others get the company's lock, and each part looks again
     whether the agent may still send. If a message ends in the middle (revoked, or busy), the parts before stay: sent again, their events
-    are known by their uid and count for no ticket a second time, and the rest is stored as if nothing had happened."""
-    msg, good, refused, snap = read(body)
-    org, stored, version = agent["org_id"], 0, _text(msg.get("version", ""), 20)
+    are known by their uid and count for no ticket a second time, and the rest is stored as if nothing had happened.
+    It is parsed only when its turn has come: parsed, it can take 40 times the memory of its text."""
+    org, stored = agent["org_id"], 0
     async with db.messages.take(org):
+        version, good, refused, snap = read(body)
         for i in range(0, len(good) or 1, PART):            # at least once: a message without events is a sign of life
             async with db.tenant(org) as con:
                 await lock_org(con, org)
@@ -116,7 +118,7 @@ async def _store(con, agent, events):
 
 
 def read(body):
-    """(message, events in the order of their times, how many were refused, snapshot or None)"""
+    """(version of the agent, events in the order of their times, how many were refused, snapshot or None). Nothing else of the message is kept."""
     try:
         msg = json.loads(body)
         if not isinstance(msg, dict):
@@ -133,4 +135,4 @@ def read(body):
             good.append(clean_event(e, time.time()))
         except (ValueError, TypeError):
             refused += 1
-    return msg, sorted(good, key=lambda e: e["ts"]), refused, snap
+    return _text(msg.get("version", ""), 20), sorted(good, key=lambda e: e["ts"]), refused, snap

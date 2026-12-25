@@ -12,6 +12,7 @@ from psycopg.types.json import Jsonb
 
 from . import auth, cases, features, ingest, rules, signin
 from .db import EVERYBODY, ago, audit, one, rows
+from .errors import Refused
 from .web_tools import IP, USER, Ctx, answer, body_of
 
 log = logging.getLogger("ontagio")
@@ -207,8 +208,13 @@ def make_app(ctx, *, secure_cookie=False, retention_days=30, background=True):
                               (auth.token_hash(token),))
         if not agent:
             return answer({"error": "unknown_agent"}, status=401)
-        raw = await request.read()
-        return answer(await ingest.take(db, agent, raw))
+        async with db.bodies.take(agent["org_id"]), db.all_bodies.take(None):
+            try:
+                async with asyncio.timeout(ingest.BODY_SECONDS):
+                    raw = await request.read()
+            except TimeoutError:
+                raise Refused("busy", 503) from None
+            return answer(await ingest.take(db, agent, raw))
 
     @routes.get("/healthz")
     async def health(request):

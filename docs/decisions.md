@@ -77,6 +77,7 @@ S2 takes it before all of them.
 | S2.18 | **An agent cannot protect a person from being deactivated.** One message at a time per company; another one waits at most 8 seconds and then gets 503, and the agent keeps its events. A message is stored in parts of 100 events, each a transaction of its own that asks again whether agent and company are active | Somebody with an agent key and four big messages running could not be deactivated: up to three stood in line for the lock with 2 to 3 seconds each | `take()`, `PART` in `ingest.py`; `messages` in `db.py` |
 | S2.19 | The tickets "somebody denied a sign-in" and "somebody guesses codes" are opened in the background. The answer comes as soon as the denial itself is saved. A busy company is tried again for about 6 minutes, and once more when the program stops | The denial was saved, then the ticket failed with "busy" and nobody ever saw one | `ticket()`, `close()`, `TICKET_GAPS` in `signin.py`. If it cannot be opened, or a stop cuts it off, a line in the program's log names company and ticket, never the person; after a crash there is not even that. The sign-in log always has the event |
 | S2.20 | After the password and before the app or recovery code, the company's lock is asked for once and given back | "Busy" used up a code, and a recovery code exists only once. In the short time after that look it can still happen; the text on the page says so. A decision on a response already asks before (its first check), and payments do not need this lock | `confirmed()` in `people.py`, `proven()` in `staff.py` |
+| S2.21 | **Messages of agents cannot fill the memory.** Of one company at most 12 messages are in memory (one at work, 11 waiting; unread they are small, and a company with a dozen servers must not hear "busy" when all send at once), of all companies together 60; the next one gets 503 before its body is read, and the agent keeps its events. A body has 15 seconds to arrive. It is parsed only when its turn has come, and only version, events and snapshot are kept | Parsed, 512 KiB can take 23 MiB. 40 such messages with one key took 500 MiB while they waited | `bodies`, `all_bodies` in `db.py`; `/ingest` in `app.py`; `read()`, `BODY_SECONDS` in `ingest.py` |
 
 **What erasing empties:** `users` name, e-mail, password, board layout, language, app and setup codes; `mcp_tokens.name`; `orgs.dpo` if it holds the
 person's e-mail or full name (then a new contact must be entered). `mail_links.data`, `devices`, `challenges`, `sessions` and `recovery_codes` were
@@ -121,7 +122,15 @@ The local commands use plain `door()` and wait as long as it takes.
 **What parts mean for a message:** the snapshot is stored with the first one, the last sign of life with each. If it ends in the middle (revoked, busy, the server stops),
 the earlier parts stay. Sent again, their events are known by their number and count in no ticket twice; the end result is the same as in one piece. The rules
 see the events in the order of their times, as before. Between two parts a person can close a ticket; the rest of the message may then open a new one, as a second message would.
-One program that sends big messages without a pause makes the other agents of the SAME company wait; they keep their events. Revoke its key.
+One program that sends big messages without a pause makes the other agents of the SAME company wait, or takes all 12 places; they keep their events. Revoke its key.
+
+**The most memory that messages can take:** about 130 MiB, calculated from measured sizes. 60 bodies of 512 KiB, twice while they arrive (60 MiB); one message being parsed,
+never two at the same moment (23 MiB); and of up to 60 companies the cleaned events of one message each (0.7 MiB each). The small network buffers of open connections come on top.
+With more than 60 messages at the same moment some agents get 503 and try again in their next round (15 seconds): raise `all_bodies` when there are that many.
+
+**No `MemoryMax` or `MemoryHigh` in `ontagio.service`:** PostgreSQL runs in the same unit. At a hard limit the kernel may kill one of its processes, and then PostgreSQL ends all
+connections and recovers; its file cache counts too. `MemoryHigh` slows down everything in the unit, also a transaction that holds a lock. The program limits itself instead,
+and 4 GB (`docs/deploy.md`) leave room. For a real limit PostgreSQL would first need a unit of its own.
 
 Known limits: while one company is very busy, its own people may read "busy" when they invite or deactivate somebody. With several very busy companies at once
 an invitation or deactivation can wait up to 20 seconds in line and then also get "busy"; signing in is not affected.

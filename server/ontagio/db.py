@@ -30,7 +30,7 @@ def ago(seconds):
 
 class Turns:
     """At most `most` at the same time for one key; the others stand in line, first come first served, for at most `wait` seconds.
-    A key that nobody uses takes no memory."""
+    With wait=0 there is no line: a place at once, or "busy". A key that nobody uses takes no memory."""
     def __init__(self, most, wait):
         self.most, self.wait, self.used = most, wait, {}
 
@@ -69,6 +69,8 @@ class DB:
         self.companies, self.inside = Turns(3, 15), set()          # one company never has more than 3 of the 6; inside: (task, company)
         self.leaving, self.locking = Turns(1, 5), Turns(1, 20)     # see company_door(); 20: also behind two that wait for 8 seconds
         self.messages = Turns(1, 8)         # agents' messages, one per company (ingest.py); an agent gives up after 15 seconds
+        # Messages in memory, counted before their body is read: of one company the one at work and 11 that wait; and of all companies together.
+        self.bodies, self.all_bodies = Turns(12, 0), Turns(60, 0)
 
     async def open(self):
         for p in self.pools.values():

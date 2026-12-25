@@ -128,6 +128,36 @@ async def test_a_message_cut_in_the_middle(w, monkeypatch):         # noqa: F811
     assert w.n("events") == 350 and not w.db.messages.used
 
 
+async def test_waiting_messages_take_little_memory(w, monkeypatch):         # noqa: F811
+    """Many big messages at once while the company is busy: a few wait, unread, and the others hear it at once. Also a full server, and a slow sender."""
+    c, two = await w.person(MARTA), await w.person("b@two.test")
+    mine, other = [{"Authorization": "Bearer " + (await w.post(x, "agents", name="a", platform="x"))[1]["token"]} for x in (c, two)]
+    raw, read, real = b'{"events":[],"x":[' + b",".join([b"[]"] * 170000) + b"]}", [], ingest.read
+    monkeypatch.setattr(ingest, "read", lambda body: read.append(1) or real(body))
+    w.con.execute(LOCK, (1,))
+    try:
+        jobs = {asyncio.create_task(c.post("/ingest", data=raw, headers=mine)) for _ in range(40)}
+        t, done = time.monotonic(), set()
+        while len(done) < 28 and time.monotonic() - t < 5:
+            done, _ = await asyncio.wait(jobs, timeout=.05)
+        assert [j.result().status for j in done] == [503] * 28 and len(read) == 1
+        assert (await two.post("/ingest", json={"events": []}, headers=other)).status == 200            # another company has its own places
+    finally:
+        w.con.execute(FREE, (1,))
+    assert [r.status for r in await asyncio.gather(*jobs - done)] == [200] * 12 and len(read) == 13
+    monkeypatch.setattr(w.db.all_bodies, "most", 1)
+    async with w.db.all_bodies.take(None):          # the server is full
+        assert (await two.post("/ingest", json={"events": []}, headers=other)).status == 503
+
+    async def slow():
+        yield b'{"events":'
+        await asyncio.sleep(1)
+        yield b"[]}"
+    monkeypatch.setattr(ingest, "BODY_SECONDS", .2)
+    assert (await c.post("/ingest", data=slow(), headers=mine)).status == 503 and len(read) == 13
+    assert w.db.bodies.used == w.db.all_bodies.used == w.db.messages.used == {}
+
+
 async def test_the_lock_never_comes(w):         # noqa: F811
     """The worst case: company One's lock is not free at all. Every kind of waiting at once."""
     c, b = await w.person(MARTA), await w.person("b@two.test")

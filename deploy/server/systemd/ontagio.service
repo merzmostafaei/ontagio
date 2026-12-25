@@ -21,6 +21,7 @@ Restart=always
 RestartSec=10
 # If memory runs out, PostgreSQL recovers from a lost worker by itself.
 OOMPolicy=continue
+# No MemoryMax or MemoryHigh on purpose: they would hit PostgreSQL too (docs/decisions.md, S2.21).
 UMask=0077
 
 NoNewPrivileges=yes
