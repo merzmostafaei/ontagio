@@ -61,4 +61,5 @@ systemctl start ontagio
 wait_healthy || exit 1
 STEP=finished
 echo "$NOW" > "$OPT/previous"
+look_at_staff
 say "release $TO works"

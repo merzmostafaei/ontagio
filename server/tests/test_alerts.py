@@ -496,10 +496,13 @@ async def test_the_ticket_change_alone_is_enough(w):
     w.work = real
 
 
-async def test_reminders_with_moved_time(w):
+@pytest.mark.parametrize("closed", [False, True])           # a closed ticket can have a breach case too
+async def test_reminders_with_moved_time(w, closed):
     c = await w.client("a@one.test")
     await on(c)
     n = await w.ticket()
+    if closed:
+        await c.post(f"/api/tickets/{n}", json={"action": "resolved"}, headers=H)
     await c.post(f"/api/tickets/{n}", json={"action": "breach", "aware_at": time.time() - 60}, headers=H)
     await w.work()
     count = len(w.sends())

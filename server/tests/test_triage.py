@@ -472,9 +472,11 @@ async def test_each_company_decides_for_itself(make, api, root):
 async def test_who_may_switch(make, root):
     ctx, client = await make()
     c = await client()
-    for role in ("viewer", "staff", "operator", "admin"):
+    root.execute("UPDATE users SET role='viewer' WHERE id=1")
+    assert await switch(c) == 403 and not (await state(c))["triage"]["can_change"]
+    for role in ("staff", "operator", "admin"):                     # they have another app: this console does not know them at all
         root.execute("UPDATE users SET role=%s WHERE id=1", (role,))
-        assert await switch(c) == 403 and not (await state(c))["triage"]["can_change"]
+        assert await switch(c) == 401 and (await c.get("/api/state")).status == 401
     root.execute("UPDATE users SET role='customer'")
     for bad in ("true", 1, None):
         assert (await c.post("/api/triage", json={"enabled": bad}, headers=H)).status == 400

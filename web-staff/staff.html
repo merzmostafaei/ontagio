@@ -1,0 +1,33 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Ontagio — Equipo</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 26 26'%3E%3Crect width='26' height='26' rx='7' fill='%23f7913a'/%3E%3Ctext x='13' y='19' font-size='16' font-weight='700' text-anchor='middle' font-family='sans-serif' fill='%2304141a'%3EO%3C/text%3E%3C/svg%3E">
+<link rel="stylesheet" href="/static/app.css">
+</head>
+<body>
+<div id="login" class="login" hidden></div>
+<div class="app" id="app" hidden>
+  <aside class="side" id="side">
+    <div class="logo"><span class="m">O</span>Ontagio <span class="pill2 badge-warn" id="mark"></span></div>
+    <nav class="nav" id="nav"></nav>
+    <div class="foot"><div style="min-width:0;flex:1"><div class="cut" style="font-size:12px" id="meMail"></div><div class="cut" style="font-size:10.5px;color:var(--faint)" id="meRole"></div></div><button class="btn ghost sm" id="logout">⏻</button></div>
+  </aside>
+  <main class="main">
+    <div class="topbar">
+      <button class="burger" id="burger" aria-label="Menú">☰</button>
+      <div><h1 id="title"></h1><div class="sub" id="sub"></div></div>
+      <div class="row" style="margin-left:auto"><span class="demo" id="demo" hidden>DEMO</span><span id="status" class="pill2" role="status"></span>
+        <div class="seg langseg"><button data-l="es">ES</button><button data-l="en">EN</button></div></div>
+    </div>
+    <div class="content" id="content"></div>
+  </main>
+</div>
+<dialog id="dlg" class="dbox"></dialog>
+<div id="toast" role="status"></div>
+<script type="module" src="/static/staff.js"></script>
+</body>
+</html>

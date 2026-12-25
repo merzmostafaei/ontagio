@@ -1,6 +1,7 @@
 #!/bin/sh
 # ./run.sh            the console, http://localhost:8090
 # ./run.sh demo       invented data, thrown away at the next start
+# ./run.sh staff      the app of Ontagio's own people, http://localhost:8091 ; staff-demo: with invented data
 # ./run.sh stop       stop everything that this folder started
 # ./run.sh add-user   create a company and its user
 # ./run.sh add-staff | reset-2fa | reset-password | check-log   other local commands
@@ -18,9 +19,11 @@ PY="$HERE/.venv/bin/python"; cd server
 case "${1:-serve}" in
   serve) exec "$PY" -m ontagio serve ;;
   demo) exec "$PY" -m ontagio serve --demo ;;
+  staff) exec "$PY" -m ontagio serve-staff ;;
+  staff-demo) exec "$PY" -m ontagio serve-staff --demo ;;
   stop|add-user|add-staff|reset-2fa|reset-password|check-log|deactivate-user|erase-user|deactivate-org|backup|new-key) exec "$PY" -m ontagio "$1" ;;
   restore|import-sqlite) exec "$PY" -m ontagio "$1" "$FILE" ${3:+"$3"} ;;
   alert-operator) exec "$PY" -m ontagio "$1" "${2:-}" ;;
   test) shift; exec "$PY" tests/run_all.py "$@" ;;
-  *) sed -n '2,10p' ../run.sh; exit 2 ;;
+  *) sed -n '2,11p' ../run.sh; exit 2 ;;
 esac

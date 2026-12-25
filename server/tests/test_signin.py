@@ -7,9 +7,11 @@ from datetime import timedelta
 import pytest
 from aiohttp.test_utils import TestClient, TestServer
 
-from ontagio import auth, authlog, config, keys, mail, signin, totp
+from ontagio import auth, authlog, config, keys, mail, signin, staff, totp
 from ontagio.__main__ import add_user
 from ontagio.app import make_app
+from ontagio.db import StaffDB
+from ontagio.errors import Refused
 from ontagio.web_tools import Ctx
 
 PW = "a long password 1"
@@ -23,6 +25,23 @@ class World:
         self.door = signin.SignIn(db, self.keys, self.mailer, "http://ontagio.test")
         self.ctx = Ctx(db, self.keys, config.defaults(), self.mailer, self.door)
         self.server, self.clients = TestServer(make_app(self.ctx, background=False)), []
+        self.inner = None
+
+    async def staff_browser(self):
+        """A browser at the other program: the staff app, with its own connections, on the same database."""
+        if not self.inner:
+            self.inner = await StaffDB(self.db.cluster, self.db.database).open()
+            self.staff_door = signin.SignIn(self.inner, self.keys, self.mailer, "http://staff.test", app="staff")
+            self.staff_server = TestServer(staff.make_app(Ctx(self.inner, self.keys, config.defaults(), self.mailer, self.staff_door)))
+        return await self.browser(self.staff_server)
+
+    async def close(self):
+        for c in self.clients:
+            await c.close()
+        await self.door.drain()
+        if self.inner:
+            await self.staff_door.drain()
+            await self.inner.close()
 
     async def people(self):
         await add_user(self.db, "One", "a@one.test", "A", PW)
@@ -43,8 +62,8 @@ class World:
         async with self.db.door() as con:
             return await authlog.check(con, self.keys)
 
-    async def browser(self):
-        c = TestClient(self.server)
+    async def browser(self, server=None):
+        c = TestClient(server or self.server)
         await c.start_server()
         self.clients.append(c)
         return c
@@ -96,9 +115,7 @@ class World:
 async def w(db, root):
     world = await World(db, root).people()
     yield world
-    for c in world.clients:
-        await c.close()
-    await world.door.drain()
+    await world.close()
 
 
 def other(number):
@@ -341,19 +358,25 @@ def test_totp_against_the_standard():
 
 
 async def test_staff_must_use_the_app_and_never_mail(w):
-    c = await w.browser()
+    c = await w.staff_browser()
     secret, _ = await register_staff(w, c)
-    assert await w.inside(c) and [k.key for k in c.session.cookie_jar] == ["ontagio_session"]          # no remembered device
+    assert await w.inside(c) and [k.key for k in c.session.cookie_jar] == ["ontagio_staff_session"]          # no remembered device
     assert (await w.start(c, "s@staff.test"))[1] == {"step": "totp"}
+    waiting = next(k.value for k in c.session.cookie_jar if k.key == "ontagio_staff_pending")
     for step in ("link", "code"):
-        assert await w.post(c, "login/" + step) == (400, {"error": "wrong_step"})
-    await w.post(c, "forgot", email="s@staff.test")
+        assert (await c.post("/api/login/" + step, json={}, headers=H)).status == 404                 # the staff app has no such route,
+        with pytest.raises(Refused, match="wrong_step"):                    # and the step itself refuses
+            await w.staff_door.resend(waiting, "code" if step == "code" else "email")
+    assert (await c.post("/api/forgot", json={"email": "s@staff.test"}, headers=H)).status == 404
+    await w.post(await w.browser(), "forgot", email="s@staff.test")         # nor through the console
     assert await w.mails() == []
-    assert (await w.post(c, "account/totp-off", password=PW, code=app_code(secret)))[1] == {"error": "totp_required"}
+    assert (await c.post("/api/account/totp-off", json={"password": PW, "code": app_code(secret)}, headers=H)).status == 404
+    with pytest.raises(Refused, match="totp_required"):
+        await w.staff_door.account(await w.staff(), "totp-off", {"password": PW, "code": app_code(secret)}, "1.2.3.4", "x")
 
 
 async def test_app_code_works_once(w):
-    c = await w.browser()
+    c = await w.staff_browser()
     secret, _ = await register_staff(w, c)
     await w.start(c, "s@staff.test")
     code = app_code(secret)
@@ -364,7 +387,7 @@ async def test_app_code_works_once(w):
 
 
 async def test_recovery_codes_work_once_and_are_hashed(w):
-    c = await w.browser()
+    c = await w.staff_browser()
     _, codes = await register_staff(w, c)
     assert not any(x in w.dump() or x.replace("-", "") in w.dump() for x in codes)
     await w.start(c, "s@staff.test")
@@ -375,7 +398,7 @@ async def test_recovery_codes_work_once_and_are_hashed(w):
 
 
 async def test_setup_code_is_needed_and_expires(w):
-    c = await w.browser()
+    c = await w.staff_browser()
     code = await w.setup_code()
     w.con.execute("UPDATE users SET setup_until=setup_until-%s", (timedelta(seconds=signin.SETUP_SECONDS + 1),))
     await w.start(c, "s@staff.test")
@@ -494,7 +517,7 @@ async def test_reset_does_not_remove_the_app(w):
 # --- local reset and the log
 
 async def test_local_reset(w):
-    c = await w.browser()
+    c = await w.staff_browser()
     secret, codes = await register_staff(w, c)
     u = await w.staff()
     async with w.db.door() as con:
@@ -573,10 +596,10 @@ async def test_one_link_in_parallel_works_once(w):
 
 
 async def test_one_app_code_in_parallel_works_once(w):
-    c = await w.browser()
+    c = await w.staff_browser()
     secret, codes = await register_staff(w, c)
     for code in (app_code(secret), codes[0]):
-        browsers = [await w.browser() for _ in range(4)]
+        browsers = [await w.staff_browser() for _ in range(4)]
         for b in browsers:
             await w.start(b, "s@staff.test")
         rs = await asyncio.gather(*(w.post(b, "login/verify", code=code) for b in browsers))
@@ -644,16 +667,16 @@ async def test_strangers_and_the_owner_at_the_same_time(w):
 
 
 async def test_cleaning_up_never_blocks_sign_ins(w):
-    s = await w.browser()
+    s = await w.staff_browser()
     _, codes = await register_staff(w, s)
     before = deadlocks(w)
     for i in range(8):
         forget_log(w)
-        a, b = await w.browser(), await w.browser()
+        a, b = await w.browser(), await w.staff_browser()
         _, r = await w.start(a)
         await w.post(a, "link/answer", token=await w.token(), answer="yes", number=r["number"])
         await w.start(b, "s@staff.test")
-        w.con.execute("INSERT INTO sessions(token,org_id,user_id,expires) SELECT %s||g||'-'||id,org_id,id,now()-interval '1 second' FROM users,generate_series(1,1000) g", (f"old{i}-",))
+        w.con.execute("INSERT INTO sessions(token,org_id,user_id,expires,app) SELECT %s||g||'-'||id,org_id,id,now()-interval '1 second',CASE role WHEN 'customer' THEN 'console' ELSE 'staff' END FROM users,generate_series(1,1000) g", (f"old{i}-",))
         cleaning = [auth.clean(w.db), auth.clean(w.db)] if i % 2 else []         # and without it: signing in must not clean up
         rs = await asyncio.gather(w.post(b, "login/verify", code=codes[i]), w.post(a, "login/status"), w.start(a, password="wrong"), *cleaning)
         assert [r[0] for r in rs[:3]] == [200, 200, 401]
@@ -672,7 +695,7 @@ async def test_cleaning_up_waits_for_nobody(w):
 
 
 async def test_a_setup_code_registers_one_app_only(w):
-    owner, thief, third = await w.browser(), await w.browser(), await w.browser()
+    owner, thief, third = await w.staff_browser(), await w.staff_browser(), await w.staff_browser()
     code = await w.setup_code()
     for c in (owner, thief, third):
         await w.start(c, "s@staff.test")

@@ -45,8 +45,8 @@ async def refused(db, org, sql, args=()):
 
 
 def test_roles_have_no_special_rights(root):
-    found = {r[0]: r[1:] for r in root.execute("SELECT rolname,rolsuper,rolbypassrls,rolcreatedb,rolcreaterole,rolreplication FROM pg_roles WHERE rolname IN ('ontagio_app','ontagio_login','ontagio_owner')")}
-    assert len(found) == 3 and all(not any(v) for v in found.values())
+    found = {r[0]: r[1:] for r in root.execute("SELECT rolname,rolsuper,rolbypassrls,rolcreatedb,rolcreaterole,rolreplication FROM pg_roles WHERE rolname IN ('ontagio_app','ontagio_login','ontagio_owner','ontagio_staff')")}
+    assert len(found) == 4 and all(not any(v) for v in found.values())
     assert {r[0] for r in root.execute("SELECT tableowner FROM pg_tables WHERE schemaname='public'")} == {"ontagio_owner"}
     assert not root.execute("SELECT 1 FROM pg_auth_members m JOIN pg_roles r ON r.oid=m.member WHERE r.rolname LIKE 'ontagio%'").fetchone()
 
@@ -152,15 +152,15 @@ async def test_rights_of_the_app_and_of_sign_in(db, root):
         with pytest.raises(denied):
             async with db.door() as con:
                 await con.execute(sql)
-    for t in ("orgs", "users", "tickets", "incidents", *APPEND_ONLY):
-        for role in ("ontagio_app", "ontagio_login"):
+    for t in ("orgs", "users", "tickets", "incidents", "staff_assignments", "ticket_comments", *APPEND_ONLY):
+        for role in ("ontagio_app", "ontagio_login", "ontagio_staff"):
             assert not root.execute("SELECT has_table_privilege(%s,%s,'DELETE') OR has_table_privilege(%s,%s,'TRUNCATE')", (role, t, role, t)).fetchone()[0], (role, t)
 
 
 async def test_records_cannot_be_changed(db, root):
     a, _ = await two(db)
     for t in APPEND_ONLY:
-        for role in ("ontagio_app", "ontagio_login"):
+        for role in ("ontagio_app", "ontagio_login", "ontagio_staff"):
             for right in ("UPDATE", "DELETE", "TRUNCATE"):
                 assert not root.execute("SELECT has_table_privilege(%s,%s,%s)", (role, t, right)).fetchone()[0]
             assert not root.execute("SELECT has_any_column_privilege(%s,%s,'UPDATE')", (role, t)).fetchone()[0]

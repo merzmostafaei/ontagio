@@ -9,10 +9,10 @@ A module may define:
 """
 import logging
 
-from . import alerts, billing, mcp, people, response, staff, triage
+from . import alerts, billing, mcp, people, response, triage
 
 log = logging.getLogger("ontagio")
-ALL = {"alerts": alerts, "triage": triage, "mcp": mcp, "response": response, "staff": staff, "billing": billing, "people": people}
+ALL = {"alerts": alerts, "triage": triage, "mcp": mcp, "response": response, "billing": billing, "people": people}
 
 
 def defaults():

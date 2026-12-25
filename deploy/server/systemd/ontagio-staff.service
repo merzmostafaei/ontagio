@@ -1,0 +1,49 @@
+[Unit]
+Description=Ontagio, app of its own staff. Off until: systemctl enable --now ontagio-staff
+Documentation=file:///opt/ontagio/current/docs/deploy.md
+# PostgreSQL belongs to ontagio.service. This one starts after it, and stops and restarts together with it (PartOf, and
+# WantedBy below). It ends first, so that nothing is connected when the database closes. If only this one fails or stops, the console goes on.
+After=ontagio.service
+PartOf=ontagio.service
+StartLimitIntervalSec=0
+
+[Service]
+Type=exec
+User=ontagio
+Group=ontagio
+WorkingDirectory=/opt/ontagio/current/server
+Environment=ONTAGIO_DATA=/var/lib/ontagio ONTAGIO_CONFIG=/etc/ontagio/ontagio.local.json PYTHONDONTWRITEBYTECODE=1
+ExecStart=/opt/ontagio/current/.venv/bin/python -m ontagio serve-staff --behind-https --port 8091 --wait-for-console
+KillMode=mixed
+TimeoutStopSec=30
+Restart=always
+RestartSec=10
+UMask=0077
+
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+ProtectSystem=strict
+# It only reads the settings, so not /etc/ontagio.
+ReadWritePaths=/var/lib/ontagio
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectProc=invisible
+ProtectClock=yes
+ProtectHostname=yes
+ProtectControlGroups=yes
+ProtectKernelLogs=yes
+ProtectKernelModules=yes
+ProtectKernelTunables=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallErrorNumber=EPERM
+
+[Install]
+WantedBy=ontagio.service

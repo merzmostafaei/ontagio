@@ -14,7 +14,7 @@ import psycopg
 import pytest
 
 from homes import free_port, home       # noqa: F401
-from ontagio import pg
+from ontagio import config, pg
 
 
 def wait_for(port, p):
@@ -63,6 +63,165 @@ def test_the_database_stays_while_somebody_uses_it(home, monkeypatch):
     assert home.postmaster() is None
 
 
+def alive(port):
+    try:
+        return urllib.request.urlopen(f"http://127.0.0.1:{port}/healthz", timeout=5).status == 200
+    except OSError:
+        return False
+
+
+def ended(p):
+    if p.poll() is None:
+        p.kill()
+        p.wait()
+
+
+def test_two_programs_one_database(home, monkeypatch):
+    """The console and the staff app on the real database: whichever stops, crashes or starts first, the other goes on, and nothing stays behind."""
+    monkeypatch.setitem(home.env, "PYTHONPATH", str(home.folder))
+    (home.folder / "sitecustomize.py").write_text("import getpass\ngetpass.getpass = lambda *_: 'only for this test'\n")       # there is no terminal here
+    home.run("add-user", text="C Uno\na@c.test\nEva\n")
+    a, b, started = free_port(), free_port(), []
+
+    def start(*args):
+        started.append(home.start(*args))
+        return started[-1]
+    try:
+        assert "Nobody of the staff yet" in home.run("serve-staff", "--port", b, ok=False)
+        out = home.run("add-staff", text="s@staff.test\nSam\nadmin\n")
+        assert "Setup code" in out or "setup code" in out.lower()
+        console, staff = start("serve", "--port", a), start("serve-staff", "--port", b)                # both at once: only one starts the database
+        assert wait_for(a, console) == wait_for(b, staff) == 200 and len(list(home.folder.glob("server-*.pid"))) == 2
+        db = home.postmaster()
+        staff.kill()
+        staff.wait()
+        assert alive(a) and home.postmaster() == db
+        staff = start("serve-staff", "--port", b)
+        wait_for(b, staff)
+        console.kill()
+        console.wait()
+        assert alive(b) and home.postmaster() == db
+        console = start("serve", "--port", a)
+        wait_for(a, console)
+        console.send_signal(signal.SIGTERM)
+        console.wait(15)
+        assert alive(b) and home.postmaster() == db
+        console = start("serve", "--port", a)
+        wait_for(a, console)
+        staff.send_signal(signal.SIGINT)
+        staff.wait(15)
+        assert alive(a) and home.postmaster() == db
+        staff = start("serve-staff", "--port", b)
+        wait_for(b, staff)
+        out = home.run("stop")                      # stops both, and then the database
+        assert f"port {a}" in out and f"port {b}" in out and "The database is stopped" in out
+        console.wait(15), staff.wait(15)
+        assert home.postmaster() is None and not os.path.exists(f"/proc/{db}") and not list(home.folder.glob("*.pid"))
+        assert "Traceback" not in staff.stdout.read() + console.stdout.read()
+    finally:
+        for p in started:
+            ended(p)
+
+
+def test_as_a_service_it_leaves_the_database_alone(home):
+    """What ontagio-staff.service does: wait for the console, and never start or stop PostgreSQL."""
+    a, b = free_port(), free_port()
+    before = (home.folder / "settings.local.json").read_text(), (home.folder / "settings.local.json").stat().st_mtime_ns
+    staff, console = home.start("serve-staff", "--port", b, "--wait-for-console"), None
+    try:
+        time.sleep(1.5)
+        assert staff.poll() is None and home.postmaster() is None and not alive(b)
+        console = home.start("serve", "--port", a)
+        assert wait_for(a, console) == wait_for(b, staff) == 200
+        db = home.postmaster()
+        staff.send_signal(signal.SIGTERM)
+        staff.wait(15)
+        assert alive(a) and home.postmaster() == db
+        staff = home.start("serve-staff", "--port", b, "--wait-for-console")
+        wait_for(b, staff)
+        console.send_signal(signal.SIGTERM)
+        console.wait(15)
+        assert home.postmaster() == db and alive(b)             # still connected; systemd ends this one first
+        staff.send_signal(signal.SIGTERM)
+        staff.wait(15)
+        assert home.postmaster() == db                          # and it does not stop what it did not start
+        assert before == ((home.folder / "settings.local.json").read_text(), (home.folder / "settings.local.json").stat().st_mtime_ns)       # its unit may only read them
+        home.run("stop")
+        assert home.postmaster() is None
+    finally:
+        for p in (staff, console):
+            if p:
+                ended(p)
+    assert "only for serve-staff" in home.run("serve", "--wait-for-console", ok=False)
+
+
+def test_the_staff_demo(home):
+    port = free_port()
+    p = home.start("serve-staff", "--demo", "--port", port)
+    try:
+        assert wait_for(port, p) == 200
+        page = urllib.request.urlopen(f"http://127.0.0.1:{port}/", timeout=5).read().decode()
+        assert "staff.js" in page
+    finally:
+        p.send_signal(signal.SIGTERM)
+        p.wait(15)
+    text = p.stdout.read()
+    assert all(f"{r}@example.com" in text for r in ("staff", "operator", "admin")) and "Traceback" not in text and home.postmaster() is None
+
+
+def test_a_new_role_is_added_to_an_older_cluster(home, monkeypatch):
+    """A cluster and settings from before the staff app. An earlier release refuses a settings file with a name that it does not know: after a
+    failed update it must be able to read what this one left behind."""
+    file, secret = home.folder / "settings.local.json", home.folder / "staff.password"
+    old = file.read_text()
+    c = home.cluster(monkeypatch).start()
+    with c.connect("postgres", pg.SUPER) as con:
+        for name, in con.execute("SELECT datname FROM pg_database WHERE datname LIKE 'ontagio%'").fetchall():
+            con.execute(f'DROP DATABASE "{name}"')
+        con.execute("DROP ROLE ontagio_staff")
+    assert c.stop_if_idle()
+    secret.unlink()
+    c = home.cluster(monkeypatch).start()
+    try:
+        c.prepare("ontagio_demo_role")
+        with c.connect("ontagio_demo_role", pg.STAFF) as con:
+            assert con.execute("SELECT count(*) FROM tickets").fetchone() == (0,)
+        assert len(secret.read_text().strip()) > 20 and secret.stat().st_mode & 0o777 == 0o600 and secret.read_text().strip() not in file.read_text() + (home.folder / "pg.log").read_text()
+        assert file.read_text() == old
+    finally:
+        assert c.stop_if_idle()
+    # The names that release s02-deletion knows. A new name here means: that release could not start again after a failed update.
+    known = {"port", "super_password", "owner_password", "login_password", "app_password"}
+    assert set(json.loads(old)) == {"database"} and set(json.loads(old)["database"]) == known
+
+
+def test_a_start_writes_only_settings_that_exist(home, monkeypatch):
+    home.cluster(monkeypatch)
+    written, whole = json.loads((home.folder / "settings.local.json").read_text()), config.defaults()
+    assert config.merge(whole, written).keys() == whole.keys() and set(written["database"]) <= set(whole["database"])
+    assert not [k for k in whole["database"] if "staff" in k]
+
+
+@pytest.mark.parametrize("spoilt", [None, "", "wrong password\n", "readable"])
+def test_the_password_of_the_staff_role_heals_itself(home, monkeypatch, spoilt):
+    """Missing, empty, another one than the database has (an older copy of the folder), or readable by others."""
+    file = home.folder / "staff.password"
+    before = file.read_text()
+    if spoilt is None:
+        file.unlink()
+    elif spoilt == "readable":
+        file.chmod(0o644)
+    else:
+        file.write_text(spoilt)
+    c = home.cluster(monkeypatch).start()
+    try:
+        with c.connect("postgres", pg.APP), pytest.raises(psycopg.errors.InsufficientPrivilege), c.connect("postgres", pg.STAFF) as con:
+            con.execute("SELECT * FROM pg_authid")
+        assert file.stat().st_mode & 0o777 == 0o600 and (file.read_text() == before) is False
+    finally:
+        assert c.stop_if_idle()
+
+
 def test_stop_never_touches_another_process(home):
     other = subprocess.Popen(["sleep", "30"])
     try:
@@ -76,7 +235,7 @@ def test_stop_never_touches_another_process(home):
 
 
 def test_the_files_are_private(home):
-    for f in ("settings.local.json", "pg.log", "server.key"):
+    for f in ("settings.local.json", "pg.log", "server.key", "staff.password"):
         assert (home.folder / f).stat().st_mode & 0o077 == 0, f
 
 
@@ -146,15 +305,16 @@ def test_a_false_server_on_our_port_never_gets_a_password(home, monkeypatch):
 
     c = home.cluster(monkeypatch)
     c.set = {"super_password": "INVENTED", "owner_password": "INVENTED", "login_password": "INVENTED", "app_password": "INVENTED"}
+    c.staff_password = "INVENTED"
     with socket.create_server(("127.0.0.1", 0)) as s:
         t = threading.Thread(target=listen, args=(s,), daemon=True)
         t.start()
         c.set["port"] = s.getsockname()[1]
-        for role in (pg.SUPER, pg.OWNER, pg.LOGIN, pg.APP):
+        for role in (pg.SUPER, pg.OWNER, pg.LOGIN, pg.APP, pg.STAFF):
             with pytest.raises(psycopg.OperationalError, match="authentication method requirement"):
                 c.connect("x", role)
         with pytest.raises(SystemExit, match="authentication method requirement"):
             c.run("pg_dump", "-h", "127.0.0.1", "-p", c.set["port"], "-U", pg.SUPER, "x")
         s.shutdown(socket.SHUT_RDWR)
         t.join(5)
-    assert len(got) == 5 and not any(got)
+    assert len(got) == 6 and not any(got)

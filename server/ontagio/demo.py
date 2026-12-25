@@ -3,8 +3,25 @@ import json
 import random
 import time
 
-from . import auth, cases, ingest
+from . import auth, cases, ingest, signin
 from .db import ago, one
+from .people import assign
+
+
+async def seed_staff(db, keys, add_user, password):
+    """For the demo of the staff app: three invented companies and one person of each role. Returns [(e-mail, setup code)]."""
+    orgs = [await add_user(db, name, f"{word}@example.com", "Demo", password) for name, word in (("Demo Norte S.L.", "norte"), ("Demo Sur S.L.", "sur"), ("Demo Este S.L.", "este"))]
+    for user in orgs[:2]:
+        await seed(db, user)
+    async with db.tenant(orgs[1]["org_id"]) as con:
+        await con.execute("UPDATE agents SET last_seen=%s WHERE org_id=%s AND name='lab-demo'", (ago(7200), orgs[1]["org_id"]))
+    people, codes = {role: await add_user(db, "Ontagio", f"{role}@example.com", role.capitalize(), password, role) for role in signin.STAFF}, []
+    async with db.company_door(orgs[0]["org_id"]) as con:
+        await assign(con, orgs[0]["org_id"], people["staff"]["id"], people["admin"]["id"])
+    for u in people.values():
+        async with db.door() as con:
+            codes.append((u["email"], await signin.setup_code(con, keys, u)))
+    return codes
 
 
 async def seed(db, user):
@@ -26,7 +43,7 @@ async def seed(db, user):
     for name, platform, loc, services, ports, dest in hosts:
         async with db.tenant(org_id) as con:
             aid = (await one(con, "INSERT INTO agents(org_id,name,platform,token) VALUES(%s,%s,%s,%s) RETURNING id",
-                             (org_id, name, platform, auth.token_hash("demo" + name))))["id"]
+                             (org_id, name, platform, auth.token_hash(f"demo {org_id} {name}"))))["id"]
         events = [ev("session.start", services[0][0], rnd.random() * 86000) for _ in range(90)]
         if name == "lab-demo":
             events += [ev("ssh.failed", "ssh", 5000 - i * 9, "203.0.113.45") for i in range(34)]

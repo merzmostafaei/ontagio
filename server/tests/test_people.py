@@ -118,9 +118,7 @@ class Crew(World):
 async def w(db, root):
     crew = await Crew(db, root).ready()
     yield crew
-    for c in crew.clients:
-        await c.close()
-    await crew.door.drain()
+    await crew.close()
     assert (await crew.check_log())[1] is None          # whatever happened, the sign-in log is whole
 
 
@@ -676,14 +674,14 @@ def test_0002_runs_before_the_later_files(cluster, tmp_path):
     name = "ontagio_test_people"
     cluster.create_database(name)
     for n, f in files.items():
-        if n not in ("0002", "0012"):
+        if n not in ("0002", "0010", "0012", "0013"):         # these three need columns of 0002
             (tmp_path / f.name).write_text(f.read_text())
     with cluster.connect(name, pg.OWNER) as con:
         pg.migrate(con, tmp_path)
         with cluster.connect(name, pg.SUPER) as boss:
             boss.execute("INSERT INTO orgs(slug,name) VALUES('x','X')")
             boss.execute("INSERT INTO users(org_id,email,name,pw) VALUES(1,'x@x.test','X','hash')")
-        for n in ("0002", "0012"):
+        for n in ("0002", "0010", "0012", "0013"):
             (tmp_path / files[n].name).write_text(files[n].read_text())
         pg.migrate(con, tmp_path)
     with cluster.connect(name, pg.SUPER) as boss:
