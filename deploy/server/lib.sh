@@ -11,6 +11,7 @@ UNITS=$ROOT/etc/systemd/system
 BACKUPS=$DATA/backups
 RELEASES=$OPT/releases
 HEALTH=http://127.0.0.1:8090/healthz
+STAFF_HEALTH=http://127.0.0.1:8091/healthz
 umask 022
 
 say() { echo "ontagio: $*"; }
@@ -95,16 +96,23 @@ install_units() {
     systemctl daemon-reload
 }
 
-healthy() { curl -fsS -m 5 "$HEALTH" 2>/dev/null | grep -Eq '"ok": *true'; }
+healthy() { curl -fsS -m 5 "${1:-$HEALTH}" 2>/dev/null | grep -Eq '"ok": *true'; }
 
 wait_healthy() {
     tries=${ONTAGIO_HEALTH_TRIES:-60}
     while [ "$tries" -gt 0 ]; do
-        ! healthy || return 0
+        ! healthy "${1:-$HEALTH}" || return 0
         tries=$((tries - 1))
         sleep "${ONTAGIO_HEALTH_PAUSE:-2}"
     done
     return 1
+}
+
+# The staff app starts and stops with "ontagio" once it is enabled. If only that one does not answer, the release stays:
+# customers and agents do not need it.
+look_at_staff() {
+    systemctl is-enabled ontagio-staff > /dev/null 2>&1 || return 0
+    wait_healthy "$STAFF_HEALTH" || say "THE STAFF APP DOES NOT ANSWER; the console works. See journalctl -u ontagio-staff"
 }
 
 newest_backup() { ls -- "$BACKUPS" 2>/dev/null | grep -E '^ontagio-[0-9][0-9_-]*\.dump$' | sort | tail -n 1; }

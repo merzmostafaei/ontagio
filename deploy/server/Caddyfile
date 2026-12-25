@@ -43,7 +43,7 @@ ontagio.example {
 	# Only what the console needs. A new page or entrance of Ontagio must be added here.
 	@console {
 		path / /link /static/* /api/* /mcp /billing/webhook /billing/test /agent/ontagio_agent.py /healthz
-		not path /static/dev /static/dev/* /static/demo-mail.html
+		not path /static/dev /static/dev/* /static/demo-mail.html /static/staff*
 	}
 	handle @console {
 		request_body {
@@ -57,7 +57,8 @@ ontagio.example {
 	}
 }
 
-# LATER: the staff app. Only for the addresses in remote_ip; everybody else gets no answer.
+# The app of Ontagio's own staff: off. To open it, see "The staff app" in docs/deploy.md. Only for the addresses in
+# remote_ip; everybody else gets no answer.
 # staff.ontagio.example {
 # 	@outside not remote_ip 203.0.113.10/32
 # 	abort @outside
@@ -65,10 +66,16 @@ ontagio.example {
 # 		Strict-Transport-Security "max-age=31536000"
 # 		-Server
 # 	}
-# 	request_body {
-# 		max_size 128KiB
+# 	@staff path / /static/* /api/*
+# 	handle @staff {
+# 		request_body {
+# 			max_size 128KiB
+# 		}
+# 		reverse_proxy 127.0.0.1:8091
 # 	}
-# 	reverse_proxy 127.0.0.1:8091
+# 	handle {
+# 		respond 404
+# 	}
 # }
 
 import /etc/caddy/ontagio.d/*.caddy

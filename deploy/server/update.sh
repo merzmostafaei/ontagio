@@ -56,4 +56,5 @@ systemctl start ontagio
 wait_healthy || exit 1
 STEP=finished
 echo "$OLD" > "$OPT/previous"
+look_at_staff
 say "release $NEW works. The earlier one, $OLD, stays installed for rollback.sh."

@@ -14,9 +14,10 @@ Order of the locks: the company (7002) FIRST, then the person or, by number, the
 7044, and the sign-in log (7003) last. So an invitation, a ticket, a response and a deactivation in one company wait for each other,
 and nobody holds a person while waiting for a company.
 """
+import asyncio
 import re
 
-from . import authlog, ingest, signin
+from . import authlog, ingest, mail, signin
 from .db import ago, audit, lock_org, one, rows
 from .errors import Refused
 from .web_tools import IP, USER, answer, body_of
@@ -28,11 +29,12 @@ LAST = {"admin": "last_admin", "customer": "last_customer"}         # roles of w
 ACTIVE = "deactivated_at IS NULL AND joined_at IS NOT NULL"
 
 
-async def _may(con, who, org_id=None):
-    """org_id: a customer of this company may do it too. For them other companies' numbers do not exist."""
+async def _may(con, who, org_id=None, hold=False):
+    """org_id: a customer of this company may do it too. For them other companies' numbers do not exist.
+    hold: nobody can deactivate this person until our transaction ends. An admin of Ontagio is not covered by the company's lock."""
     if who in ("local", "rules"):
         return
-    a = await one(con, signin.ACTIVE + "u.id=%s", (who,))
+    a = await one(con, signin.ACTIVE + "u.id=%s" + (" FOR SHARE OF u" if hold else ""), (who,))
     if a and a["role"] == "admin":
         return
     if not a or a["role"] != "customer" or org_id is None:
@@ -57,13 +59,18 @@ async def _clear(con, ids):
 
 async def _end(con, keys, org_id, people, who, whole=False):
     """The caller holds the company's lock and all these people."""
-    ids = [u["id"] for u in people]
+    ids, me = [u["id"] for u in people], who if isinstance(who, int) else None
     await con.execute("UPDATE users SET deactivated_at=now(),totp='',totp_new='',totp_step=0,setup='',setup_until=NULL WHERE id=ANY(%s)", (ids,))
     await _clear(con, ids)
-    stopped = await rows(con, "SELECT * FROM stop_waiting(%s,%s::bigint[],%s)", (org_id, None if whole else ids, who if isinstance(who, int) else None))
+    stopped = await rows(con, "SELECT * FROM stop_waiting(%s,%s::bigint[],%s)", (org_id, None if whole else ids, me))
+    # Of somebody of the staff in every company; of a company that closes, everybody's. Before the log lines, like all that is locked.
+    ended = await rows(con, "UPDATE staff_assignments SET ended_at=now(),ended_by=%s WHERE ended_at IS NULL AND (user_id=ANY(%s) OR org_id=%s) RETURNING org_id,user_id",
+                       (me, ids, org_id if whole else None))
     for u in people:
         await authlog.write(con, keys, u, "user.deactivated", by=who)
         await audit(con, org_id, who, "user.deactivate", f"user:{u['id']}")
+    for e in ended:
+        await audit(con, e["org_id"], who, "staff.unassign", f"user:{e['user_id']}", reason="deactivated")
     for s in stopped:
         if s["what"] == "telegram":
             await audit(con, org_id, who, "alerts.telegram_off", "alerts", reason="deactivated")
@@ -76,7 +83,7 @@ async def deactivate_user(con, keys, user_id, who):
     org_id = await org_of(con, user_id)
     await _may(con, who, org_id)
     await lock_org(con, org_id)
-    await _may(con, who, org_id)                # again: while we waited, that person may have been deactivated
+    await _may(con, who, org_id, hold=True)     # again: while we waited, that person may have been deactivated
     u = await one(con, "SELECT * FROM users WHERE id=%s FOR NO KEY UPDATE", (user_id,))
     if u["deactivated_at"]:
         raise Refused("already_deactivated")
@@ -84,6 +91,10 @@ async def deactivate_user(con, keys, user_id, who):
     if u["role"] in LAST and not await one(con, f"SELECT 1 FROM users WHERE org_id=%s AND role=%s AND id<>%s AND {ACTIVE} LIMIT 1", (org_id, u["role"], user_id)):
         raise Refused(LAST[u["role"]])
     await _end(con, keys, org_id, [u], who)
+
+
+def end_sentence(user_id):
+    return f"deactivate user {user_id}"
 
 
 def erase_sentence(user_id):
@@ -98,7 +109,7 @@ async def erase_user(con, keys, user_id, who, typed):
         raise Refused("confirmation_needed")
     org_id = await org_of(con, user_id)
     await lock_org(con, org_id)
-    await _may(con, who)
+    await _may(con, who, hold=True)
     u = await one(con, "SELECT * FROM users WHERE id=%s FOR NO KEY UPDATE", (user_id,))
     if not u["deactivated_at"]:
         raise Refused("still_active")
@@ -115,6 +126,13 @@ async def erase_user(con, keys, user_id, who, typed):
         await con.execute("UPDATE orgs SET dpo='' WHERE id=%s", (org_id,))
     await authlog.write(con, keys, u, "user.erased", by=who)
     await audit(con, org_id, who, "user.erase", f"user:{user_id}", dpo_contact_removed=gone)
+
+
+async def drop_letters(db, folder, email):
+    """After erasing: the messages that were only saved, not sent, to this address. How many. Not if it belongs to somebody again."""
+    async with db.door() as con:
+        again = await one(con, "SELECT 1 FROM users WHERE email=%s AND erased_at IS NULL", (email,))
+    return 0 if again else await asyncio.to_thread(mail.forget, folder, email)
 
 
 def _names(text, u):
@@ -144,7 +162,7 @@ async def deactivate_org(con, keys, org_id, who, typed):
     if typed != deactivate_sentence(o["slug"]):
         raise Refused("confirmation_needed")
     await lock_org(con, org_id)
-    await _may(con, who)
+    await _may(con, who, hold=True)
     people = await rows(con, "SELECT * FROM users WHERE org_id=%s AND deactivated_at IS NULL ORDER BY id FOR NO KEY UPDATE", (org_id,))
     if not (await con.execute("UPDATE orgs SET deactivated_at=now() WHERE id=%s AND deactivated_at IS NULL", (org_id,))).rowcount:
         raise Refused("already_deactivated")
@@ -154,6 +172,29 @@ async def deactivate_org(con, keys, org_id, who, typed):
         await audit(con, org_id, who, "agent.revoke", f"agent:{a['id']}")
     await audit(con, org_id, who, "org.deactivate", "org")
     return {"people": len(people), "agents": len(agents), "cases": (await cases_left(con, org_id))["n"]}
+
+
+async def assign(con, org_id, user_id, who):
+    """Lets somebody of the staff look into this company. Only Ontagio's admin (the number of one), inside db.company_door(org_id)."""
+    await _may(con, who, hold=True)
+    if not await one(con, "SELECT 1 FROM orgs WHERE id=%s AND deactivated_at IS NULL", (org_id,)):
+        raise LookupError
+    p = await one(con, signin.ACTIVE + "u.id=%s FOR SHARE OF u", (user_id,))            # not while that person is being deactivated
+    if not p or p["role"] not in signin.STAFF:
+        raise Refused("not_staff")
+    if p["role"] == "operator":
+        raise Refused("sees_all")
+    if not await one(con, "INSERT INTO staff_assignments(org_id,user_id,assigned_by) VALUES(%s,%s,%s) ON CONFLICT (org_id,user_id) WHERE ended_at IS NULL DO NOTHING RETURNING id",
+                     (org_id, user_id, who)):
+        raise Refused("already_assigned")
+    await audit(con, org_id, who, "staff.assign", f"user:{user_id}")
+
+
+async def unassign(con, org_id, user_id, who):
+    await _may(con, who, hold=True)
+    if not (await con.execute("UPDATE staff_assignments SET ended_at=now(),ended_by=%s WHERE org_id=%s AND user_id=%s AND ended_at IS NULL", (who, org_id, user_id))).rowcount:
+        raise LookupError
+    await audit(con, org_id, who, "staff.unassign", f"user:{user_id}")
 
 
 async def end_invitations(con, keys, org_id):
@@ -178,11 +219,11 @@ async def tick(ctx):
 
 # --- the customer's own page
 async def confirmed(door, me, body, ip):
-    """Password, and app code if it is on. A transaction of its own: a wrong code is written to the log, and after the log nothing may be locked."""
+    """Password, and app code if it is on; for the staff it must be on. A transaction of its own: a wrong code is written to the log, and after the log nothing may be locked."""
     pw = await door.confirm(me, body, ip)
     async with door.work() as con:
         u = await door.still(con, me, pw)
-        if u["totp"]:
+        if u["totp"] or u["role"] in signin.STAFF:
             await door.confirm_code(con, u, body, ip)
 
 

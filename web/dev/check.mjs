@@ -1,6 +1,6 @@
 // Opens the console in Chrome: demo mode first, then a real server with the real agent and an invented Lab log.
-//   node web/dev/check.mjs        pictures go to web/dev/shots/. One part only: check.mjs board/cases/real
-// Three servers share one throw-away PostgreSQL cluster. CHECK_PORT: first of the three ports (18091).
+//   node web/dev/check.mjs        pictures go to web/dev/shots/. One part only: check.mjs board/cases/real/staff
+// Five servers share one throw-away PostgreSQL cluster. CHECK_PORT: first of the five ports (18091).
 // Whatever happens, everything that it starts is stopped and its folder removed; after LIMIT seconds it gives up.
 import {spawn, spawnSync} from 'node:child_process';
 import {createHmac} from 'node:crypto';
@@ -12,8 +12,8 @@ import {chromium} from 'playwright-core';
 
 const root = fileURLToPath(new URL('../..', import.meta.url)), shots = join(root, 'web/dev/shots'), py = join(root, '.venv/bin/python');
 mkdirSync(shots, {recursive: true});
-const tmp = mkdtempSync(join(existsSync('/dev/shm') ? '/dev/shm' : tmpdir(), 'ontagio-check-')), kids = [], browsers = [], LIMIT = 140;
-const BOARD = +(process.env.CHECK_PORT || 18091), REAL = BOARD + 1, CASES = BOARD + 2;
+const tmp = mkdtempSync(join(existsSync('/dev/shm') ? '/dev/shm' : tmpdir(), 'ontagio-check-')), kids = [], browsers = [], LIMIT = 170;
+const BOARD = +(process.env.CHECK_PORT || 18091), REAL = BOARD + 1, CASES = BOARD + 2, STAFF = BOARD + 3, INSIDE = BOARD + 4;
 const own = {ONTAGIO_DATA: join(tmp, 'data'), ONTAGIO_CONFIG: join(tmp, 'settings.local.json'), ONTAGIO_PG_FAST: '1'};
 const ended = k => k.exitCode !== null || k.signalCode !== null;
 let ending;
@@ -201,15 +201,18 @@ async function real(browser) {
   const mail = 'check@ontagio.local', pass = 'only for this check', env = {ONTAGIO_DB: 'ontagio_check'};
   const maker = start(['-c', `import asyncio, os
 from pathlib import Path
-from ontagio import pg
+from ontagio import pg, signin
 from ontagio.db import DB
 from ontagio.__main__ import add_user, server_key
 c = pg.Cluster(Path(os.environ['ONTAGIO_DATA']), fast=True).start()
 c.prepare('ontagio_check')
-server_key(c, 'ontagio_check', c.folder)          # as add-user does: only while there is nobody
+keys = server_key(c, 'ontagio_check', c.folder)          # as add-user does: only while there is nobody
 async def go():
     db = await DB(c, 'ontagio_check').open()
     await add_user(db, 'Check', '${mail}', 'Check', '${pass}')
+    op = await add_user(db, 'Ontagio', 'op@ontagio.local', 'Op', '${pass}', 'operator')
+    async with db.door() as con:
+        print('SETUP', await signin.setup_code(con, keys, op))
     await db.close()
 asyncio.run(go())
 c.stop_if_idle()`], env);
@@ -234,13 +237,62 @@ c.stop_if_idle()`], env);
   appendFileSync(lab, text);
   await p.click('[data-sec=tickets]');
   await until('refused sign-ins become a ticket', async () => (await p.textContent('#content')).includes('Muchos inicios de sesión rechazados'), 15000);
+  // The other program on the same database: an operator writes, and the company reads it.
+  start(['-m', 'ontagio', 'serve-staff', '--port', String(INSIDE)], env);
+  await until('the staff app starts beside the console', async () => (await fetch(`http://localhost:${INSIDE}/healthz`)).ok, 30000);
+  const q = await open(browser, INSIDE, wide); await enrol(q, 'op@ontagio.local', pass, /SETUP (\S+)/.exec(maker.out)[1]);
+  await q.click('tr:has-text("Check") [data-act=open]'); await q.click('.kc:has-text("Muchos inicios")'); await q.fill('#text', 'Mirado: <b>nada raro</b>'); await q.click('#commentForm button');
+  await until('the operator comments', async () => (await q.textContent('#comments')).includes('<b>nada raro</b>')); await q.context().close();
+  await p.reload(); await p.waitForSelector('#app:not([hidden])'); await p.click('[data-sec=tickets]'); await p.click('.kc:has-text("Muchos inicios")');
+  const said = await p.textContent('#comments'); check('the company reads it, from Ontagio, without a name', said.includes('Comentarios de Ontagio') && said.includes('<b>nada raro</b>') && !(await p.content()).includes('op@ontagio'));
+  await p.locator('#dlg').screenshot({path: join(shots, 'ticket-comment.png')}); await p.click('[data-act=close]');
+  check('and that Ontagio looked', /Ontagio\s*staff\.view/.test(await p.evaluate(async () => (await (await fetch('/api/state')).json()).audit.map(a => a.actor + ' ' + a.action).join('\n'))));
   await p.click('[data-sec=panel]'); await p.waitForTimeout(600); await p.screenshot({path: join(shots, 'real-agent.png')});
   const st = await p.evaluate(async () => (await fetch('/api/state')).text());
   check('no private text from the log', !st.includes('SECRET') && JSON.parse(st).agents[0].snapshot.ports.length > 0);
   check('the agent has no complaints', agent.out === '', agent.out);
 }
+// Staff app: password, then the setup code from the server, then the authenticator app. Gives the recovery codes.
+async function enrol(p, mail, pw, setup, shot) {
+  const send = async code => { await p.fill('#code', code); await p.click('#codeForm button.btn'); };
+  await first(p, mail, pw); await p.waitForSelector('#code'); await send(setup); await p.waitForSelector('#secret');
+  if (shot) await p.screenshot({path: join(shots, 'staff-enrol.png')});
+  await send(totp(await p.textContent('#secret'))); await p.waitForSelector('#recovery');
+  const codes = (await p.textContent('#recovery')).trim().split('\n'); await p.click('[data-act=enter]'); await p.waitForSelector('#app:not([hidden])'); return codes;
+}
+async function staff(browser) {
+  const d = start(['-m', 'ontagio', 'serve-staff', '--demo', '--port', String(STAFF)], {ONTAGIO_DB: `ontagio_demo_${STAFF}`}), text = async (p, s = '#content') => p.textContent(s), pic = (p, n) => p.screenshot({path: join(shots, `staff-${n}.png`)});
+  await until('the staff demo starts', async () => (await fetch(`http://localhost:${STAFF}/healthz`)).ok, 30000);
+  const pw = /password for all three: (\S+)/.exec(d.out)[1], setup = r => new RegExp(`${r}@example\\.com\\s+(\\S+)`).exec(d.out)[1], en = p => p.click('#app [data-l=en]'), es = p => p.click('#app [data-l=es]');
+  // operator
+  let p = await open(browser, STAFF, wide); await pic(p, 'login'); await p.click('#login [data-l=en]'); check('staff sign-in in English', (await text(p, '#login')).includes('Only for')); await p.click('#login [data-l=es]');
+  await enrol(p, 'operator@example.com', pw, setup('operator'), true); await pic(p, 'operator');
+  check('operator: all companies, with the 72 h clock', /Demo Norte[^]*Demo Sur/.test(await text(p, '#companies')) && await p.locator('#companies [data-deadline]').count() === 2 && !(await p.isVisible('[data-sec=empresas]')));
+  await en(p); check('operator in English', (await text(p)).includes('72 h clocks') && (await text(p, '#nav')).includes('My account')); await pic(p, 'operator-en'); await es(p);
+  await p.click('tr:has-text("Demo Norte") [data-act=open]'); await p.waitForSelector('#cases'); await pic(p, 'company');
+  await p.click('#cases [data-act=case]'); check('a case is read only', (await text(p, '#dlg')).includes('solo lectura') && await p.locator('#dlg input, #dlg textarea, #dlg form').count() === 0 && await p.locator('#dlg button').count() === 1); await pic(p, 'case'); await p.click('#dlg [data-act=close]');
+  await p.click('.kan .kc:not(:has-text("brecha")) >> nth=0'); await p.fill('#text', 'Visto <b>x</b>'); await p.click('#commentForm button'); await until('comment', async () => (await text(p, '#comments')).includes('Visto <b>x</b>')); await pic(p, 'ticket');
+  await p.click('[data-do=resolved]'); await until('closed', async () => (await text(p, '#toast')).includes('Hecho') && (await p.locator('.kcol:nth-child(4) .kc:has-text("✎ 1")').count()) === 1);
+  await en(p); await p.click('.kan .kc:has-text("breach")'); check('a breach cannot be closed here', !(await p.isVisible('[data-do=resolved]')) && (await text(p, '#dlg')).includes('only the company can close it')); await pic(p, 'breach-en'); await p.click('#dlg [data-act=close]'); await p.context().close();
+  // staff
+  p = await open(browser, STAFF, wide); await enrol(p, 'staff@example.com', pw, setup('staff'));
+  check('staff: only the assigned company, no clock', !(await text(p)).includes('Demo Sur') && (await text(p, '#companies')).includes('Demo Norte') && !(await text(p)).includes('72')); await pic(p, 'staff');
+  await en(p); await p.click('[data-act=open]'); await p.waitForSelector('#agents'); check('staff in English, without cases', (await text(p)).includes('Services down') && !(await p.isVisible('#cases'))); await pic(p, 'staff-en');
+  await p.click('.kan .kcol:nth-child(1) .kc, .kan .kcol:nth-child(2) .kc'); await p.click('[data-do=escalate]'); await until('raised to L3', async () => (await text(p, '#toast')).includes('Done')); await p.context().close();
+  // admin
+  p = await open(browser, STAFF, wide); const codes = await enrol(p, 'admin@example.com', pw, setup('admin')), prove = async () => { await p.fill('#pw', pw); await p.fill('#code', codes.pop()); };
+  check('admin: no tickets without an assignment', (await text(p)).includes('no ve tickets si no está asignado') && !(await p.isVisible('#companies')));
+  await p.click('[data-sec=empresas]'); await pic(p, 'admin'); await p.click('tr:has-text("Demo Sur") [data-act=assign]'); await p.selectOption('#person', {label: 'staff@example.com · Soporte L1/L2'}); await prove(); await p.locator('#dlg').screenshot({path: join(shots, 'staff-assign.png')}); await p.click('#assignForm button.btn:not([type=button])');
+  await until('assigned', async () => /staff@example\.com/.test(await text(p, 'tr:has-text("Demo Sur")')));
+  await prove(); await p.click('#dlg [data-act=unassign]'); await until('and removed', async () => !/staff@example\.com/.test(await text(p, 'tr:has-text("Demo Sur")')) && (await text(p, '#dlg')).includes('Nadie asignado')); await p.click('#dlg [data-act=close]');
+  await p.click('tr:has-text("Demo Norte") [data-act=members]'); await p.waitForSelector('#members'); await p.click('[data-act=endcompany]'); check('open cases are shown first', /sin terminar: [1-9]/.test(await text(p, '#casesLeft'))); await p.locator('#dlg').screenshot({path: join(shots, 'staff-end-company.png')}); await p.click('#dlg [data-act=close]');
+  await p.click('[data-sec=equipo]'); await p.click('#staff tr:has-text("operator@") [data-act=endperson]'); const n = /deactivate user (\d+)/.exec(await text(p, '#dlg'))[1]; await p.fill('#typed', `deactivate user ${n}`); await prove(); await p.locator('#dlg').screenshot({path: join(shots, 'staff-end-person.png')}); await p.click('#endPersonForm button.btn');
+  await until('a colleague is deactivated', async () => /operator@[^]*desactivada/.test(await text(p, '#staff')));
+  await en(p); await pic(p, 'people-en'); await p.click('[data-sec=avisos]'); check('notices in English', (await text(p)).includes('Nothing can be changed from here')); await pic(p, 'notices-en'); await p.click('[data-sec=empresas]'); check('admin in English', (await text(p)).includes('An admin gives and takes access'));
+  await p.setViewportSize({width: 390, height: 800}); await p.waitForTimeout(100); await pic(p, 'phone'); check('staff app: no sideways scroll on a phone', await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+}
 const guard = async f => { const b = await chrome(f !== cases); browsers.push(b); try { await f(b); } catch (e) { check(f.name, false, e.stack); } await b.close(); };
-const parts = {board, cases, real}, only = process.argv[2];
+const parts = {board, cases, real, staff}, only = process.argv[2];
 await Promise.all(Object.entries(parts).filter(([k]) => !only || k === only).map(async ([k, f]) => { const t = Date.now(); await guard(f); console.log(`     ${k}: ${((Date.now() - t) / 1000).toFixed(1)} s`); }));
 check('no page errors and no outside requests', !problems.length, problems.slice(0, 6).join(' | '));
 await finish(failed ? 1 : 0);

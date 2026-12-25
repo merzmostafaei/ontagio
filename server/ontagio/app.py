@@ -52,6 +52,11 @@ async def guard(request, handler):
             if user["role"] == "viewer" and request.method != "GET" and not request.path.startswith(VIEWER):
                 return answer({"error": "not_allowed"}, status=403)
             request[USER] = user
+    return await respond(request, handler)
+
+
+async def respond(request, handler):
+    """Runs it, turns every expected "no" into an answer, and adds the security headers. The staff app uses it too."""
     try:
         response = await handler(request)
     except cases.Refused as exc:
@@ -77,7 +82,7 @@ def make_app(ctx, *, secure_cookie=False, retention_days=30, background=True):
 
     def cookies(r, out):
         """The tokens go only into cookies that scripts cannot read, never into the answer."""
-        for name, key, age in ((COOKIE, "session", auth.SESSION_SECONDS), (PENDING, "pending", signin.LIVE), (DEVICE, "device", signin.DEVICE_SECONDS)):
+        for name, key, age in ((COOKIE, "session", auth.SECONDS["console"]), (PENDING, "pending", signin.LIVE), (DEVICE, "device", signin.DEVICE_SECONDS)):
             if key in out:
                 r.set_cookie(name, out[key], max_age=age, httponly=True, samesite="Strict", secure=secure_cookie, path="/")
         if "session" in out:
@@ -233,6 +238,11 @@ def make_app(ctx, *, secure_cookie=False, retention_days=30, background=True):
     async def agent_file(request):
         return web.FileResponse(AGENT, headers={"Content-Disposition": "attachment"})
 
+    @routes.get("/static/staff{rest:.*}")
+    async def not_here(request):
+        """The staff app has its own server; nothing of it is shown to customers."""
+        raise LookupError
+
     app.add_routes(routes)
     features.setup(app, ctx)
     app.router.add_static("/static", WEB)
@@ -288,6 +298,11 @@ async def overview(ctx, con, user):
     for t in tickets:
         closer, part = t.pop("closer"), t.pop("closing_part")
         t["closed_by"] = "" if t["stage"] != "closed" else closer or (part if part and part != "user" else "rules")
+    comments = {}
+    for c in await rows(con, "SELECT t.number,c.ts,c.text FROM ticket_comments c JOIN tickets t ON t.org_id=c.org_id AND t.id=c.ticket_id WHERE c.org_id=%s ORDER BY c.id DESC LIMIT 500", (org,)):
+        comments.setdefault(c.pop("number"), []).insert(0, c)
+    for t in tickets:
+        t["comments"] = comments.get(t["number"], [])           # written by Ontagio's staff
     history = {}
     for h in await rows(con, f"SELECT h.incident_id,h.ts,h.action,h.status,h.note,{who('h.user_id', 'by')} FROM incident_history h WHERE h.org_id=%s ORDER BY h.id", (org,)):
         history.setdefault(h.pop("incident_id"), []).append(h)

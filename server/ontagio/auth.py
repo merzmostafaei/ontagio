@@ -7,7 +7,9 @@ import time
 
 from .db import ago, one
 
-SESSION_SECONDS = 12 * 3600
+STAFF = ("staff", "operator", "admin")
+SECONDS = {"console": 12 * 3600, "staff": 8 * 3600}         # how long a session of each app lasts at most
+IDLE_SECONDS = 1800             # and in the staff app only while the person does something
 _N, _R, _P = 2**15, 8, 1
 
 
@@ -35,26 +37,31 @@ def token_hash(token):
     return hashlib.sha256(token.encode()).hexdigest()
 
 
-async def new_session(con, user, device_id=None):
+async def new_session(con, user, device_id=None, app="console"):
     token = secrets.token_urlsafe(32)
-    await con.execute("INSERT INTO sessions(token,org_id,user_id,expires,device_id) VALUES(%s,%s,%s,%s,%s)",
-                      (token_hash(token), user["org_id"], user["id"], ago(-SESSION_SECONDS), device_id))
+    await con.execute("INSERT INTO sessions(token,org_id,user_id,expires,device_id,app) VALUES(%s,%s,%s,%s,%s,%s)",
+                      (token_hash(token), user["org_id"], user["id"], ago(-SECONDS[app]), device_id, app))
     return token
 
 
-async def session_user(con, token):
+async def session_user(con, token, app="console", awake=False):
+    """The person of this session, if it belongs to this app and the role does too. awake: the person did something, so the 30 minutes
+    of a staff session begin again."""
     if not token:
         return None
+    if app == "staff" and awake:
+        await con.execute("UPDATE sessions SET seen=now() WHERE token=%s AND app='staff' AND seen BETWEEN %s AND %s", (token_hash(token), ago(IDLE_SECONDS), ago(30)))
     return await one(con, "SELECT u.id,u.org_id,u.email,u.name,u.layout,u.role,u.lang,u.totp<>'' AS has_totp,o.name AS org,o.plan,o.dpo "
                      "FROM sessions s JOIN users u ON u.id=s.user_id JOIN orgs o ON o.id=u.org_id "
-                     "WHERE s.token=%s AND s.expires>now() AND u.deactivated_at IS NULL AND o.deactivated_at IS NULL", (token_hash(token),))
+                     "WHERE s.token=%s AND s.expires>now() AND u.deactivated_at IS NULL AND o.deactivated_at IS NULL "
+                     "AND s.app=%s AND (u.role=ANY(%s))=(s.app='staff') AND (s.app='console' OR s.seen>%s)", (token_hash(token), app, list(STAFF), ago(IDLE_SECONDS)))
 
 
 async def clean(db):
     """Expired sessions, devices and sign-ins in progress. Nothing else is ever deleted here.
     Rows that somebody is using are left for the next time: this waits for nobody, so it cannot be part of a deadlock.
     Devices get an hour more, for a sign-in that began while they were still good."""
-    for table, key, old in (("sessions", "token", "x.expires<now()"),
+    for table, key, old in (("sessions", "token", f"(x.expires<now() OR x.app='staff' AND x.seen<now()-interval '{IDLE_SECONDS} seconds')"),
                             ("devices", "id", "x.expires<now()-interval '1 hour' AND NOT EXISTS(SELECT 1 FROM sessions s WHERE s.device_id=x.id)"),
                             ("challenges", "id", "x.expires<now()-interval '1 day'"), ("mail_links", "id", "x.expires<now()-interval '1 day'")):
         async with db.door() as con:

@@ -1,4 +1,5 @@
 import {createScene, services} from './scene.js';
+import {RULE, KIND, SEV, VERDICT, AGENT, CASE, FIELD} from './words.js';
 import people from './parts/people.js';
 import alerts from './parts/alerts.js';
 import ai from './parts/ai.js';
@@ -44,28 +45,7 @@ let toastTimer;
 function toast(m) { const t = $('#toast'); t.textContent = m; t.style.opacity = 1; t.style.transform = 'translateX(-50%)'; clearTimeout(toastTimer); toastTimer = setTimeout(() => { t.style.opacity = 0; }, 3200); }
 
 // --- words
-const RULE = {
-  ssh_bruteforce: ['Fuerza bruta SSH', 'SSH brute force'], sip_bruteforce: ['Fuerza bruta SIP en Asterisk', 'SIP brute force on Asterisk'],
-  signin_refused: ['Muchos inicios de sesión rechazados', 'Many refused sign-ins'], ssh_success_after_failures: ['Entrada por SSH tras varios fallos', 'SSH sign-in after several failures'],
-  service_errors: ['Errores repetidos del servicio', 'Repeated service errors'], failed_starts: ['Máquinas que no arrancan', 'Machines that fail to start'],
-  service_down: ['Servicio caído', 'Service down'], new_port: ['Nuevo puerto abierto', 'New open port'], disk_high: ['Disco casi lleno', 'Disk almost full'], agent_silent: ['Agente sin señal', 'Silent agent'],
-  signin_denied: ['Alguien conoce una contraseña de Ontagio', 'Somebody knows an Ontagio password'], second_factor_guessing: ['Alguien prueba códigos con una contraseña correcta', 'Somebody with the right password is guessing codes'],
-};
-const KIND = {
-  'ssh.failed': ['SSH: intento fallido', 'SSH: failed attempt'], 'ssh.accepted': ['SSH: entrada', 'SSH: sign-in'], 'sip.failed': ['SIP: registro rechazado', 'SIP: refused registration'],
-  'signin.refused': ['Inicio de sesión rechazado', 'Refused sign-in'], 'session.start': ['Sesión iniciada', 'Session started'], 'session.end': ['Sesión terminada', 'Session ended'],
-  'service.error': ['Error del servicio', 'Service error'], 'service.failed_start': ['Fallo al arrancar', 'Failed start'], 'service.down': ['Servicio caído', 'Service down'],
-  'service.up': ['Servicio recuperado', 'Service back'], 'port.new': ['Nuevo puerto abierto', 'New open port'], 'disk.high': ['Disco casi lleno', 'Disk almost full'],
-};
-const SEV = {low: ['bajo', 'low', 's-b'], medium: ['medio', 'medium', 's-m'], high: ['alto', 'high', 's-a'], critical: ['crítico', 'critical', 's-c']};
-const VERDICT = {risk: ['riesgo', 'risk', 'risk'], breach: ['brecha · AEPD', 'breach · AEPD', 'breach'], false_positive: ['falso positivo', 'false positive', 'fp'], resolved: ['resuelto', 'resolved', 'fp'], recovered: ['recuperado', 'recovered', 'fp'], quiet: ['sin novedades 24 h', 'quiet for 24 h', 'fp']};
-const AGENT = {active: ['activo', 'active', 'badge-ok'], silent: ['sin señal', 'silent', 'badge-warn'], waiting: ['esperando', 'waiting', '']};
-const CASE = {open: ['en curso', 'in progress', 'badge-warn'], approved: ['aprobado, sin notificar', 'approved, not notified', 'badge-warn'], notified: ['notificado', 'notified', 'badge-ok'], dismissed: ['no se notifica', 'not notifiable', '']};
 const STEP = {open: ['abierto', 'opened'], save: ['borrador guardado', 'draft saved'], approve: ['aprobado', 'approved'], notified: ['notificado', 'notified'], dismiss: ['no se notifica', 'not notifiable'], imported: ['importado', 'imported']};
-const FIELD = {
-  nature: ['Naturaleza de la violación', 'Nature of the breach'], data_types: ['Categorías de datos', 'Categories of data'], subjects: ['Nº aproximado de interesados', 'Approximate number of people'],
-  records: ['Nº aproximado de registros', 'Approximate number of records'], consequences: ['Posibles consecuencias', 'Likely consequences'], measures: ['Medidas adoptadas o propuestas', 'Measures taken or proposed'], dpo: ['Contacto DPO', 'DPO contact'],
-};
 const w = (table, k) => table[k] ? esc(L(table[k][0], table[k][1])) : esc(k);
 const pill = (table, k) => `<span class="pill2 ${table[k]?.[2] || ''}">● ${w(table, k)}</span>`;
 const loc = () => lang === 'en' ? 'en-GB' : 'es-ES';
@@ -317,6 +297,7 @@ function ticketDialog(n) {
   const local = new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 16);
   dialog(`Ticket #${n} · ${w(RULE, t.rule)}`, findings(t) + frow(L('Nivel', 'Level'), t.stage === 'closed' ? `${L('cerrado por', 'closed by')} ${who(t.closed_by)} · ${date(t.closed_at)}` : t.stage) +
     (t.incident ? `<button class="btn sm" data-case="${t.incident}" style="margin-top:10px">${L('Ver caso', 'See case')} #${t.incident}</button>` : '') +
+    (t.comments.length ? `<div id="comments" style="margin-top:12px"><b>${L('Comentarios de Ontagio', 'Comments from Ontagio')}</b>${t.comments.map(c => `<p class="note" style="margin:6px 0;white-space:pre-wrap"><span class="faint">${date(c.ts)}</span>\n${esc(c.text)}</p>`).join('')}</div>` : '') +
     PARTS.map(p => p.ticket?.(t) || '').join('') +
     (t.stage === 'closed' ? '' : `<div class="row" style="margin-top:14px">${b('resolved', L('Cerrar: resuelto', 'Close: resolved'))}${b('false_positive', L('Cerrar: falso positivo', 'Close: false positive'))}${t.stage !== 'L3' ? b('escalate', L('Subir a L3', 'Move to L3')) : ''}${t.verdict ? '' : b('risk', L('Marcar como riesgo', 'Mark as risk'))}</div>
     ${t.incident ? '' : `<div class="note amber" style="margin-top:14px"><b>${L('¿Hay datos personales afectados?', 'Are personal data affected?')}</b><p style="margin:6px 0">${L('Abre un caso de brecha. El plazo de 72 h cuenta desde el momento en que tu empresa lo supo.', 'Open a breach case. The 72 h count from the moment your company knew about it.')}</p>

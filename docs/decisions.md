@@ -90,6 +90,8 @@ deleted at the deactivation, like the Telegram chat. The local command also remo
 | `agents.name`, `platform`, `snapshot`; `agent.add` in `audit.details`; `tickets.data` with the names in it | Names of servers and services, chosen by the company | They name machines. A server called `laptop-marta` stays |
 | `events.src_ip`, `tickets.data`, `tickets.dedupe` | Addresses of visitors and attackers | Not known to belong to that person; events go after 30 days |
 | `orgs.name`, `slug`; `orgs.dpo` when only a first name or a phone number fits | The company's own data | For a self-employed person it can be their name: edit it in the settings |
+| `ticket_comments.text` | What Ontagio's staff wrote on a ticket; it can name anybody | Append-only, the company has read it. The page asks to write no names |
+| `staff_assignments` | Numbers of colleagues, and when they could look | The company must be able to know who could see its data |
 | `server/data/mail/`, only when no mail account is set | Saved messages to an EARLIER address of the person | Ontagio does not keep earlier addresses anywhere, so it cannot find them. Delete the folder by hand if the person had changed the e-mail |
 | Backups, the databases `ontagio_before_<time>`, old SQLite files, exported PDFs, the mail provider | Everything from before | Outside the program. **After restoring an older backup, deactivate and erase again**; the restore command says so |
 
@@ -296,6 +298,44 @@ None of this exists. All of it is needed, and it is a new project with its own r
 6. **Records** of the order, the approval, the result and the undo, also kept on the client's server.
 7. **Legal and contract basis.** A contract that names the actions, who is liable for an outage, and support hours; the data processing agreement (GDPR Art. 28) and the security measures (Art. 32) extended; insurance; for financial clients the DORA duties. A lawyer has to look at it.
 8. **Tests** on throw-away servers and an outside security review of the whole path.
+
+## S10: the app of Ontagio's own staff
+
+How to use it: `docs/staff.md`. How to put it on a server: `docs/deploy.md`, "The staff app". Off until the owner enables it.
+
+| # | Decision | Why | To change it |
+|---|---|---|---|
+| 10.1 | A program, port (8091), page, pair of cookies and SignIn of its own. The app is written in each session and sign-in in progress, and a trigger refuses a row for the wrong role | A mistake in one app must not open the other | `app` in `auth.py`, `signin.py`; `right_app()` in `0010_staff.sql` |
+| 10.2 | An account of the other app is treated as an address that does not exist: same work, answer and limits. The role is asked again on every request. In the log it says `login.failed` with `app` | Nobody learns that an address belongs to the staff | `ours()` in `signin.py` |
+| 10.3 | Always password and authenticator app; 30 minutes without use, 8 hours at most. The page's own refresh does not count as use | It opens the data of several companies | `SECONDS`, `IDLE_SECONDS` in `auth.py` |
+| 10.4 | Database role `ontagio_staff`: a list of columns, and rows only while the transaction names a person (`app.staff_id`) who may see that company now. The program checks the same again | Two locks; a test compares the rights with a fixed list | `0010_staff.sql`, `test_staff.py` |
+| 10.5 | `staff` sees assigned companies, `operator` all active ones and breach cases (read only), `admin` people and companies but no tickets | Managing accounts is no reason to read what happens in a company | `staff_companies()` |
+| 10.6 | An admin may assign himself. It needs password and code and leaves a line in the company's log | With one or two people there is nobody else. It cannot be done unseen | `assign()` in `people.py` |
+| 10.7 | The staff may comment, raise to L3 and close a ticket. Never say that it is a breach, and never close one that the company marked as a breach. Nothing on cases, responses, AI, plans, keys | Those are decisions of the company. **Nothing goes to the AEPD** | `ticket_action()`; `staff_limits()` in the database |
+| 10.8 | The company reads the comments, from "Ontagio" and without a name | No secret notes about a customer. A second, internal kind of note would need its own rules | `overview()` in `app.py` |
+| 10.9 | Each opening is written in that company's log: one line per person, company, part and hour (`staff.view`). The overview has only numbers and is not written | The company must see that Ontagio looked; a line for each click would hide it | `looking()` in `db.py` |
+| 10.10 | Each change of a ticket takes the company's lock and then, shared, that of Ontagio's own company, and asks again for person, role, assignment and company | Removing the assignment, deactivating the person or closing the company takes one of the two, so the change comes before it or not at all | `acting_for()` in `db.py` |
+| 10.11 | Looking never waits for a lock, and one company gets at most 2 + 1 of the 6 connections | A busy company must not stop the others | `StaffDB` |
+| 10.12 | Giving and removing access need password and code; deactivating and erasing also a typed sentence. An assignment ends and is never deleted | As in S2 | `proven()` in `staff.py` |
+| 10.13 | New staff accounts, setup codes and `reset-2fa` only by command on the server | A stolen session must not make accounts | |
+| 10.14 | Notices for the admin: payments that do not match, are unknown or came twice (90 days), and alerts that did not arrive (7 days). No amounts, nothing to press | Somebody must notice (11.10). The money is given back by hand at the provider | `management()` |
+| 10.15 | As a service it never starts or stops PostgreSQL (`--wait-for-console`); with `./run.sh staff` it does, like the console | On the server the database is a child of the console's service | `join()` in `pg.py` |
+| 10.16 | The staff app uses the console's database role for one thing: the ticket when somebody guesses a colleague's codes | One path for all tickets | `_guessing()` in `signin.py` |
+
+Locks: 7013 (person, for the line of an opening) is taken after no other lock. 7002 of a company comes before the shared 7002 of Ontagio's own.
+
+Known limits:
+- **Same user of the system, same settings file.** The two programs share the Linux user `ontagio`, and the staff app also uses the sign-in role, which reads password hashes and changes
+  people. The separate role protects against mistakes in what the staff's pages ask; it does not protect if somebody takes over the whole process.
+- The console shows the last 30 lines of the log. Older lines that say that Ontagio looked are in the database, but the company has no page for them.
+- After removing somebody's access, what is already open on that person's screen stays there until the page is left or refreshed.
+- Failed sign-ins are counted by each program for itself; the wrong codes of the second step are counted together, in the database.
+- The company gets no message when somebody is assigned, only the line in its log.
+- The staff app has no page for the sign-in log: `ontagio check-log` on the server.
+
+**Open legal point, before any real customer:** that Ontagio's staff can look at the customer's data must be in the data processing agreement (GDPR Art. 28): who, for what, with
+which records, and that these people are bound to confidentiality. If somebody works from outside the EU, also Chapter V. The employment side of recording what colleagues
+do must be checked too. A lawyer or data protection officer has to look at it.
 
 ## S11: payments (mock provider only)
 

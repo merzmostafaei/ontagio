@@ -205,8 +205,9 @@ curl -s http://127.0.0.1:8090/healthz          # {"ok": true}
 systemctl restart caddy
 ```
 
-Open `https://console.your-domain.es`, sign in as staff, scan the picture with an authenticator app and type the setup code. Put
-the recovery codes in the password manager. A customer's first sign-in is confirmed by e-mail; without a mail account
+Staff accounts work only in the staff app, never in the console. There you register your authenticator app: go to "The staff app"
+near the end of this page. You have 24 hours; `ontagio reset-2fa` gives a new setup code. If you do not need the staff app yet, leave it off:
+everything else works without it. A customer's first sign-in is confirmed by e-mail; without a mail account
 in the settings, the message is in `/var/lib/ontagio/mail/` and only root can read it. Do not send it on by an insecure way.
 
 ## 7. Firewall on the server
@@ -247,8 +248,11 @@ The agent also works without the WireGuard tunnel. For the tunnel see the end of
 | Check | Good result |
 |---|---|
 | `systemctl status ontagio caddy` | active |
+| only with the staff app: `systemctl status ontagio-staff`, `curl -s http://127.0.0.1:8091/healthz` | active, `{"ok": true}` |
+| only with the staff app, from another network (a phone without Wi-Fi): `https://staff.NAME/` | no answer at all |
+| your computer: `curl -s -o /dev/null -w '%{http_code}\n' https://NAME/static/staff.js` | 404 |
 | `systemctl list-timers 'ontagio*'` | health and backup |
-| `ss -ltnp` | outside 127.0.0.1 only 22, 80, 443. 8090 and PostgreSQL (55xx) only on 127.0.0.1; nothing on 5432 |
+| `ss -ltnp` | outside 127.0.0.1 only 22, 80, 443. 8090, 8091 and PostgreSQL (55xx) only on 127.0.0.1; nothing on 5432 |
 | your computer: `curl -sI https://NAME/` | `strict-transport-security` is there |
 | your computer: `curl -s -o /dev/null -w '%{http_code}\n' -X POST https://NAME/ingest` | 401 |
 | your computer: `curl -s -o /dev/null -w '%{http_code}\n' https://NAME/demo/mail` | 404 |
@@ -377,7 +381,8 @@ reach the server only with a new release (step 12).
 | What you see | What to do |
 |---|---|
 | Browser: 502 | `systemctl status ontagio`, `journalctl -u ontagio -n 50` |
-| "No user yet" | Step 6 |
+| "No user yet", "Nobody of the staff yet" | Step 6 |
+| The staff app does not answer | `journalctl -u ontagio-staff -n 50`. The console does not need it |
 | "others can read it" | `chmod 600 /etc/ontagio/ontagio.local.json` and `chown ontagio:ontagio` |
 | Database does not start | `tail -50 /var/lib/ontagio/pg.log`; `df -h /`. Never delete anything in `/var/lib/ontagio/pg` |
 | "The database is newer than this program" | An old release with a new database: `update.sh` with the newer one, or step 13 |
@@ -394,7 +399,7 @@ reach the server only with a new release (step 12).
 First export what the law or a contract obliges you to keep. Tell the clients, and stop the agents.
 
 ```sh
-systemctl disable --now ontagio ontagio-health.timer ontagio-backup.timer caddy
+systemctl disable --now ontagio-staff ontagio ontagio-health.timer ontagio-backup.timer caddy
 ```
 
 Now it is off and nothing is lost; you can start it again. To end it for good, delete the server, its Hetzner backups and
@@ -417,18 +422,28 @@ Caddy must start after the tunnel: it cannot open `10.77.0.1` before that addres
 start either. The second file sets the order and tries again every 5 seconds. **If the tunnel is broken, the console is down too;**
 remove `ingest.caddy` and restart Caddy to bring it back.
 
-## Later: the staff app
+## The staff app
 
-It will listen on 127.0.0.1:8091 (task S10). Nothing is prepared except the block in `Caddyfile`, switched off. What must be added, and where:
+A second program for Ontagio's own people (`docs/staff.md`), on 127.0.0.1:8091. **It is installed but off.** Before you open it for real
+customers, the data processing agreement must say that Ontagio's staff can look (`docs/decisions.md`, S10).
 
-| Where | What |
+1. `ontagio add-staff`, if you did not do it in step 6. The setup code works for 24 hours.
+2. `systemctl enable --now ontagio-staff`, then `curl -s http://127.0.0.1:8091/healthz`.
+3. Safest is not to publish it. On your computer: `ssh -L 8091:127.0.0.1:8091 root@SERVER`, then open `http://localhost:8091` in Chrome or Firefox.
+   (Its cookies are only for HTTPS; these two make an exception for `localhost`, Safari does not.)
+4. Or with its own name: a DNS record `staff.console.your-domain.es`; in `/etc/caddy/Caddyfile` remove the `#` in front of the block at the end and put
+   **your own fixed address** in `remote_ip` (several, with spaces). `caddy validate --adapter caddyfile --config /etc/caddy/Caddyfile && systemctl restart caddy`.
+   Everybody else gets no answer. The certificate still comes: Caddy answers Let's Encrypt itself, before the filter. **Not tried on a real server.**
+5. Sign in, type the setup code, scan the picture, keep the recovery codes in the password manager. Then the checks of step 10.
+
+| What | How it behaves |
 |---|---|
-| `deploy/server/systemd/` | a unit whose name begins with `ontagio`; `install.sh` and `update.sh` then copy it by themselves |
-| `update.sh`, `rollback.sh` | stop and start it together with `ontagio`. `ontagio restore` refuses while the staff app is connected to the database |
-| its unit | order it after `ontagio.service`, and end it with that one (`PartOf=`). PostgreSQL is a child of the program that starts it first, so systemd would end it with that service |
-| `health.sh`, step 6 and 10 of this page | its own check, and `enable` |
-| `Caddyfile` | remove the `#`, put your address in `remote_ip`, add the DNS record |
-| the server's settings | whatever its module defines, also in `config/ontagio.example.json` |
+| Start and stop | PostgreSQL belongs to `ontagio`. The staff app starts after it, ends before it and restarts with it. `systemctl stop ontagio-staff` stops only this one |
+| `update.sh`, `rollback.sh` | It goes along. If only the staff app does not answer afterwards, they say so and the new release stays |
+| `ontagio restore` | First `systemctl stop ontagio`: it stops both |
+| Health check | Five failures in a row restart only the staff app |
+| Settings | None of its own. The password of its database role is written to the settings file at the first start |
+| Off again | `systemctl disable --now ontagio-staff`, put the `#` back, `systemctl restart caddy`, delete the DNS record |
 
 ## Caddy facts we rely on
 

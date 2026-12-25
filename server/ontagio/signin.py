@@ -4,6 +4,9 @@ Staff accounts (staff, operator, admin): authenticator app, always; never e-mail
 Customers: "Is this you?" by e-mail, or a 6-digit code by e-mail, or an authenticator app once they switch it on; from then
 on e-mail no longer signs them in. An approved browser is remembered for 30 days.
 
+Each of the two apps, the customer's console and the staff app, has its own SignIn. An account of the other app is treated as if it did
+not exist, and a session or a sign-in in progress counts only in the app that began it.
+
 A sign-in in progress is a row in `challenges`, tied to one browser by a cookie. Answering the e-mail only marks the row;
 the session is given to the browser that holds the cookie, and to no other.
 """
@@ -19,7 +22,7 @@ from .db import ago, audit, lock_org, now, one, rows
 from .errors import Refused
 
 log = logging.getLogger("ontagio")
-STAFF = ("staff", "operator", "admin")
+STAFF = auth.STAFF
 LIVE = 600                      # seconds that a link, a code or a sign-in in progress is good for
 WRONG_NUMBERS = 1               # one mistake is allowed; the second ends the sign-in
 WRONG_CODES = 5                 # the fifth mistake ends it
@@ -102,12 +105,16 @@ class SignIn:
     """Order of the locks, always: the person's row, then sign-ins in progress, links and devices, then 7004, then the log
     (7003). After the log nothing else is locked; the references to a person and a company share their locks.
     The company's lock (7002) is never asked for while holding any of these. people.py takes it before all of them."""
-    def __init__(self, db, keys, mailer, base_url, timezone="Europe/Madrid"):
+    def __init__(self, db, keys, mailer, base_url, timezone="Europe/Madrid", app="console"):
+        self.app = app
         self.db, self.keys, self.mailer = db, keys, mailer
         self.base, self.zone = base_url.rstrip("/"), ZoneInfo(timezone)
         self.throttle = auth.Throttle()
         self.links = auth.Throttle(limit=30)
         self.sending = set()
+
+    def ours(self, user):
+        return (user["role"] in STAFF) == (self.app == "staff")
 
     # --- helpers
     @contextlib.asynccontextmanager
@@ -190,19 +197,20 @@ class SignIn:
     async def login(self, body, ip, ua, device_token):
         email, lang = str(body.get("email", "")).strip().lower()[:254], "en" if body.get("lang") == "en" else "es"
         async with self.work() as con:
-            seen = await user_by_email(con, email)
+            found = await user_by_email(con, email)
+            seen = found if found and self.ours(found) else None            # the same work, limits and answer as for an unknown address
             known = device_token and await one(con, "SELECT d.id FROM devices d JOIN users u ON u.id=d.user_id WHERE d.token=%s AND d.expires>now() AND u.email=%s AND u.deactivated_at IS NULL",
                                                (auth.token_hash(device_token), email))
         # A stranger's wrong tries must not lock out the owner: they count for the stranger's address, and only in great
         # numbers for the account. A browser that this account already approved has a counter of its own.
         limits = {f"device:{known['id']}": 8} if known else {f"ip:{auth.network(ip)}": 8, f"net:{auth.network(ip, 48)}": NET_LIMIT, f"account:{email}": ACCOUNT_LIMIT}
         if not await self.password_ok(seen, body.get("password", ""), limits):
-            self.background(self._login_failed(seen, ip))           # afterwards, so that the time tells nothing
+            self.background(self._login_failed(found, ip))           # afterwards, so that the time tells nothing
             raise Refused("bad_login", 401)
         browser, device = describe(ua)
         async with self.work() as con:
             u = await locked_user(con, seen["id"])
-            if not u or u["pw"] != seen["pw"]:              # changed while the password was being checked
+            if not u or u["pw"] != seen["pw"] or not self.ours(u):              # changed while the password was being checked
                 raise Refused("bad_login", 401)
             staff = u["role"] in STAFF
             if not staff and device_token:
@@ -217,10 +225,10 @@ class SignIn:
                 raise Refused("too_many_mails", 429)
             await con.execute("UPDATE users SET lang=%s WHERE id=%s", (lang, u["id"]))
             await con.execute("DELETE FROM challenges WHERE user_id=%s AND expires<%s", (u["id"], ago(86400)))
-            c = await one(con, "INSERT INTO challenges(org_id,browser_token,user_id,method,status,expires,number,browser,device,lang) "
-                          "VALUES(%s,%s,%s,%s,'waiting',%s,%s,%s,%s,%s) RETURNING *",
+            c = await one(con, "INSERT INTO challenges(org_id,browser_token,user_id,method,status,expires,number,browser,device,lang,app) "
+                          "VALUES(%s,%s,%s,%s,'waiting',%s,%s,%s,%s,%s,%s) RETURNING *",
                           (u["org_id"], auth.token_hash(token), u["id"], method, ago(-LIVE), self.keys.mac("number", number) if method == "email" else "",
-                           browser, device, lang))
+                           browser, device, lang, self.app))
             await self.note(con, u, "password.ok", ip, method=method)
             out = {"pending": token, "step": method}
             if method == "email":
@@ -231,14 +239,14 @@ class SignIn:
     async def _login_failed(self, user, ip):
         try:
             async with self.work() as con:
-                await self.note(con, user, "login.failed", ip)
+                await self.note(con, user, "login.failed", ip, **({"app": self.app} if user and not self.ours(user) else {}))
                 if user:
                     await audit(con, user["org_id"], user["id"], "login.failed", "session")
         except Exception:
             log.exception("a failed sign-in was not written down")
 
     async def session(self, con, u, ip, how, device_id=None):
-        token = await auth.new_session(con, u, device_id)
+        token = await auth.new_session(con, u, device_id, self.app)
         await self.note(con, u, "login.ok", ip, how=how)
         await audit(con, u["org_id"], u["id"], "login", "session")
         return token
@@ -247,10 +255,10 @@ class SignIn:
     async def challenge(self, con, pending):
         """The sign-in of this browser and its person, both locked."""
         h = auth.token_hash(pending or "")
-        found = pending and await one(con, "SELECT user_id FROM challenges WHERE browser_token=%s", (h,))
+        found = pending and await one(con, "SELECT user_id FROM challenges WHERE browser_token=%s AND app=%s", (h, self.app))
         u = found and await locked_user(con, found["user_id"])
         c = u and await one(con, "SELECT * FROM challenges WHERE browser_token=%s FOR UPDATE", (h,))
-        if not c or c["status"] in ("dead", "done") or c["expires"] < now():
+        if not c or c["status"] in ("dead", "done") or c["expires"] < now() or not self.ours(u):
             raise Refused("signin_expired", 401)
         if c["status"] == "denied":
             raise Refused("signin_denied", 401)
@@ -385,7 +393,7 @@ class SignIn:
         row = await one(con, find[kind], (h,)) if kind in find else None
         u = row and await locked_user(con, row["user_id"])
         row = u and await one(con, find[kind] + " FOR UPDATE", (h,))
-        if not row:
+        if not row or not self.ours(u):
             self.links.attempt(ip)
             raise Refused("link_dead")
         return kind, row, u

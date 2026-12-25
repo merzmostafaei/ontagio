@@ -26,6 +26,12 @@ AGENT_UNITS = sorted((REPO / "deploy" / "agent").glob("*.service"))
 STUBS = {
     "systemctl": """
 echo "systemctl $*" >> "$T/calls"
+case "$1 $2" in
+  "is-active ontagio-staff") cat "$T/staff"; grep -qx active "$T/staff"; exit ;;
+  "is-enabled ontagio-staff") [ -e "$T/staff-on" ]; exit ;;
+  "restart ontagio-staff") exit ;;
+esac
+case "$1" in start|restart) [ ! -e "$T/staff-on" ] || echo active > "$T/staff" ;; stop) echo inactive > "$T/staff" ;; esac
 case "$1" in
   start|restart) echo active > "$T/state"; [ -e "$T/opt/ontagio/current/server/BROKEN" ] || (cd "$T/opt/ontagio/current/server/migrations" && ls; cat "$T/db") | sort -u > "$T/db.new" && mv "$T/db.new" "$T/db" ;;
   stop) case "$2" in ontagio) echo inactive > "$T/state" ;; esac ;;
@@ -33,6 +39,7 @@ case "$1" in
 esac""",
     # healthy: running, not broken, and the release knows every migration in the database
     "curl": """
+case "$*" in *:8091/*) grep -qx active "$T/staff" && [ ! -e "$T/staff-mute" ] || exit 7 ;; esac
 grep -qx active "$T/state" && [ ! -e "$T/mute" ] && [ ! -e "$T/opt/ontagio/current/server/BROKEN" ] || exit 7
 for m in $(cat "$T/db"); do [ -e "$T/opt/ontagio/current/server/migrations/$m" ] || exit 7; done
 echo '{"ok": true}'""",
@@ -72,7 +79,7 @@ class Machine:
             f = root / "fakes" / name
             f.write_text(f"#!/bin/sh\nT={root}\n{body}\n")
             f.chmod(0o755)
-        for name, text in {"calls": "", "state": "inactive\n", "db": "", "count": "0", "etc/machine-id": "abc123\n", "etc/ontagio-server/target": "abc123\n",
+        for name, text in {"calls": "", "state": "inactive\n", "staff": "inactive\n", "db": "", "count": "0", "etc/machine-id": "abc123\n", "etc/ontagio-server/target": "abc123\n",
                            "etc/ontagio-server/server.env": "DOMAIN=console.test.invalid\nPUBLIC_ADDRESSES=192.88.1.7 2a0e:1:2:3::/64\nADMIN_ADDRESSES=10.1.2.3 fd00::/8\nWIREGUARD=no\n"}.items():
             (root / name).write_text(text)
         self.env = {"PATH": f"{root}/fakes:/usr/bin:/bin", "ONTAGIO_ROOT": str(root), "ONTAGIO_HEALTH_TRIES": "2", "ONTAGIO_HEALTH_PAUSE": "0",
@@ -153,6 +160,44 @@ def test_units():
     assert (s["User"], s["KillMode"], s["Restart"], s["ProtectSystem"]) == ("ontagio", "mixed", "always", "strict")
     assert s["ReadWritePaths"].split() == ["/var/lib/ontagio", "/etc/ontagio"] and "MemoryDenyWriteExecute" not in s
     assert "--behind-https" in s["ExecStart"]
+
+
+def test_the_unit_of_the_staff_app():
+    """The same locks as the console's. It never starts or stops the database, and ends and starts with the console."""
+    u, s, console = unit("ontagio-staff.service")["Unit"], unit("ontagio-staff.service")["Service"], unit("ontagio.service")["Service"]
+    assert u["After"] == u["PartOf"] == unit("ontagio-staff.service")["Install"]["WantedBy"] == "ontagio.service"
+    assert s["ExecStart"].endswith("-m ontagio serve-staff --behind-https --port 8091 --wait-for-console") and "ExecStop" not in s
+    own = {"ExecStart", "ExecStop", "TimeoutStopSec", "OOMPolicy"}
+    assert {k: v for k, v in s.items() if k not in own} == {k: v for k, v in console.items() if k not in own}
+
+
+def test_the_staff_app_goes_along(machine):
+    """Off by default. Once enabled it starts and stops with the console, and its failure takes neither the console nor the release away."""
+    m = machine.installed()
+    assert "ontagio-staff" not in "".join(line for line in m.calls().splitlines() if "enable" in line or "start" in line)
+    m.touch("staff-on")
+    assert "STAFF APP" not in m.run("update.sh", m.archive("2.0")) and (m.root / "staff").read_text() == "active\n"
+    m.touch("staff-mute")
+    assert "THE STAFF APP DOES NOT ANSWER" in m.run("rollback.sh") and m.current() == "1.0" and m.state() == "active"
+    for _ in range(4):
+        m.run("health.sh")
+    assert "restart ontagio" not in m.calls()
+    m.run("health.sh")
+    assert m.calls().count("restart ontagio-staff") == 1 and "restart ontagio\n" not in m.calls() and "alert@" not in m.calls()
+    (m.root / "staff").write_text("inactive\n")
+    for _ in range(6):
+        m.run("health.sh")                                          # stopped on purpose
+    assert m.calls().count("restart ontagio-staff") == 1
+
+
+def test_the_proxy_block_of_the_staff_app():
+    """Commented out, and right once the marks are removed: an address filter first, and only the paths that the program has."""
+    text = (SERVER / "Caddyfile").read_text()
+    block = "\n".join(line.removeprefix("# ") for line in re.search(r"(?ms)^# staff\.ontagio\.example \{\n.*?^# \}$", text)[0].splitlines())
+    assert block.count("{") == block.count("}") == 5 and "reverse_proxy 127.0.0.1:8091" in block and block.index("abort @outside") < block.index("handle @staff")
+    assert re.search(r"@staff path (.*)", block)[1].split() == ["/", "/static/*", "/api/*"] and "/static/staff*" in text
+    served = set(re.findall(r"""routes\.\w+\(f?"(/[^"]*)\"""", (REPO / "server/ontagio/staff.py").read_text()))
+    assert {p for p in served if not p.startswith(("/api/", "/static/"))} == {"/", "/healthz"}
 
 
 def test_the_operator_hears_of_failures(machine):
@@ -539,19 +584,19 @@ def test_commands_match(machine):
     text = (SERVER / "ontagio.sh").read_text()
     usage = re.search(r'usage: ontagio (.*?)"', text)[1]
     named = {part.split()[0] for part in usage.split(" | ")}
-    refused = set(re.search(r"(?m)^    ([a-z|]+)\) die", text)[1].split("|"))
+    refused = set(re.search(r"(?m)^    ([a-z|-]+)\) die", text)[1].split("|"))
     assert named | refused == set(program.COMMANDS) and not named & refused
     source = Path(program.__file__).read_text()
-    start = unit("ontagio.service")["Service"]["ExecStart"]
-    for option in {*re.findall(r"--[a-z-]+", start + usage)}:
+    start, inside = unit("ontagio.service")["Service"]["ExecStart"], unit("ontagio-staff.service")["Service"]["ExecStart"]
+    for option in {*re.findall(r"--[a-z-]+", f"{start} {inside} {usage}")}:
         assert f'p.add_argument("{option}"' in source
-    port = re.search(r"--port (\d+)", start)[1]
-    for f in ("lib.sh", "Caddyfile"):
-        assert set(re.findall(r"127\.0\.0\.1:(\d+)", re.sub(r"(?m)^#.*", "", (SERVER / f).read_text()))) == {port}
+    port, inner = (re.search(r"--port (\d+)", s)[1] for s in (start, inside))
+    for f, known in (("lib.sh", {port, inner}), ("Caddyfile", {port})):            # the proxy does not know the staff app until the owner says so
+        assert set(re.findall(r"127\.0\.0\.1:(\d+)", re.sub(r"(?m)^#.*", "", (SERVER / f).read_text()))) == known
     for word in re.findall(r"`(?:\w+ && )?ontagio ([a-z][a-z0-9-]+)", (REPO / "docs/deploy.md").read_text()):
         assert word in named, word
     m = machine.installed()
-    for bad in (["serve"], ["stop"], ["restore", "x.dump"], ["import-sqlite", "x.db"], [], ["--demo"]):
+    for bad in (["serve"], ["serve-staff"], ["stop"], ["restore", "x.dump"], ["import-sqlite", "x.db"], [], ["--demo"]):
         m.run("ontagio.sh", *bad, ok=False)
     assert "-m ontagio" not in m.calls()
 

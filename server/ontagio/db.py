@@ -16,7 +16,7 @@ from . import pg
 from .errors import Refused
 
 log = logging.getLogger("ontagio")
-CHANGE = ("customer", "staff", "operator", "admin")         # a viewer changes nothing of the company
+CHANGE = ("customer",)         # a viewer changes nothing of the company, and the staff has its own app
 EVERYBODY = (*CHANGE, "viewer")
 
 
@@ -55,25 +55,29 @@ class Turns:
 
 
 class DB:
+    SIZES = {pg.APP: (1, 6), pg.LOGIN: (1, 4)}          # connections: always, and at most
+
     def __init__(self, cluster, database):
+        self.cluster, self.database = cluster, database
         self.on_ticket, self._running = [], set()          # async functions(org_id), called after tickets changed and were saved
-        def pool(role, size):
+        def pool(role, least, size):
             return AsyncConnectionPool(kwargs=cluster.args(database, role) | {"autocommit": True, "row_factory": dict_row, "options": "-c timezone=UTC"},
-                                       min_size=1, max_size=size, open=False, timeout=15, check=AsyncConnectionPool.check_connection)
-        self.app, self.login = pool(pg.APP, 6), pool(pg.LOGIN, 4)
+                                       min_size=least, max_size=size, open=False, timeout=15, check=AsyncConnectionPool.check_connection)
+        self.pools = {role: pool(role, *size) for role, size in self.SIZES.items()}
+        self.app, self.login = self.pools[pg.APP], self.pools[pg.LOGIN]
         # Turns are taken BEFORE a connection: whoever stands in line must not keep one from the other companies.
         self.companies, self.inside = Turns(3, 15), set()          # one company never has more than 3 of the 6; inside: (task, company)
         self.leaving, self.locking = Turns(1, 5), Turns(1, 10)     # see company_door()
 
     async def open(self):
-        await self.app.open(wait=True)
-        await self.login.open(wait=True)
+        for p in self.pools.values():
+            await p.open(wait=True)
         return self
 
     async def close(self):
         await self.settle()
-        await self.app.close()
-        await self.login.close()
+        for p in self.pools.values():
+            await p.close()
 
     @contextlib.asynccontextmanager
     async def _transaction(self, pool, org_id=None):
@@ -158,6 +162,65 @@ class DB:
             except LockNotAvailable:
                 raise Refused("busy", 503) from None
             await con.execute("SET LOCAL lock_timeout TO DEFAULT")          # what comes now is held only for moments
+            yield con
+
+
+class StaffDB(DB):
+    """The connections of the staff app. Its work goes through the role ontagio_staff, which sees only what the person named in the
+    transaction may see. The console's role is used for one thing: a ticket when somebody guesses a colleague's codes."""
+    SIZES = {pg.APP: (0, 1), pg.LOGIN: (1, 4), pg.STAFF: (1, 6)}
+
+    def __init__(self, cluster, database):
+        super().__init__(cluster, database)
+        # Of the 6: one company never has more than 2 looking and 1 changing, and all changes together not more than 3, so looking never waits for a lock.
+        self.opened, self.changing, self.changes = Turns(2, 10), Turns(1, 10), Turns(3, 10)
+
+    @contextlib.asynccontextmanager
+    async def staff(self, me, org_id=None):
+        """One transaction of this person: what they may see of all companies, or of one."""
+        async with self._transaction(self.pools[pg.STAFF]) as con:
+            await con.execute("SELECT set_config('app.staff_id',%s,true),set_config('app.org_id',%s,true)", (str(int(me["id"])), "" if org_id is None else str(int(org_id))))
+            yield con
+
+    @staticmethod
+    async def role(con, *allowed):
+        role = (await one(con, "SELECT staff_role() AS role"))["role"]
+        if not role:
+            raise Refused("signed_out", 401)
+        if allowed and role not in allowed:
+            raise Refused("not_allowed", 403)
+        return role
+
+    @contextlib.asynccontextmanager
+    async def looking(self, me, org_id, what, *roles):
+        """EVERY opening of a company's data goes through here: it is written in that company's log in the same transaction, one line per
+        person, company, part and hour. what: 'company' (tickets, agents, events, cases) or 'people', for which no assignment is needed."""
+        async with self.opened.take(int(org_id)), self.staff(me, org_id) as con:
+            await self.role(con, *roles)
+            seen = "SELECT 1 FROM orgs WHERE id=%s" if what == "people" else "SELECT 1 FROM staff_companies() c WHERE c=%s"
+            if not await one(con, seen, (org_id,)):
+                raise LookupError
+            await con.execute("SELECT pg_advisory_xact_lock(7013,%s)", (int(me["id"]),))           # not two lines from two requests at once
+            if not await one(con, "SELECT 1 FROM audit WHERE org_id=%s AND user_id=%s AND action='staff.view' AND target=%s AND ts>%s LIMIT 1", (org_id, me["id"], what, ago(3600))):
+                await audit(con, org_id, me["id"], "staff.view", what)
+            yield con
+
+    @contextlib.asynccontextmanager
+    async def acting_for(self, me, org_id, *roles, seconds=5):
+        """EVERY change that a person of the staff makes in a company's data goes through here (tests/test_staff.py checks it). Like acting(),
+        with two locks: the company's, which an ended assignment and a closed company take too, and then a shared one of Ontagio's own,
+        which the deactivation of a colleague takes alone. Only then the database is asked again what this person may do."""
+        async with self.changing.take(int(org_id)), self.changes.take(None), self.staff(me, org_id) as con:
+            await con.execute("SELECT set_config('lock_timeout',%s,true)", (f"{int(seconds * 1000)}ms",))
+            try:
+                await lock_org(con, org_id)
+                await con.execute("SELECT pg_advisory_xact_lock_shared(7002,%s)", (int(me["org_id"]),))
+            except LockNotAvailable:
+                raise Refused("busy", 503) from None
+            await con.execute("SET LOCAL lock_timeout TO DEFAULT")
+            await self.role(con, *roles)
+            if not await one(con, "SELECT 1 FROM staff_companies() c WHERE c=%s", (org_id,)):
+                raise LookupError
             yield con
 
 

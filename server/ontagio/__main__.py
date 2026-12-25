@@ -1,4 +1,4 @@
-"""python -m ontagio serve [--demo] | stop | add-user | add-staff | reset-2fa | reset-password | check-log |
+"""python -m ontagio serve [--demo] | serve-staff [--demo] | stop | add-user | add-staff | reset-2fa | reset-password | check-log |
 deactivate-user | erase-user | deactivate-org | backup | restore FILE [--key-lost] | new-key | import-sqlite FILE | alert-operator WORD"""
 import argparse
 import asyncio
@@ -16,16 +16,16 @@ from pathlib import Path
 
 from aiohttp import web
 
-from . import alerts, auth, authlog, config, keys as keyfile, mail, people, pg, signin, sqlite_import
+from . import alerts, auth, authlog, config, keys as keyfile, mail, people, pg, signin, sqlite_import, staff
 from .app import make_app
 from .cases import AEPD_SECONDS
-from .db import DB, lock_org, now, one, rows
-from .demo import seed
+from .db import DB, StaffDB, lock_org, now, one, rows
+from .demo import seed, seed_staff
 from .errors import Refused
 from .people import STAFF_ORG
 from .web_tools import Ctx
 
-COMMANDS = ("serve", "stop", "add-user", "add-staff", "reset-2fa", "reset-password", "check-log",
+COMMANDS = ("serve", "serve-staff", "stop", "add-user", "add-staff", "reset-2fa", "reset-password", "check-log",
             "deactivate-user", "erase-user", "deactivate-org", "backup", "restore", "new-key", "import-sqlite", "alert-operator")
 
 
@@ -107,7 +107,7 @@ async def local_command(a, cluster, database, keys):
         if u["role"] in signin.STAFF and a.command != "reset-password":
             async with db.door() as con:
                 code = await signin.setup_code(con, keys, u)
-            print(f"Setup code for the authenticator app, good for 24 hours and shown only now: {code}")
+            print(f"Setup code for the authenticator app, good for 24 hours and shown only now: {code}\nIt is asked for at the first sign-in in the staff app.")
     finally:
         await db.close()
 
@@ -155,7 +155,7 @@ async def leaving(db, keys, command, letters):
             sys.exit("There is no such deactivated user. Deactivate the person first." if erase else "There is no such active user.")
         for u in found:
             print(f"user {u['id']}: {u['name']}, {u['org']}, {u['role']}, since {u['created']:%Y-%m-%d}" + (f", deactivated {u['deactivated_at']:%Y-%m-%d}" if erase else ""))
-        say = people.erase_sentence if erase else "deactivate user {}".format
+        say = people.erase_sentence if erase else people.end_sentence
         print("Name and e-mail are erased FOR EVER. The number and all records stay." if erase else "The person is signed out at once and cannot sign in again. All records stay. There is no command to undo it.")
         typed = input("Type: " + " or: ".join(say(u["id"]) for u in found) + "\n").strip()
         who = next((u["id"] for u in found if typed == say(u["id"])), None)
@@ -165,9 +165,7 @@ async def leaving(db, keys, command, letters):
             await (people.erase_user(con, keys, who, "local", typed) if erase else people.deactivate_user(con, keys, who, "local"))
         if not erase:
             return print("Deactivated.")
-        async with db.door() as con:                # the same address may belong to a new account
-            again = await one(con, "SELECT 1 FROM users WHERE email=%s AND erased_at IS NULL", (email,))
-        n = 0 if again else mail.forget(letters, email)
+        n = await people.drop_letters(db, letters, email)
         print(f"Erased. Messages saved in {letters}: {n} removed.\nBackups made before now still have the name and the e-mail. After restoring one of them, do this again.")
     except Refused as exc:
         sys.exit(f"Nothing was changed: {NO.get(str(exc), exc)}")
@@ -233,29 +231,38 @@ def new_key(cluster, database, folder, stamp):
 def serve(a, cluster, database, folder):
     if not ipaddress.ip_address(a.host).is_loopback:
         sys.exit("Ontagio only listens on this machine. For the network, put an HTTPS proxy in front (--behind-https).")
+    inside = a.command == "serve-staff"         # the app of Ontagio's own people, a program of its own
     if a.demo:
         cluster.fresh_demo(database)
         cfg, keys, mailer = config.defaults(), keyfile.Keys(secrets.token_bytes(32)), mail.MemoryMailer()
     else:
         cluster.prepare(database)
         with cluster.connect(database, pg.LOGIN) as con:
-            if not con.execute("SELECT 1 FROM users WHERE deactivated_at IS NULL").fetchone():
-                sys.exit("No user yet. Run: ./run.sh add-user")
+            if not con.execute("SELECT 1 FROM users WHERE deactivated_at IS NULL" + (" AND role IN ('staff','operator','admin')" if inside else "")).fetchone():
+                sys.exit("Nobody of the staff yet. Run: ./run.sh add-staff" if inside else "No user yet. Run: ./run.sh add-user")
         cfg, keys = config.load(), server_key(cluster, database, folder)
         mailer = mail.choose(cfg["mail"], folder / "mail")
-        if a.behind_https and not cfg["base_url"].startswith("https://"):
+        if a.behind_https and not inside and not cfg["base_url"].startswith("https://"):
             sys.exit("config: base_url must be the https:// address that people open.")
     here = f"http://localhost:{a.port}"
-    db = DB(cluster, database)
-    door = signin.SignIn(db, keys, mailer, cfg["base_url"] or here, cfg["timezone"])
-    app = make_app(Ctx(db, keys, cfg, mailer, door, a.demo), secure_cookie=a.behind_https)
+    db = (StaffDB if inside else DB)(cluster, database)
+    door = signin.SignIn(db, keys, mailer, here if inside else cfg["base_url"] or here, cfg["timezone"], "staff" if inside else "console")
+    ctx = Ctx(db, keys, cfg, mailer, door, a.demo)
+    app = staff.make_app(ctx, secure_cookie=a.behind_https, letters=folder / "mail") if inside else make_app(ctx, secure_cookie=a.behind_https)
 
     async def life(app):
         await db.open()
-        if a.demo:
+        if a.demo and inside:
+            password = secrets.token_urlsafe(12)
+            codes = await seed_staff(db, keys, add_user, password)
+            print(f"\nDEMO of the staff app, invented data.  {here}   password for all three: {password}\nSetup codes for the authenticator app:\n"
+                  + "\n".join(f"  {email}   {code}" for email, code in codes) + "\n", flush=True)
+        elif a.demo:
             password = secrets.token_urlsafe(12)
             await seed(db, await add_user(db, "Demo S.L.", "demo@example.com", "Demo", password))
             print(f"\nDEMO, invented data.  {here}   demo@example.com   {password}\nIts invented mailbox:  {here}/demo/mail\n", flush=True)
+        elif inside:
+            print(f"{here}   the app of Ontagio's own staff.", flush=True)
         else:
             print(f"{here}   " + (f"E-mail goes out through {cfg['mail']['host']}." if mailer.real else
                                  f"No mail account yet: messages are NOT sent, only saved in {folder / 'mail'}"), flush=True)
@@ -278,11 +285,15 @@ def main():
     p.add_argument("file", nargs="?", type=Path)
     p.add_argument("--demo", action="store_true", help="invented data, thrown away at the next start")
     p.add_argument("--host", default="127.0.0.1")
-    p.add_argument("--port", type=int, default=8090)
+    p.add_argument("--port", type=int, help="8090; the staff app 8091")
     p.add_argument("--behind-https", action="store_true", help="a proxy on this machine serves HTTPS")
+    p.add_argument("--wait-for-console", action="store_true", help="serve-staff as a service: never start or stop the database, wait until the console has")
     p.add_argument("--accept-broken-log", action="store_true", help="import-sqlite: also if the old sign-in log was changed; the new log says so")
     p.add_argument("--key-lost", action="store_true", help="restore: also without the right server.key; new-key must follow")
     a = p.parse_args()
+    a.port = a.port or (8091 if a.command == "serve-staff" else 8090)
+    if a.wait_for_console and a.command != "serve-staff":
+        sys.exit("--wait-for-console is only for serve-staff.")
     folder = Path(os.environ.get("ONTAGIO_DATA", Path(__file__).resolve().parents[1] / "data")).resolve()
     if a.command == "alert-operator":           # before anything that needs the database
         return alerts.tell_operator(str(a.file or ""), folder)
@@ -291,7 +302,7 @@ def main():
     os.umask(0o077)
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
     logging.getLogger("aiohttp.access").setLevel(logging.WARNING)
-    database = os.environ.get("ONTAGIO_DB") or (pg.DEMO if a.demo else pg.REAL)
+    database = os.environ.get("ONTAGIO_DB") or (pg.DEMO + ("_staff" if a.command == "serve-staff" else "") if a.demo else pg.REAL)
     if a.demo != database.startswith(pg.DEMO):
         sys.exit("ONTAGIO_DB: demo databases, and only those, begin with ontagio_demo.")
     cluster = pg.Cluster(folder, fast=os.environ.get("ONTAGIO_PG_FAST") == "1")
@@ -302,9 +313,9 @@ def main():
         return
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))         # so that `finally` also runs when we are told to stop early
     try:
-        cluster.start()
+        cluster.join() if a.wait_for_console else cluster.start()
         stamp = time.strftime("%Y%m%d_%H%M%S")
-        if a.command == "serve":
+        if a.command in ("serve", "serve-staff"):
             serve(a, cluster, database, folder)
         elif a.command == "backup":
             file = folder / "backups" / f"ontagio-{stamp}.dump"
@@ -334,7 +345,7 @@ def main():
     finally:
         signal.signal(signal.SIGTERM, signal.SIG_IGN)
         signal.signal(signal.SIGINT, signal.SIG_IGN)
-        cluster.stop_if_idle()
+        cluster.leave() if a.wait_for_console else cluster.stop_if_idle()
 
 
 if __name__ == "__main__":

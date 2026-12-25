@@ -21,7 +21,8 @@ from psycopg import sql
 from . import config
 
 MIGRATIONS = Path(__file__).resolve().parents[1] / "migrations"
-SUPER, OWNER, LOGIN, APP = "ontagio_super", "ontagio_owner", "ontagio_login", "ontagio_app"
+SUPER, OWNER, LOGIN, APP, STAFF = "ontagio_super", "ontagio_owner", "ontagio_login", "ontagio_app", "ontagio_staff"
+PASSWORD = {SUPER: "super_password", OWNER: "owner_password", LOGIN: "login_password", APP: "app_password", STAFF: "staff_password"}
 REAL, DEMO = "ontagio", "ontagio_demo"
 PORTS = range(5544, 5600)
 
@@ -81,6 +82,34 @@ class Cluster:
     def running(self):
         return subprocess.run([self.program("pg_ctl"), "status", "-D", self.data], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0
 
+    def join(self, seconds=90):
+        """For a program that must never start or stop PostgreSQL itself (the staff app as a service): waits until another one has."""
+        end = time.monotonic() + seconds
+        while True:
+            self.set = config.load()["database"]
+            if self.set["super_password"] and (self.data / "PG_VERSION").exists() and self.running():
+                with contextlib.suppress(psycopg.OperationalError), self.lock():          # it may still be starting
+                    self.roles()
+                    self.keeper = self.connect("postgres", APP)
+                    return self
+            if time.monotonic() > end:
+                raise SystemExit("The console is not running, and this program does not start its database.")
+            time.sleep(.5)
+
+    def roles(self):
+        """A role, or its password in the settings, is missing only at the first start, or when a new version brings a new one."""
+        with self.connect("postgres", SUPER) as con:
+            there = {r[0] for r in con.execute("SELECT rolname FROM pg_roles")}
+            for role, key in PASSWORD.items():
+                fresh = not self.set[key]
+                if role in there and not fresh:
+                    continue
+                if fresh:
+                    self.set = self.set | {key: secrets.token_urlsafe(24)}
+                    config.save_group("database", self.set)
+                con.execute(sql.SQL("{} ROLE {} LOGIN NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE NOREPLICATION NOINHERIT PASSWORD {}").format(
+                    sql.SQL("ALTER" if role in there else "CREATE"), sql.Identifier(role), sql.Literal(self.set[key])))
+
     def start(self):
         """Starts it if nobody else did. The keeper connection tells other Ontagio programs that it is in use."""
         with self.lock():
@@ -93,12 +122,7 @@ class Cluster:
                 self.settle_port()
                 # -l and DEVNULL: the server must not keep our terminal open
                 self.run("pg_ctl", "start", "-w", "-t", 60, "-D", self.data, "-l", self.log)
-            with self.connect("postgres", SUPER) as con:
-                there = {r[0] for r in con.execute("SELECT rolname FROM pg_roles")}
-                for role, key in ((OWNER, "owner_password"), (LOGIN, "login_password"), (APP, "app_password")):
-                    if role not in there:
-                        con.execute(sql.SQL("CREATE ROLE {} LOGIN NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE NOREPLICATION NOINHERIT PASSWORD {}").format(
-                            sql.Identifier(role), sql.Literal(self.set[key])))
+            self.roles()
             self.keeper = self.connect("postgres", APP)
         return self
 
@@ -119,7 +143,7 @@ class Cluster:
         if self.set["super_password"]:
             raise SystemExit(f"{config.where()} already holds the passwords of another database than {self.data}. Nothing was changed.")
         port = free_port()
-        self.set = {"port": port} | {k: secrets.token_urlsafe(24) for k in ("super_password", "owner_password", "login_password", "app_password")}
+        self.set = {"port": port} | {k: secrets.token_urlsafe(24) for k in PASSWORD.values()}
         with tempfile.NamedTemporaryFile("w", dir=self.folder) as f:                # mode 0600, gone afterwards
             f.write(self.set["super_password"])
             f.flush()
@@ -135,10 +159,14 @@ class Cluster:
         config.save_group("database", self.set)
         new.rename(self.data)
 
-    def stop_if_idle(self):
-        """Stops it cleanly, unless another Ontagio program is still connected."""
+    def leave(self):
+        """After join(): PostgreSQL stays as it is."""
         if self.keeper:
             self.keeper.close()
+
+    def stop_if_idle(self):
+        """Stops it cleanly, unless another Ontagio program is still connected."""
+        self.leave()
         with self.lock():
             if not self.running():
                 return True
@@ -155,8 +183,7 @@ class Cluster:
 
     # --- databases
     def args(self, database, role):
-        key = {SUPER: "super_password", OWNER: "owner_password", LOGIN: "login_password", APP: "app_password"}[role]
-        return {"host": "127.0.0.1", "port": self.set["port"], "dbname": database, "user": role, "password": self.set[key], "application_name": "ontagio",
+        return {"host": "127.0.0.1", "port": self.set["port"], "dbname": database, "user": role, "password": self.set[PASSWORD[role]], "application_name": "ontagio",
                 "require_auth": "scram-sha-256"}           # another program on our port must not be handed the password
 
     def connect(self, database, role):
@@ -171,7 +198,7 @@ class Cluster:
             name = sql.Identifier(database)
             con.execute(sql.SQL("CREATE DATABASE {} OWNER {} TEMPLATE template0").format(name, sql.Identifier(OWNER)))
             con.execute(sql.SQL("REVOKE ALL ON DATABASE {} FROM PUBLIC").format(name))
-            con.execute(sql.SQL("GRANT CONNECT ON DATABASE {} TO {}, {}").format(name, sql.Identifier(LOGIN), sql.Identifier(APP)))
+            con.execute(sql.SQL("GRANT CONNECT ON DATABASE {} TO {}, {}, {}").format(name, sql.Identifier(LOGIN), sql.Identifier(APP), sql.Identifier(STAFF)))
 
     def users_of(self, database):
         with self.connect("postgres", SUPER) as con:
@@ -179,8 +206,9 @@ class Cluster:
 
     def prepare(self, database):
         """Makes the database if it is missing and brings its schema up to date."""
-        if not self.exists(database):
-            self.create_database(database)
+        with self.lock():                   # two programs may start at the same moment
+            if not self.exists(database):
+                self.create_database(database)
         with self.connect(database, OWNER) as con:
             migrate(con)
 
