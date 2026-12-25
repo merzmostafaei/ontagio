@@ -83,3 +83,33 @@ Known limit: Wazuh was not run. The mapping was checked against the official 4.1
 | 12.10 | 5 failed checks in a row restart Ontagio; skipped during deployments and backups | It must not fight an update | `LIMIT` in `health.sh` |
 | 12.11 | Caddy comes from its own package source | The worker judged Ubuntu's version too old; not looked up | `docs/deploy.md`, step 4 |
 | 12.12 | `MemoryDenyWriteExecute` is left out of the unit | PostgreSQL's JIT needs it | `ontagio.service` |
+
+## S5: AI triage
+
+Off until three things are true: `triage.enabled` in the settings file, a key (there as `triage.api_key` or in the variable `ONTAGIO_AI_KEY`),
+and a customer user of that company has switched it on. **The real API has never been called; everything was tested with an invented server.**
+
+| # | Decision | Why | To change it |
+|---|---|---|---|
+| 5.1 | Model `claude-haiku-5-5`, 0.10 USD per million tokens in and 0.50 out, checked in the Claude docs on 2026-12-25 | The cheapest current Claude model, and made for sorting | `model`, `input_price`, `output_price`, `price_checked` in group `triage`. Whole millionths of a dollar. Always change model and prices together. If the Anthropic workspace is fixed to the USA, set prices 10% higher |
+| 5.2 | A direct HTTPS call with aiohttp, no SDK | One small request; no new dependency. No redirects, no proxy variables, no second try | `Triage.call()` |
+| 5.3 | Sent: rule, severity, number of events, minutes, kind of service, part of the day (local time). The service name is mapped to a fixed list, otherwise "other" | No text from a client's server can reach the model, so nobody can give it orders | `facts()`, `SERVICES` |
+| 5.4 | The answer has only fixed words, **no free text** | Nothing to misuse, and the page shows it in both languages | `SCHEMA`, `REASONS` |
+| 5.5 | "Raise" is done at once and recorded with "AI"; "looks harmless" is only shown | More caution is allowed without a person, less is not. A raised ticket is no longer closed by the rules after 24 quiet hours: a person must close it | `RAISE` |
+| 5.6 | The database refuses, in a transaction marked `app.part = 'ai'`, everything except raising a ticket's stage | A mistake in the program must not close a ticket or touch a case. It is a guard against mistakes, not against somebody who controls the program: that would need a database role of its own | `ai_limits()` in `0005_ai_triage.sql` |
+| 5.7 | Limits per calendar month (UTC): 5 USD for the installation, 1 USD per company | Small and safe; one question costs well under 0.001 USD | `month_cap`, `org_month_cap` |
+| 5.8 | The highest possible cost is reserved before the call. It is given back only if the real use is known, or after a 4xx answer or when no connection was made | Rather count too much than too little | `reserve()`, `call()` |
+| 5.9 | One question per ticket and state, also when it failed; again at 10 times more events. Not after a person marked it as risk | Cost, and no hammering during a fault | `AGAIN` |
+| 5.10 | 3 failures in a row pause all questions for 1 minute, then 2, 4 ... up to 1 hour. A refused key or "too many requests" pauses at once. The pause is forgotten at a restart | Simple; the spending limit still holds | `FAILURES`, `PAUSE` |
+| 5.11 | Only role `customer` can switch it on or off, not `viewer` and not Ontagio's staff. If it is switched off while a question is on its way, the answer is thrown away | It is the company's own decision about its data | `switch()` |
+| 5.12 | Switching on also asks about the L1 tickets that are open at that moment; the page says so | Otherwise nothing would be seen for days | `reserve()` |
+| 5.13 | The demo invents the answer, marks it SIMULATED and never opens a connection. There too it starts switched off | It shows the real way in | `ask()` |
+
+**Open legal points, before the first real company switches it on:**
+- A data processing agreement with Anthropic must be accepted and kept.
+- International transfer: on 2026-12-25 Anthropic's own API offered storage only in the USA and processing only "global" or "USA", not EU-only. The basis for the transfer has to be checked.
+- Anthropic must be listed as a (sub)processor in Ontagio's contract and privacy texts, and customers told before.
+- How long Anthropic keeps requests must be checked and written into the explanation on the settings page.
+- Whether these facts are personal data at all: they name nobody, but together with a company and a time they might. We treat them as if they were.
+
+Known limits: how good the suggestions are is unknown. Only `service_errors` and `disk_high` open L1 tickets today, so the AI sees only those.
