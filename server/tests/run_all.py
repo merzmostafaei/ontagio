@@ -13,6 +13,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 LIMIT = 170             # seconds for everything
 AT_ONCE = 4
+SLOW = ("test_key.py", "test_backup.py", "test_signin.py", "test_triage.py", "test_commands.py")
 sys.path.insert(0, str(HERE.parent))
 
 
@@ -26,7 +27,8 @@ def ended(process):
 
 
 def main():
-    files = [a for a in sys.argv[1:] if a.endswith(".py")] or sorted(f.name for f in HERE.glob("test_*.py"))
+    # the slowest first, so that none of them runs alone at the end
+    files = [a for a in sys.argv[1:] if a.endswith(".py")] or sorted((f.name for f in HERE.glob("test_*.py")), key=lambda f: (f not in SLOW, f))
     more = [a for a in sys.argv[1:] if not a.endswith(".py")]
     room = shutil.disk_usage("/dev/shm").free > 500 * 2**20 if os.path.isdir("/dev/shm") else False
     folder = Path(tempfile.mkdtemp(prefix="ontagio-test-", dir="/dev/shm" if room else None))
