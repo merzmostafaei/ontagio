@@ -34,7 +34,7 @@ from here on the tags are `s01-postgresql`, `s02-deletion`, ...
 | S9 | Response console, dry-run | no code path runs a command; approval by a second step; every request, approval and refusal logged | done, `s09-response`. Simulation only |
 | S10 | Staff app: roles, least privilege | separate app and cookie; each role sees only what it may; access tests between companies; customers refused, staff refused in the customer console | done, `s10-staff-app`. Sent back once after the security review (7 corrections). 668 passed, 1 skipped, 86 browser checks on main; an update and the way back were rehearsed with the real programs |
 | S11 | Payments, mock provider | prices in the settings; signed test webhooks, replay refused; plan changes only from a verified event; no real provider call | done, `s11-payments`. Mock only, off by default. Sent back twice after security reviews (5 and 5 corrections); the last ones were checked by the lead only: include in the final review |
-| S12 | Security, secrets, dependency review; browser check ES and EN; deployment files, `docs/deploy.md` | review findings fixed or listed; all checks pass; deployment files checked without running them here | S12a and S12b (`s12b-deploy`) merged; the final reviews come last |
+| S12 | Security, secrets, dependency review; browser check ES and EN; deployment files, `docs/deploy.md` | review findings fixed or listed; all checks pass; deployment files checked without running them here | S12a, S12b (`s12b-deploy`), S12c and S12d (`s12c-fixes-done`) merged. The last independent look at the whole is going on |
 
 Handed on to later tasks:
 - Every task with a new public path adds it to `@console` in `deploy/server/Caddyfile` (S6 MCP, S11 payment webhook).
@@ -48,18 +48,15 @@ Handed on to later tasks:
 - S10: warn the staff about `mismatch`, `unknown_checkout` and `second_payment` of S11.
 - S12: full licence texts in `web/vendor/LICENSES.txt`.
 
-### To resume (2026-12-25, 16:10)
+### To resume (2026-12-25, evening)
 
-Pushed to GitHub (private): main with S10 and 14 tags, branches `s10-staff`, `s12c-fixes` (a7d846e). Rule of the owner: every finished part is committed, checked for secrets and pushed at once;
+Pushed to GitHub (private): main with everything up to S12d, tag `s12c-fixes-done`. Rule of the owner: every finished part is committed, checked for secrets and pushed at once;
 unfinished work only on its own branch; never by force.
 
-1. S12c (`s12c-fixes`): the four corrections are done; the second review sent it back for two more (memory of waiting agent messages; one place in the line per person). Then join main, read the diff,
-   all tests, merge, tag `s12c-fixes-done`, push.
-2. S12d (`s12d-licences`): licence texts, committed; merge together with S12c. Open: nobody knows where `web/world.json` comes from.
-3. S12: last independent look at the whole; all tests, browser check and secrets check on main.
-4. `docs/report.md` in simple Persian, shown to the owner; remove clean worktrees; nothing left running.
+1. S12: last independent security review of the whole (main at 4f2d3e8). Correct its findings on branch `s12e-final`; all tests, browser check and secrets check on main; push.
+2. `docs/report.md` in simple Persian, shown to the owner; remove clean worktrees; nothing left running.
 
-### After S10 is committed: corrections from the last review of S2 (branch `s12c-fixes`)
+### Done: corrections from the last reviews of S2 and S11 (S12c)
 
 They touch `db.py`, `app.py`, `signin.py` and `people.py`, which S10 is editing, so they wait. Proofs: the reviewer's `test_round3.py`.
 
