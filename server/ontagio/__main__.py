@@ -267,7 +267,7 @@ def serve(a, cluster, database, folder):
             print(f"{here}   " + (f"E-mail goes out through {cfg['mail']['host']}." if mailer.real else
                                  f"No mail account yet: messages are NOT sent, only saved in {folder / 'mail'}"), flush=True)
         yield
-        await door.drain()
+        await door.close()
         await asyncio.to_thread(mailer.close)
         await db.close()
     app.cleanup_ctx.insert(0, life)

@@ -37,6 +37,7 @@ ACCOUNT_LIMIT = 100             # wrong passwords per account in ten minutes, fr
 DEVICE_SECONDS = 30 * 86400
 SETUP_SECONDS = 24 * 3600
 INVITE_SECONDS = 24 * 3600
+TICKET_GAPS = (0, 5, 15, 30, 60, 120, 120)         # seconds before each try to open a ticket in a busy company
 OPEN_SECONDS = 7 * 86400        # so long an invited person can still join with "I forgot my password"; then the invitation ends (people.tick)
 _EMAIL = re.compile(r"[^@\s,;<>\"]{1,64}@[^@\s,;<>\"]{1,190}")
 
@@ -111,7 +112,7 @@ class SignIn:
         self.base, self.zone = base_url.rstrip("/"), ZoneInfo(timezone)
         self.throttle = auth.Throttle()
         self.links = auth.Throttle(limit=30)
-        self.sending = set()
+        self.sending, self.tickets, self.closing = set(), set(), asyncio.Event()
 
     def ours(self, user):
         return (user["role"] in STAFF) == (self.app == "staff")
@@ -128,7 +129,7 @@ class SignIn:
         except Refused as exc:
             if exc.keep:                    # the counted failure is saved, and with it the reason for a ticket
                 for user in guessed:
-                    self.background(self._guessing(user))
+                    self.tickets.add(self.background(self._guessing(user)))
             raise
         for to, subject, text in letters:
             self.background(self.send(to, subject, text))
@@ -137,10 +138,21 @@ class SignIn:
         task = asyncio.create_task(coroutine)
         self.sending.add(task)
         task.add_done_callback(self.sending.discard)
+        task.add_done_callback(self.tickets.discard)
+        return task
 
     async def drain(self):
         while self.sending:
             await asyncio.gather(*self.sending, return_exceptions=True)
+
+    async def close(self, seconds=10):
+        """The end of the program. A ticket that waits for a busy company gets one more try now; what is not opened by then is named in the log."""
+        self.closing.set()
+        if self.tickets:
+            _, late = await asyncio.wait(self.tickets, timeout=seconds)
+            for t in late:
+                t.cancel()
+        await self.drain()
 
     async def send(self, to, subject, text):
         try:
@@ -174,13 +186,31 @@ class SignIn:
 
     async def _guessing(self, user):
         """One ticket per person and day: somebody has the password and is trying codes."""
+        await self.ticket(user, "second_factor_guessing", f"{user['id']}:{now():%Y-%m-%d}", FAILS_PER_DAY, once=True)
+
+    async def ticket(self, user, rule, key, count, once=False):
+        """In the background: whoever caused it already has an answer, and the sign-in log its line. A busy company is asked again for some minutes."""
+        org, error = user["org_id"], "stopped"
         try:
-            org, key = user["org_id"], f"{user['id']}:{now():%Y-%m-%d}"
-            async with self.db.tenant(org) as con:
-                if await still_open(con, org) and not await one(con, "SELECT 1 FROM tickets WHERE org_id=%s AND dedupe=%s", (org, f"second_factor_guessing:0:{key}")):
-                    await rules.raise_ticket(con, org, None, "second_factor_guessing", key, "high", now(), FAILS_PER_DAY, {"service": "ontagio", "user_id": user["id"]})
-        except Exception:
-            log.exception("no ticket for guessed codes")
+            for gap in TICKET_GAPS:
+                try:
+                    await asyncio.wait_for(self.closing.wait(), gap)
+                except TimeoutError:
+                    pass
+                last = self.closing.is_set()
+                try:
+                    async with self.db.tenant(org) as con:
+                        if await still_open(con, org) and not (once and await one(con, "SELECT 1 FROM tickets WHERE org_id=%s AND dedupe=%s", (org, f"{rule}:0:{key}"))):
+                            await rules.raise_ticket(con, org, None, rule, key, "high", now(), count, {"service": "ontagio", "user_id": user["id"]})
+                    error = None
+                    return
+                except Exception as exc:
+                    error = type(exc).__name__
+                    if last:
+                        return
+        finally:
+            if error:           # never the person: the sign-in log knows who it was
+                log.error("company %s: the ticket %s was not opened (%s); the sign-in log has the line", org, rule, error)
 
     async def password_ok(self, user, password, limits):
         """For a signed-in user who confirms with the password, and for the first step. limits: {counter: most failures}"""
@@ -423,9 +453,7 @@ class SignIn:
                 await self.set_password(con, u, pw, ip, "password.reset" if kind == "r" else "account.joined")
                 out = {"done": "password" if kind == "r" else "joined"}
         if out == {"done": "no"}:
-            async with self.db.tenant(u["org_id"]) as con:
-                if await still_open(con, u["org_id"]):
-                    await rules.raise_ticket(con, u["org_id"], None, "signin_denied", str(u["id"]), "high", now(), 1, {"service": "ontagio", "user_id": u["id"]})
+            self.tickets.add(self.background(self.ticket(u, "signin_denied", str(u["id"]), 1)))          # the denial is saved: that is the answer
         return out
 
     async def answer_approval(self, con, c, u, body, ip):

@@ -229,6 +229,7 @@ async def test_no_blocks_logs_and_makes_a_ticket(w):
     assert await w.post(thief, "login/status") == (401, {"error": "signin_denied"})
     assert (await w.post(thief, "link/answer", token=token, answer="yes", number=r["number"]))[0] == 400
     assert (await w.post(thief, "login/code"))[0] == 401 and not await w.inside(thief)
+    await w.door.drain()                    # the ticket is opened in the background
     s = await (await owner.get("/api/state")).json()
     assert [(t["rule"], t["stage"], t["severity"], t["agent"]) for t in s["tickets"]] == [("signin_denied", "L3", "high", "Ontagio")]
     assert "login.denied" in w.actions() and "login.denied" in [a["action"] for a in s["audit"]]

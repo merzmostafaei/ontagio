@@ -4,7 +4,7 @@ import time
 
 import pytest
 
-from ontagio import ingest, people
+from ontagio import ingest, people, signin
 from ontagio.app import tick
 from ontagio.db import Turns
 from ontagio.errors import Refused
@@ -200,6 +200,57 @@ async def test_no_transaction_inside_another(w):            # noqa: F811
     async with w.db.tenant(1):              # one after the other is fine
         pass
     assert not w.db.inside
+
+
+@pytest.mark.parametrize("kind", ["signin_denied", "second_factor_guessing"])
+async def test_a_ticket_waits_for_a_busy_company(w, monkeypatch, caplog, kind):            # noqa: F811
+    x, ana = await w.browser(), w.id["ana@one.test"]
+    _, r = await w.start(x, "ana@one.test")
+    token = await w.token()
+    monkeypatch.setattr(w.db.companies, "wait", .1)
+    monkeypatch.setattr(signin, "TICKET_GAPS", (0, .2, .2, .2, 60))
+    go = asyncio.Event()
+
+    async def hold():
+        async with w.db.tenant(1):
+            await go.wait()
+
+    async def cause():
+        if kind == "signin_denied":
+            assert await w.post(x, "link/answer", token=token, answer="no") == (200, {"done": "no"})        # the answer does not wait
+        else:
+            w.door.tickets.add(w.door.background(w.door._guessing({"id": ana, "org_id": 1})))
+
+    def tickets():
+        return w.n("tickets", "rule=%s", kind)
+    held = [asyncio.create_task(hold()) for _ in range(3)]
+    await asyncio.sleep(.05)
+    await cause()
+    await asyncio.sleep(.3)
+    assert tickets() == 0 and w.door.tickets
+    go.set()
+    await asyncio.gather(*held, *w.door.tickets)
+    assert tickets() == 1 and not w.door.tickets and "was not opened" not in caplog.text
+    # the program stops while the company is still busy: a line in the log, nobody's name, and no long wait
+    w.con.execute("DELETE FROM tickets")
+    go.clear()
+    monkeypatch.setattr(signin, "TICKET_GAPS", (0, 60))
+    held = [asyncio.create_task(hold()) for _ in range(3)]
+    await asyncio.sleep(.05)
+    w.door.tickets.add(w.door.background(w.door.ticket({"id": ana, "org_id": 1}, kind, "k", 1)))
+    await asyncio.sleep(.2)
+    t = time.monotonic()
+    await w.door.close()
+    assert time.monotonic() - t < 2 and tickets() == 0
+    assert [m.getMessage() for m in caplog.records if "was not opened" in m.getMessage()] == [f"company 1: the ticket {kind} was not opened (Refused); the sign-in log has the line"]
+    # it stops after the company is free again: the last try opens it
+    w.door.closing.clear()
+    w.door.tickets.add(w.door.background(w.door.ticket({"id": ana, "org_id": 1}, kind, "k", 1)))
+    await asyncio.sleep(.2)
+    go.set()
+    await asyncio.gather(*held)
+    await w.door.close()
+    assert tickets() == 1
 
 
 async def test_turns():
