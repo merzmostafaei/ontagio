@@ -15,14 +15,23 @@ Written 2026-12-24 from `design/soc-v2/` (page and DESIGN_PROMPT.md). First clie
 
 ## Stages
 
+Work order given by the owner on 2026-12-25: all stages in sequence, each on its own branch with tests, merged into `main` locally and tagged.
+Decisions on the way: `docs/decisions.md`. Nothing is pushed, deployed or sent.
+
 | Stage | Content | State |
 |---|---|---|
-| 1 | Server, sign-in, agent, detection rules, tickets, incidents with 72 h clock and AEPD draft, the designed console in ES/EN, demo mode | see README |
-| 2 | Connect the real Ximeron Lab server; two-step sign-in; e-mail/Telegram alerts; HTTPS deployment | needs the server and a domain |
-| 3 | AI for L1/L2 triage, and the MCP server (read-only) for the client's own AI | needs the choice of AI provider |
-| 4 | WireGuard tunnel with key renewal; Wazuh as a source | needs the central server |
-| 5 | Staff console (separate app); connect Ximeron | after Ximeron is online again |
-| 6 | Plans, sign-up and payment; response console (read-only automatic, changes only with human approval); DORA | needs legal review |
+| 1 | Server, sign-in, agent, detection rules, tickets, breach cases, console in ES/EN, demo mode | done, `stage-1` |
+| 2 | Two-step sign-in: authenticator app; "Is this you?" by e-mail with a number; code by e-mail; remembered devices; password reset; append-only log | done, `stage-2` |
+| 2-pg | PostgreSQL instead of SQLite: own cluster, Row-Level Security, migrations, backup and restore; deactivate instead of delete, erase personal data | next |
+| 3 | Alerts: Telegram, then e-mail | |
+| 4 | AI triage (Claude API), off by default, spending cap | |
+| 5 | MCP server, read-only | |
+| 6 | Wazuh intake adapter, Docker files (not run here) | |
+| 7 | WireGuard templates and docs only | |
+| 8 | Response console, dry-run only | |
+| 9 | Staff app: roles, least privilege | |
+| 10 | Payments: mock or test mode only | |
+| 11 | Security review, deployment files for a separate server with HTTPS | |
 
 ## Differences from the design, on purpose
 

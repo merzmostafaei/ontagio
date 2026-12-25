@@ -13,6 +13,10 @@ Plan and decisions: `docs/plan.md`. Original designs: `design/`.
 (cd web/dev && npm ci) && node web/dev/check.mjs   # check in Chrome, pictures in web/dev/shots/
 ```
 
+Second step of the sign-in: without a mail account the messages are only saved, in `server/data/mail/` (demo: http://localhost:8090/demo/mail).
+Other local commands: `./run.sh add-staff`, `reset-2fa`, `reset-password`, `check-log`. Settings: `config/ontagio.example.json`.
+Before a commit: `./secrets-check.sh`.
+
 The real data is one file, `server/data/ontagio.db` (not in git). It listens only on this machine.
 
 ## Connect a server
@@ -25,10 +29,10 @@ never log lines, user names or session ids.
 
 ## Works now
 
-Sign-in, several companies kept apart, agents, ten detection rules, tickets L1/L2/L3, breach cases with the 72 h clock,
+Two-step sign-in (e-mail approval with a number, code, or authenticator app), remembered devices, several companies kept apart, agents, ten detection rules, tickets L1/L2/L3, breach cases with the 72 h clock,
 AEPD draft with approval and PDF, the dashboard with saved layout, ES/EN, activity log.
 
 ## Not built yet
 
-Two-step sign-in, alerts by e-mail or Telegram, AI triage, MCP, VPN, Wazuh, staff console, sign-up and payment, response console.
+Alerts by e-mail or Telegram, AI triage, MCP, VPN, Wazuh, staff console, sign-up and payment, response console.
 Not ready for the internet: it has had no outside security review, and the AEPD draft needs a review by a data protection officer.

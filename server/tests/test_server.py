@@ -1,11 +1,13 @@
+import asyncio
 import json
+import re
 import time
 
 import pytest
 from aiohttp.test_utils import TestClient, TestServer
 
-from ontagio import auth, db, rules
-from ontagio.app import make_app
+from ontagio import auth, db, keys, mail, rules, signin
+from ontagio.app import DOOR, make_app
 from ontagio.demo import seed
 
 PW = "a long password 1"
@@ -19,12 +21,26 @@ def user(con, org, email):
     return oid
 
 
+async def sign_in(c, door, email, password=PW):
+    """Both steps, the way a customer does them: password, link from the e-mail, number."""
+    r = await (await c.post("/api/login", json={"email": email, "password": password}, headers=H)).json()
+    assert r["step"] == "email"
+    await asyncio.gather(*door.sending)
+    token = re.search(r"/link#(\S+)", door.mailer.box[-1]["text"]).group(1)
+    r = await c.post("/api/link/answer", json={"token": token, "answer": "yes", "number": r["number"]}, headers=H)
+    assert r.status == 200
+    r = await c.post("/api/login/status", json={}, headers=H)
+    assert (await r.json()) == {"signed_in": True}
+    return r
+
+
 @pytest.fixture
 async def env():
     con = db.connect(":memory:")
     user(con, "one", "a@one.test")
     user(con, "two", "b@two.test")
-    server = TestServer(make_app(con, background=False))
+    door = signin.SignIn(con, keys.Keys(bytes(32)), mail.MemoryMailer(), "http://ontagio.test")
+    server = TestServer(make_app(con, door, background=False))
     clients = []
 
     async def client(email=None):
@@ -32,8 +48,7 @@ async def env():
         await c.start_server()
         clients.append(c)
         if email:
-            r = await c.post("/api/login", json={"email": email, "password": PW}, headers=H)
-            assert r.status == 200
+            await sign_in(c, door, email)
         return c
     yield con, client
     for c in clients:
@@ -64,7 +79,10 @@ async def test_sign_in_and_locks(env):
     assert (await c.post("/api/login", json={"email": "a@one.test", "password": PW})).status == 403     # no header
     assert (await c.post("/api/login", json={"email": "a@one.test", "password": "wrong"}, headers=H)).status == 401
     r = await c.post("/api/login", json={"email": "A@one.test ", "password": PW}, headers=H)
-    assert r.status == 200 and "HttpOnly" in r.headers["Set-Cookie"] and "SameSite=Strict" in r.headers["Set-Cookie"]
+    assert r.status == 200 and (await c.get("/api/state")).status == 401            # the password alone opens nothing
+    r = await sign_in(c, c.server.app[DOOR], "A@one.test ")
+    session = next(v for v in r.headers.getall("Set-Cookie") if v.startswith("ontagio_session="))
+    assert "HttpOnly" in session and "SameSite=Strict" in session
     assert (await c.get("/api/state")).status == 200
     assert (await c.post("/api/logout", json={})).status == 403
     assert (await c.post("/api/logout", json={}, headers=H)).status == 200

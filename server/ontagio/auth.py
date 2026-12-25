@@ -32,10 +32,10 @@ def token_hash(token):
     return hashlib.sha256(token.encode()).hexdigest()
 
 
-def new_session(con, user_id):
+def new_session(con, user_id, device_id=None):
     token = secrets.token_urlsafe(32)
     con.execute("DELETE FROM sessions WHERE expires<?", (time.time(),))
-    con.execute("INSERT INTO sessions VALUES(?,?,?)", (token_hash(token), user_id, time.time() + SESSION_SECONDS))
+    con.execute("INSERT INTO sessions(token,user_id,expires,device_id) VALUES(?,?,?,?)", (token_hash(token), user_id, time.time() + SESSION_SECONDS, device_id))
     return token
 
 
@@ -43,7 +43,7 @@ def session_user(con, token):
     if not token:
         return None
     return con.execute(
-        "SELECT u.id,u.org_id,u.email,u.name,u.layout,o.name AS org,o.plan,o.dpo FROM sessions s "
+        "SELECT u.id,u.org_id,u.email,u.name,u.layout,u.role,u.lang,u.totp<>'' AS has_totp,o.name AS org,o.plan,o.dpo FROM sessions s "
         "JOIN users u ON u.id=s.user_id JOIN orgs o ON o.id=u.org_id WHERE s.token=? AND s.expires>?",
         (token_hash(token), time.time())).fetchone()
 

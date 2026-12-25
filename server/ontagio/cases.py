@@ -3,14 +3,11 @@ import json
 import time
 
 from .db import audit, next_number
+from .errors import Refused
 from .rules import close
 
 AEPD_SECONDS = 72 * 3600
 FIELDS = ("nature", "data_types", "subjects", "records", "consequences", "measures")
-
-
-class Refused(ValueError):
-    pass
 
 
 def ticket_action(con, user, number, body):

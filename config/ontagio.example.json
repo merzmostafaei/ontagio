@@ -1,0 +1,5 @@
+{
+  "_help": "Copy to ontagio.local.json, then: chmod 600 config/ontagio.local.json. Lines with _ are comments. Empty means off.",
+  "base_url": "",
+  "timezone": "Europe/Madrid"
+}
