@@ -1,0 +1,33 @@
+# EXAMPLE. Never loaded or tested by us. Read it, adapt it and check it by hand before you use it on the Ontagio server.
+#
+# It adds one table of its own and does not replace your firewall. Anything it does not name keeps its old rules.
+# "accept" here is not the last word: ufw or another table can still drop the packet, so both must allow it.
+# "drop" here is final.
+#
+# Names used: wg-ontagio = tunnel, 10.77.0.1 = Ontagio inside the tunnel, 8443 = ingest HTTPS port of the proxy.
+# 8443 must be a port of its own. The public web console stays on 443 and does not need the tunnel.
+
+# These two lines make it safe to load the file again: only our own table is emptied.
+table inet ontagio_wg
+delete table inet ontagio_wg
+
+table inet ontagio_wg {
+    chain input {
+        type filter hook input priority filter; policy accept;
+
+        # From the tunnel: the ingest port and nothing else (no SSH, no console, no database).
+        iifname "wg-ontagio" ip daddr 10.77.0.1 tcp dport 8443 accept
+        iifname "wg-ontagio" drop
+
+        # From anywhere else (internet, this machine): the ingest port is closed.
+        tcp dport 8443 drop
+    }
+
+    chain forward {
+        type filter hook forward priority filter; policy accept;
+
+        # Clients cannot reach each other or go through this server, even if forwarding is on (Docker turns it on).
+        iifname "wg-ontagio" drop
+        oifname "wg-ontagio" drop
+    }
+}
