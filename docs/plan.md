@@ -53,7 +53,9 @@ Handed on to later tasks:
 Pushed to GitHub (private): main 248c7a4 with 13 tags, and the branch `s10-staff` (171641d). The owner's rule since then: every finished part is committed, checked for secrets and pushed at once;
 unfinished work only on its own branch; never by force.
 
-1. S10: the lead's full run passed (650 passed, 1 skipped, 83 browser checks, secrets clean). The security review goes on; correct its findings; run all again; merge; tag `s10-staff-app`; push.
+1. S10: the lead's full run passed (650 passed, 1 skipped, 83 browser checks, secrets clean). The security review is done: 7 findings, sent back to the worker (one commit each).
+   HIGH: the new role's password in the settings file stops a rollback; the staff could close a ticket so that the company can no longer call it a breach.
+   LOW: old MCP keys of staff accounts, lock before right in `acting_for()`, a 500, `staff.js` served by the console, three busy companies. Then read the diff, run all again, merge; tag `s10-staff-app`; push.
 2. S12c (`s12c-fixes`, made from `s10-staff`): corrections 1 and 2 committed, 3 nearly finished, 4 open. Read the diff, all tests, merge after S10, tag, push.
 3. S12: last look at the whole, licence texts, browser check ES and EN, the two mail and proxy notes under "Handed on".
 4. `docs/report.md` in simple Persian, shown to the owner; remove clean worktrees; nothing left running.
