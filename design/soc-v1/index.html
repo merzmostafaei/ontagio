@@ -1,0 +1,260 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ontagio — SOC</title>
+<meta name="claude:search" content="Ontagio security and GDPR/AEPD compliance for products built with AI, in a dark SOC colour scheme. A Landing view shows a live 3D globe of the customer's platforms and the countries and DNS their data reaches; a Panel (dashboard) view shows a 3D BloodHound-style internal network graph as its centrepiece with side panels (security score, threats blocked, threat radar, AI detection and confidence) and an incident mode that lights the attack path red with a 72-hour AEPD breach countdown. Built with Three.js.">
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+:root{--bg:#06090e;--panel:#0b1218;--panel2:#0e161d;--bd:rgba(255,255,255,.07);--bdt:rgba(53,224,192,.18);
+ --ink:#e9f1f4;--muted:#8a97a3;--faint:#55626d;--teal:#35e0c0;--cyan:#4fd0ff;--alert:#f7913a;--red:#f7615a;--glass:rgba(12,19,26,.72)}
+*{box-sizing:border-box}html,body{margin:0;height:100%}
+body{background:var(--bg);color:var(--ink);font-family:'Space Grotesk',system-ui,sans-serif;font-size:13px;overflow:hidden}
+.mono{font-family:'JetBrains Mono',monospace}button{font-family:inherit;color:inherit;cursor:pointer}
+#holder{position:absolute;inset:0}#holder canvas{position:absolute;inset:0;width:100%;height:100%;display:block;cursor:grab}#holder canvas:active{cursor:grabbing}
+#labels{position:absolute;inset:0;pointer-events:none}
+.lab{position:absolute;transform:translate(-50%,-50%);font-family:'JetBrains Mono',monospace;font-size:10px;color:#c9d9dc;background:rgba(6,12,16,.65);border:1px solid var(--bd);border-radius:6px;padding:1px 6px;white-space:nowrap}
+.app{height:100vh;display:grid;grid-template-rows:auto 1fr}
+.top{display:flex;align-items:center;gap:14px;padding:12px 18px;border-bottom:1px solid var(--bd);background:var(--panel2);z-index:20}
+.logo{display:flex;align-items:center;gap:9px;font-weight:600;font-size:16px}
+.logo .m{width:24px;height:24px;border-radius:6px;display:grid;place-items:center;background:linear-gradient(135deg,var(--teal),var(--cyan));color:#04141a;font-weight:700}
+.title b{font-weight:600}.title span{display:block;font-size:10.5px;color:var(--muted)}
+.seg{display:inline-flex;gap:3px;padding:3px;border:1px solid var(--bd);border-radius:9px;background:var(--panel)}
+.seg button{border:none;background:transparent;padding:6px 13px;border-radius:7px;font-size:12px;font-weight:600;color:var(--muted);transition:.15s}
+.seg button.on{background:rgba(53,224,192,.14);color:var(--teal)}
+.seg.alert button.on{background:rgba(247,145,58,.16);color:var(--alert)}
+.ava{width:28px;height:28px;border-radius:50%;background:#182028;border:1px solid var(--bd);display:grid;place-items:center;font-size:11px;font-weight:600;color:var(--muted)}
+.view{position:relative;min-height:0}
+.hide{display:none!important}
+/* corners + hint */
+.corner{position:absolute;width:16px;height:16px;border:1px solid var(--teal);opacity:.45;z-index:3;pointer-events:none}
+.corner.tl{top:10px;left:10px;border-right:0;border-bottom:0}.corner.tr{top:10px;right:10px;border-left:0;border-bottom:0}.corner.bl{bottom:10px;left:10px;border-right:0;border-top:0}.corner.br{bottom:10px;right:10px;border-left:0;border-top:0}
+.hint{position:absolute;bottom:12px;left:0;right:0;text-align:center;font-size:10.5px;color:var(--faint);z-index:3;pointer-events:none}
+.pill{display:inline-flex;align-items:center;gap:7px;font-family:'JetBrains Mono',monospace;font-size:10.5px;text-transform:uppercase;letter-spacing:.1em;color:var(--teal);border:1px solid rgba(53,224,192,.3);background:rgba(53,224,192,.08);border-radius:999px;padding:5px 12px;backdrop-filter:blur(6px)}
+.pill .d{width:6px;height:6px;border-radius:50%;background:var(--teal);animation:bl 1.7s infinite}@keyframes bl{50%{opacity:.3}}
+/* LANDING overlays */
+#landCenter{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;pointer-events:none;z-index:4}
+#landCenter h1{font-size:clamp(30px,6vw,52px);font-weight:600;letter-spacing:-.02em;margin:16px 0 0;text-shadow:0 2px 40px rgba(53,224,192,.25)}
+#landCenter p{color:var(--muted);margin:10px 0 0;max-width:360px;font-size:14px}
+#landDock{position:absolute;left:0;right:0;bottom:48px;display:flex;gap:10px;justify-content:center;z-index:4}
+.chip{background:var(--glass);border:1px solid var(--bd);border-radius:13px;padding:10px 15px;backdrop-filter:blur(14px)}
+.chip .k{font-size:9.5px;letter-spacing:.1em;text-transform:uppercase;color:var(--faint)}.chip .v{font-size:18px;font-weight:600;margin-top:2px}
+/* PANEL */
+.filters{display:flex;align-items:center;gap:8px;padding:9px 18px;border-bottom:1px solid var(--bd);background:var(--bg);overflow-x:auto}
+.chip2{display:inline-flex;align-items:center;gap:6px;font-size:11.5px;color:var(--muted);border:1px solid var(--bd);border-radius:7px;padding:5px 10px;white-space:nowrap;background:var(--panel)}.chip2 b{color:var(--ink);font-weight:500}
+.panelGrid{display:grid;grid-template-columns:250px 1fr 290px;gap:12px;padding:12px 18px;min-height:0;height:100%}
+@media(max-width:1000px){.panelGrid{grid-template-columns:1fr;grid-auto-rows:min-content;overflow:auto}.pcol{display:none}.pstage{height:62vh;min-height:320px}.ai{display:none}}
+.pcol{display:flex;flex-direction:column;gap:12px;min-height:0;overflow:auto}
+.card{background:var(--panel);border:1px solid var(--bd);border-radius:12px;padding:13px}
+.card h3{margin:0 0 10px;font-size:11px;letter-spacing:.09em;text-transform:uppercase;color:var(--muted);display:flex;align-items:center;gap:7px}
+.card h3 .d{width:6px;height:6px;border-radius:50%;background:var(--teal);box-shadow:0 0 8px var(--teal)}
+.stat .n{font-size:22px;font-weight:600}.stat .l{font-size:10px;color:var(--muted);text-transform:uppercase;letter-spacing:.07em}.stat .d{font-size:11px;margin-top:2px}.up{color:var(--teal)}.dn{color:var(--alert)}
+.two{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.pstage{position:relative;border:1px solid var(--bdt);border-radius:14px;overflow:hidden;background:radial-gradient(80% 80% at 50% 42%,#0a1a1e,#06090e 78%);min-height:0}
+.pstageHead{position:absolute;top:12px;left:0;right:0;text-align:center;z-index:4;pointer-events:none}.pstageHead h2{margin:0 0 6px;font-size:14px;font-weight:600}
+.spark{width:100%;height:46px;display:block}
+.gauge{position:relative;text-align:center}.gauge .v{position:absolute;top:52%;left:0;right:0;transform:translateY(-50%);font-size:24px;font-weight:600}.gauge .l{font-size:10px;color:var(--muted);margin-top:-8px}
+.bar{margin:8px 0}.bar .t{display:flex;justify-content:space-between;font-size:11.5px;margin-bottom:4px}.bar .t b{color:var(--muted);font-weight:400}.bar .track{height:5px;border-radius:3px;background:#182028;overflow:hidden}.bar .fill{height:100%;background:linear-gradient(90deg,var(--teal),var(--cyan))}
+.det{display:grid;grid-template-columns:1fr 1fr;gap:8px}.det .c{border:1px solid var(--bd);border-radius:9px;padding:9px}.det .c .n{font-size:19px;font-weight:600}.det .c .l{font-size:10px;color:var(--muted)}
+.cd{font-size:28px;font-weight:600;color:var(--alert);text-align:center}.frow{display:flex;justify-content:space-between;font-size:11.5px;padding:4px 0;color:var(--muted)}.frow b{color:var(--ink);font-weight:500}.pend{color:var(--alert);font-weight:600}
+.btn{width:100%;border:none;border-radius:9px;padding:10px;font-weight:600;font-size:12.5px;background:linear-gradient(135deg,var(--teal),var(--cyan));color:#04141a;margin-top:10px}
+.note{font-size:10.5px;color:var(--alert);background:rgba(247,145,58,.1);border:1px solid rgba(247,145,58,.25);border-radius:8px;padding:8px;margin-top:9px;line-height:1.4}
+.ai{grid-column:1 / -1;display:flex;align-items:center;gap:10px;margin-top:2px}
+.ai .box{flex:1;display:flex;align-items:center;gap:9px;border:1px solid var(--bdt);border-radius:10px;padding:9px 13px;background:var(--panel)}
+.ai .box input{flex:1;background:transparent;border:none;outline:none;color:var(--ink);font-family:inherit;font-size:12.5px}
+.ai .send{border:none;border-radius:9px;padding:9px 15px;font-weight:600;font-size:12px;background:rgba(53,224,192,.15);color:var(--teal)}
+#zoomc{position:fixed;right:16px;bottom:74px;display:flex;flex-direction:column;gap:6px;z-index:40}
+.zb{width:38px;height:38px;border-radius:10px;border:1px solid var(--bdt);background:var(--glass);backdrop-filter:blur(10px);color:var(--teal);font-size:20px;font-weight:600;line-height:1;display:grid;place-items:center}
+.zb:active{background:rgba(53,224,192,.2)}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important}}
+</style>
+</head>
+<body>
+<div id="holder"><canvas id="c"></canvas><div id="labels"></div></div>
+
+<div class="app">
+  <div class="top">
+    <div class="logo"><span class="m">O</span>Ontagio</div>
+    <div class="title"><b>Security Operations Center</b><span>Seguridad y cumplimiento para productos con IA</span></div>
+    <div class="seg" id="viewSeg" style="margin-left:auto"><button data-v="landing" class="on">Landing</button><button data-v="panel">Panel</button></div>
+    <div class="ava">X</div>
+  </div>
+
+  <!-- LANDING -->
+  <div class="view" id="view-landing">
+    <span class="corner tl"></span><span class="corner tr"></span><span class="corner bl"></span><span class="corner br"></span>
+    <div id="landCenter">
+      <div class="pill"><span class="d"></span>Red protegida · 0 amenazas activas</div>
+      <h1>A dónde van tus datos</h1>
+      <p>Todas tus plataformas, sus conexiones y países — vigiladas en tiempo real por Ontagio.</p>
+    </div>
+    <div id="landDock">
+      <div class="chip"><div class="k">Plataformas</div><div class="v mono">2</div></div>
+      <div class="chip"><div class="k">Conexiones</div><div class="v mono">21</div></div>
+      <div class="chip"><div class="k">Países</div><div class="v mono">16</div></div>
+    </div>
+    <div class="hint">arrastra para girar · rueda para zoom</div>
+  </div>
+
+  <!-- PANEL -->
+  <div class="view hide" id="view-panel" style="display:grid;grid-template-rows:auto 1fr">
+    <div class="filters">
+      <span class="chip2">Equipo: <b>SOC Global</b></span>
+      <span class="chip2">Región: <b>UE</b></span>
+      <span class="chip2">Rango: <b>24 h</b></span>
+      <span class="chip2">Marco: <b>MITRE ATT&CK</b></span>
+      <div style="margin-left:auto" class="seg" id="stateSeg"><button data-s="normal" class="on">Estado</button><button data-s="incident">Incidente</button></div>
+    </div>
+    <div class="panelGrid">
+      <div class="pcol">
+        <div class="card"><h3><span class="d"></span>Actividad de amenazas</h3><svg class="spark" id="spark" viewBox="0 0 240 46" preserveAspectRatio="none"></svg></div>
+        <div class="two"><div class="card stat"><div class="l">Security Score</div><div class="n">98%</div><div class="d up">▲ 2,1%</div></div>
+        <div class="card stat"><div class="l">Amenazas bloqueadas</div><div class="n mono">14.872</div><div class="d up">▲ 31%</div></div></div>
+        <div class="two"><div class="card stat"><div class="l">Dispositivos</div><div class="n mono">24.389</div><div class="d up">▲ 18%</div></div>
+        <div class="card stat"><div class="l">Incidentes activos</div><div class="n mono" id="inc-n">0</div><div class="d" id="inc-d">sin incidentes</div></div></div>
+      </div>
+      <div class="pstage" id="pstage">
+        <span class="corner tl"></span><span class="corner tr"></span><span class="corner bl"></span><span class="corner br"></span>
+        <div class="pstageHead"><h2 id="pstage-title">Mi red interna</h2><div class="pill" id="pstage-pill"><span class="d"></span><span id="pstage-pt">Todos los nodos vigilados</span></div></div>
+        <div class="hint">arrastra para girar · rueda para zoom</div>
+      </div>
+      <div class="pcol">
+        <div class="card" id="radarPanel"><h3><span class="d"></span>Radar de amenazas</h3>
+          <div class="gauge"><svg width="100%" height="112" viewBox="0 0 200 112"><path d="M20 102 A80 80 0 0 1 180 102" fill="none" stroke="#182028" stroke-width="10" stroke-linecap="round"/><path d="M20 102 A80 80 0 0 1 180 102" fill="none" stroke="url(#gg)" stroke-width="10" stroke-linecap="round" stroke-dasharray="251" stroke-dashoffset="70"/><defs><linearGradient id="gg"><stop offset="0" stop-color="#35e0c0"/><stop offset="1" stop-color="#4fd0ff"/></linearGradient></defs></svg><div class="v mono">983</div><div class="l">Fuentes activas</div></div>
+        </div>
+        <div class="card hide" id="incidentPanel" style="border-color:rgba(247,145,58,.35)"><h3 style="color:var(--alert)"><span class="d" style="background:var(--alert);box-shadow:0 0 8px var(--alert)"></span>Brecha · AEPD</h3>
+          <div class="cd mono" id="cd">72:00:00</div><div style="text-align:center;font-size:10px;color:var(--faint);text-transform:uppercase;letter-spacing:.1em;margin-bottom:8px">para notificar</div>
+          <div class="frow"><span>Ruta</span><b>Admin → API → Transcrip.</b></div><div class="frow"><span>Destino</span><b class="mono" style="color:var(--alert)">185.220.x</b></div><div class="frow"><span>Nº interesados</span><span class="pend">PENDIENTE</span></div>
+          <div class="note">Borrador AEPD por IA. Requiere aprobación humana. No se envía solo.</div><button class="btn" id="approve">Revisar y aprobar</button>
+        </div>
+        <div class="card"><h3><span class="d"></span>Detección IA</h3><div class="det"><div class="c"><div class="n" style="color:var(--alert)" id="det-h">89</div><div class="l">Riesgo alto</div></div><div class="c"><div class="n" id="det-m">215</div><div class="l">Medio</div></div></div></div>
+        <div class="card"><h3><span class="d"></span>Confianza IA</h3>
+          <div class="bar"><div class="t"><b>Clasificación malware</b><span>97%</span></div><div class="track"><div class="fill" style="width:97%"></div></div></div>
+          <div class="bar"><div class="t"><b>Detección anomalías</b><span>94%</span></div><div class="track"><div class="fill" style="width:94%"></div></div></div>
+          <div class="bar"><div class="t"><b>Atribución</b><span>89%</span></div><div class="track"><div class="fill" style="width:89%"></div></div></div>
+        </div>
+      </div>
+      <div class="ai"><div class="box"><span style="color:var(--teal)">✦</span><input id="aiIn" placeholder="Pregunta a Ontagio IA…"></div><button class="send" id="aiSend">Enviar</button></div>
+    </div>
+  </div>
+</div>
+
+<div id="zoomc"><button class="zb" id="zin" aria-label="Acercar">+</button><button class="zb" id="zout" aria-label="Alejar">−</button></div>
+<div id="toast" style="position:fixed;bottom:24px;left:50%;transform:translateX(-50%) translateY(20px);opacity:0;transition:.25s;background:#12141c;border:1px solid var(--bd);color:var(--ink);font-size:12.5px;padding:10px 16px;border-radius:10px;z-index:50;pointer-events:none"></div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script>
+const reduce=matchMedia('(prefers-reduced-motion:reduce)').matches;
+(function(){const n=46,p=[];for(let i=0;i<n;i++)p.push([i*(240/(n-1)),46-(16+Math.random()*22+(i%7===0?8:0))*.8]);const d=p.map((q,i)=>(i?'L':'M')+q[0].toFixed(1)+' '+q[1].toFixed(1)).join(' ');document.getElementById('spark').innerHTML=`<defs><linearGradient id="sg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#35e0c0" stop-opacity=".3"/><stop offset="1" stop-color="#35e0c0" stop-opacity="0"/></linearGradient></defs><path d="${d} L240 46 L0 46 Z" fill="url(#sg)"/><path d="${d}" fill="none" stroke="#35e0c0" stroke-width="1.5"/>`;})();
+
+const holder=document.getElementById('holder'),cv=document.getElementById('c'),lw=document.getElementById('labels');
+const renderer=new THREE.WebGLRenderer({canvas:cv,alpha:true,antialias:true});renderer.setPixelRatio(Math.min(devicePixelRatio,2));
+const scene=new THREE.Scene();const cam=new THREE.PerspectiveCamera(48,1,.1,100);
+scene.add(new THREE.AmbientLight(0xffffff,.55));const _key=new THREE.PointLight(0x9fe8ff,1.3);_key.position.set(3,4,6);scene.add(_key);const _fill=new THREE.PointLight(0x35e0c0,.5);_fill.position.set(-4,-2,2);scene.add(_fill);
+const R=1.5,TEAL=new THREE.Color('#35e0c0'),CY=new THREE.Color('#4fd0ff'),ALERT=new THREE.Color('#f7613a'),DIM=new THREE.Color('#223640');
+
+let radius=4.6,theta=.5,phi=1.05,drag=false,px=0,py=0,auto=!reduce,pinching=false,pinchD=0;
+cv.addEventListener('pointerdown',e=>{drag=true;auto=false;px=e.clientX;py=e.clientY;try{cv.setPointerCapture(e.pointerId)}catch(_){}});
+addEventListener('pointerup',()=>drag=false);
+addEventListener('pointermove',e=>{if(!drag||pinching)return;theta-=(e.clientX-px)*.005;phi=Math.max(.35,Math.min(2.8,phi-(e.clientY-py)*.005));px=e.clientX;py=e.clientY;});
+cv.addEventListener('wheel',e=>{e.preventDefault();radius=Math.max(2.2,Math.min(8.5,radius*(1+e.deltaY*.0012)));},{passive:false});
+function pdist(e){const a=e.touches[0],b=e.touches[1];return Math.hypot(a.clientX-b.clientX,a.clientY-b.clientY);}
+cv.addEventListener('touchstart',e=>{if(e.touches.length===2){pinching=true;drag=false;pinchD=pdist(e);}},{passive:false});
+cv.addEventListener('touchmove',e=>{if(pinching&&e.touches.length===2){e.preventDefault();const d=pdist(e);if(pinchD)radius=Math.max(2.2,Math.min(8.5,radius*(pinchD/d)));pinchD=d;}},{passive:false});
+addEventListener('touchend',e=>{if(!e.touches||e.touches.length<2){pinching=false;pinchD=0;}});
+document.getElementById('zin').onclick=()=>{auto=false;radius=Math.max(2.2,radius*.82);};
+document.getElementById('zout').onclick=()=>{radius=Math.min(8.5,radius*1.22);};
+function updCam(){if(auto&&!drag)theta+=.0015;cam.position.set(radius*Math.sin(phi)*Math.cos(theta),radius*Math.cos(phi),radius*Math.sin(phi)*Math.sin(theta));cam.lookAt(0,0,0);}
+
+// GLOBE (landing)
+const globe=new THREE.Group();scene.add(globe);
+const M=1700,gp=new Float32Array(M*3),go=Math.PI*(3-Math.sqrt(5));
+for(let i=0;i<M;i++){const y=1-(i/(M-1))*2,r=Math.sqrt(1-y*y),th=i*go;gp[i*3]=Math.cos(th)*r*R;gp[i*3+1]=y*R;gp[i*3+2]=Math.sin(th)*r*R;}
+globe.add(new THREE.Points(new THREE.BufferGeometry().setAttribute('position',new THREE.BufferAttribute(gp,3)),new THREE.PointsMaterial({color:new THREE.Color('#1d3a3f'),size:.02})));
+globe.add(new THREE.Mesh(new THREE.SphereGeometry(R*.985,48,48),new THREE.MeshBasicMaterial({color:new THREE.Color('#071519'),transparent:true,opacity:.6})));
+globe.add(new THREE.Mesh(new THREE.SphereGeometry(R*1.13,32,32),new THREE.MeshBasicMaterial({color:TEAL,transparent:true,opacity:.05,side:THREE.BackSide})));
+function ll(lat,lon,r){const p=(90-lat)*Math.PI/180,t=(lon+180)*Math.PI/180;return new THREE.Vector3(-r*Math.sin(p)*Math.cos(t),r*Math.cos(p),r*Math.sin(p)*Math.sin(t));}
+// country borders drawn ON the globe surface
+const worldMat=new THREE.LineBasicMaterial({color:new THREE.Color('#2f7d80'),transparent:true,opacity:.55});
+fetch('world.json').then(r=>r.json()).then(d=>{(d.rings||[]).forEach(ring=>{const pts=ring.map(c=>ll(c[1],c[0],R*1.004));globe.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints(pts),worldMat));});}).catch(()=>{});
+function mark(par,col,sz){const m=new THREE.Mesh(new THREE.SphereGeometry(sz,16,16),new THREE.MeshBasicMaterial({color:col}));const g=new THREE.Mesh(new THREE.SphereGeometry(sz*2.5,14,14),new THREE.MeshBasicMaterial({color:col,transparent:true,opacity:.25,blending:THREE.AdditiveBlending,depthWrite:false}));par.add(m,g);return{m,g};}
+function arc(par,a,b,col){const mid=a.clone().add(b).multiplyScalar(.5);mid.normalize().multiplyScalar(R*(1.1+a.distanceTo(b)*.28));const c=new THREE.QuadraticBezierCurve3(a,mid,b);par.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints(c.getPoints(44)),new THREE.LineBasicMaterial({color:col,transparent:true,opacity:.5})));const pulses=[0,.5].map(t0=>{const m=new THREE.Mesh(new THREE.SphereGeometry(.026,8,8),new THREE.MeshBasicMaterial({color:col,transparent:true,opacity:.95,blending:THREE.AdditiveBlending,depthWrite:false}));par.add(m);return{m,t:t0,sp:.004+Math.random()*.004};});return{c,pulses};}
+const eps=[{l:'Usuarios · ES',lat:40.4,lon:-3.7},{l:'Azure · DE',lat:50.11,lon:8.68},{l:'Deepgram · US',lat:38.9,lon:-77},{l:'Cloudflare · US-W',lat:37.4,lon:-122},{l:'Zadarma · GB',lat:51.5,lon:-.12},{l:'Usuarios · MX',lat:19.43,lon:-99.13},{l:'CDN · BR',lat:-23.55,lon:-46.63},{l:'Nodo · AE',lat:25.2,lon:55.27},{l:'Nodo · IN',lat:19.07,lon:72.87},{l:'Nodo · SG',lat:1.35,lon:103.8},{l:'Nodo · JP',lat:35.68,lon:139.69},{l:'Nodo · ZA',lat:-26.2,lon:28.04},{l:'Nodo · AU',lat:-33.87,lon:151.2},{l:'Nodo · CA',lat:43.65,lon:-79.38},{l:'Nodo · AR',lat:-34.6,lon:-58.38},{l:'Nodo · EG',lat:30.04,lon:31.24},{l:'Nodo · KR',lat:37.56,lon:126.97},{l:'Nodo · ID',lat:-6.2,lon:106.84}];
+const hp=ll(49.45,11.08,R),h2p=ll(53.33,-6.25,R);
+const hM=mark(globe,CY,.045);hM.m.position.copy(hp);hM.g.position.copy(hp);const h2M=mark(globe,CY,.04);h2M.m.position.copy(h2p);h2M.g.position.copy(h2p);
+const garcs=[];eps.forEach(e=>{const p=ll(e.lat,e.lon,R);const mk=mark(globe,TEAL,.028);mk.m.position.copy(p);mk.g.position.copy(p);e._p=p;e._mk=mk;garcs.push(arc(globe,hp,p,TEAL));});
+[eps[2],eps[9],eps[11]].forEach(e=>garcs.push(arc(globe,h2p,e._p,TEAL)));
+const satM=mark(globe,CY,.026);
+const hL=mkl('App principal · DE'),h2L=mkl('App 2 · IE'),satL=mkl('Starlink · satélite');eps.forEach(e=>e._lab=mkl(e.l));
+
+// GRAPH (panel) — network map: las redes del servidor del cliente, de cerca (sin globo)
+const graph=new THREE.Group();scene.add(graph);graph.visible=false;
+const gn=[{l:'Servidor',p:[0,0,0],hub:1},{l:'Asterisk',p:[-1.25,.6,.75]},{l:'API',p:[1.2,.45,-.65]},{l:'Base de datos',p:[.7,-.95,.85]},{l:'Panel admin',p:[-.4,1.2,-.8]},{l:'Transcripciones',p:[.5,-1.1,-1],s:1},{l:'Usuarios',p:[-1.05,-.7,.7]},{l:'Deepgram',p:[-1.4,.25,-1.05]}];
+const ge=[[0,1],[0,2],[0,4],[0,6],[0,3],[2,3],[2,5],[3,5],[1,7]];
+const gpath=[[4,0],[0,2],[2,5]],gcomp=5;
+const nM=[],nG=[];gn.forEach(n=>{const col=n.s?CY.clone():TEAL.clone();const sz=n.hub?.13:.08;const m=new THREE.Mesh(new THREE.SphereGeometry(sz,24,24),new THREE.MeshStandardMaterial({color:col,emissive:col.clone().multiplyScalar(.3),roughness:.4,metalness:.25}));m.position.set(...n.p);const g=new THREE.Mesh(new THREE.SphereGeometry(sz*2.3,16,16),new THREE.MeshBasicMaterial({color:col,transparent:true,opacity:.22,blending:THREE.AdditiveBlending,depthWrite:false}));g.position.set(...n.p);graph.add(m,g);nM.push(m);nG.push(g);n._c=col;});
+const eL=ge.map(e=>{const lm=new THREE.LineBasicMaterial({color:new THREE.Color('#2b4650'),transparent:true,opacity:.6});graph.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(...gn[e[0]].p),new THREE.Vector3(...gn[e[1]].p)]),lm));return{lm,e};});
+const gP=ge.map((e,i)=>{const m=new THREE.Mesh(new THREE.SphereGeometry(.03,8,8),new THREE.MeshBasicMaterial({color:TEAL,transparent:true,opacity:.9,blending:THREE.AdditiveBlending,depthWrite:false}));graph.add(m);return{m,e:i,t:Math.random(),sp:.006+Math.random()*.006};});
+const gL=gn.map(n=>mkl(n.l));
+const pathEdgeIdx=gpath.map(p=>ge.findIndex(x=>(x[0]===p[0]&&x[1]===p[1])||(x[0]===p[1]&&x[1]===p[0]))).filter(i=>i>=0);
+const pathNodeSet=new Set(gpath.flat().filter(n=>n!==gcomp));
+const clusterLabs=[...document.querySelectorAll('.lab')].filter(l=>l.dataset.cluster);
+function graphColors(inc){eL.forEach(o=>{const on=inc&&gpath.some(p=>(p[0]===o.e[0]&&p[1]===o.e[1])||(p[0]===o.e[1]&&p[1]===o.e[0]));o.lm.color.copy(on?ALERT:(inc?DIM:new THREE.Color('#2b4650')));});}
+
+function mkl(t){const d=document.createElement('div');d.className='lab';d.textContent=t;lw.appendChild(d);return d;}
+
+function resize(){const w=holder.clientWidth||1,h=holder.clientHeight||1;renderer.setSize(w,h,false);cam.aspect=w/h;cam.updateProjectionMatrix();}
+new ResizeObserver(resize).observe(holder);
+
+const v=new THREE.Vector3();
+function proj(pos,par,lab,ey){v.copy(pos);par.localToWorld(v);const z=v.clone().project(cam).z;v.project(cam);lab.style.left=((v.x*.5+.5)*holder.clientWidth)+'px';lab.style.top=((-v.y*.5+.5)*holder.clientHeight-(ey||12))+'px';lab.style.opacity=(z<1?1:0);}
+
+let t=0,view='landing',inc=false;
+function frame(){t+=.016;
+ if(view==='landing'){const sa=t*.5,sr=R*1.9,sp=new THREE.Vector3(Math.cos(sa)*sr,R*1.05,Math.sin(sa)*sr);satM.m.position.copy(sp);satM.g.position.copy(sp);
+   garcs.forEach(o=>o.pulses.forEach(p=>{p.t+=p.sp;if(p.t>1)p.t=0;p.m.position.copy(o.c.getPointAt(p.t));}));
+   [hM,h2M,...eps.map(e=>e._mk),satM].forEach((mk,i)=>mk.g.scale.setScalar(1+Math.sin(t*1.6+i)*.12));
+   proj(hp,globe,hL);proj(h2p,globe,h2L);eps.forEach(e=>proj(e._p,globe,e._lab));proj(sp,globe,satL,10);
+ } else {
+   gP.forEach(p=>{p.t+=p.sp;if(p.t>1){p.t=0;if(inc)p.e=pathEdgeIdx[Math.floor(Math.random()*pathEdgeIdx.length)];else p.e=Math.floor(Math.random()*ge.length);}const e=ge[p.e],a=gn[e[0]].p,b=gn[e[1]].p;p.m.position.set(a[0]+(b[0]-a[0])*p.t,a[1]+(b[1]-a[1])*p.t,a[2]+(b[2]-a[2])*p.t);p.m.material.color.copy(inc?ALERT:TEAL);});
+   nM.forEach((m,i)=>{const comp=inc&&i===gcomp;const s=comp?1+Math.sin(t*5)*.35:1+Math.sin(t*1.5+i)*.08;m.scale.setScalar(s);nG[i].scale.setScalar(s);const tc=comp?ALERT:(inc&&pathNodeSet.has(i)?ALERT.clone().lerp(DIM,.35):gn[i]._c);m.material.color.lerp(tc,.1);if(m.material.emissive)m.material.emissive.copy(m.material.color).multiplyScalar(.32);nG[i].material.color.copy(m.material.color);proj(m.position,graph,gL[i],comp?15:12);gL[i].style.color=comp?'#f7613a':'#c9d9dc';});clusterLabs.forEach(cl=>proj(cl._pos,graph,cl,0));
+ }
+ updCam();renderer.render(scene,cam);requestAnimationFrame(frame);
+}
+
+const toast=m=>{const t=document.getElementById('toast');t.textContent=m;t.style.opacity=1;t.style.transform='translateX(-50%) translateY(0)';clearTimeout(t._);t._=setTimeout(()=>{t.style.opacity=0;t.style.transform='translateX(-50%) translateY(20px)';},2600);};
+function clearLabs(){[hL,h2L,satL,...eps.map(e=>e._lab),...gL,...clusterLabs].forEach(l=>l.style.opacity=0);}
+function setView(x){view=x;
+ document.querySelectorAll('#viewSeg button').forEach(b=>b.classList.toggle('on',b.dataset.v===x));
+ document.getElementById('view-landing').classList.toggle('hide',x!=='landing');
+ document.getElementById('view-panel').classList.toggle('hide',x!=='panel');
+ globe.visible=x==='landing';graph.visible=x==='panel';clearLabs();
+ radius=x==='landing'?4.6:3.2;
+ const tgt=x==='landing'?document.getElementById('view-landing'):document.getElementById('pstage');
+ tgt.appendChild(holder);requestAnimationFrame(resize);setTimeout(resize,80);setTimeout(resize,300);
+}
+let clock;
+function setState(x){inc=x;graphColors(x);
+ document.querySelectorAll('#stateSeg button').forEach(b=>b.classList.toggle('on',b.dataset.s===(x?'incident':'normal')));
+ document.getElementById('stateSeg').classList.toggle('alert',x);
+ document.getElementById('pstage-title').textContent=x?'Ruta de ataque':'Mi red interna';
+ const pl=document.getElementById('pstage-pill');document.getElementById('pstage-pt').textContent=x?'Brecha · ruta aislada':'Cada rama = flujo de logs · vigilado';
+ pl.style.color=x?'var(--alert)':'var(--teal)';pl.style.borderColor=x?'rgba(247,145,58,.3)':'rgba(53,224,192,.3)';pl.style.background=x?'rgba(247,145,58,.08)':'rgba(53,224,192,.08)';pl.querySelector('.d').style.background=x?'var(--alert)':'var(--teal)';
+ document.getElementById('radarPanel').classList.toggle('hide',x);document.getElementById('incidentPanel').classList.toggle('hide',!x);
+ document.getElementById('inc-n').textContent=x?'1':'0';document.getElementById('inc-n').style.color=x?'var(--alert)':'';
+ document.getElementById('inc-d').textContent=x?'brecha — AEPD':'sin incidentes';document.getElementById('inc-d').className='d '+(x?'dn':'');
+ document.getElementById('det-h').textContent=x?'92':'89';document.getElementById('det-m').textContent=x?'218':'215';
+ if(x)startClock();else if(clock){clearInterval(clock);clock=null;}
+}
+function startClock(){if(clock)clearInterval(clock);const end=Date.now()+72*36e5;const f=()=>{let r=Math.max(0,end-Date.now());const h=Math.floor(r/36e5),m=Math.floor(r/6e4)%60,s=Math.floor(r/1e3)%60;const e=document.getElementById('cd');if(e)e.textContent=`${String(h).padStart(2,'0')}:${String(m).padStart(2,'0')}:${String(s).padStart(2,'0')}`;};f();clock=setInterval(f,1000);}
+document.getElementById('viewSeg').onclick=e=>{const b=e.target.closest('button');if(b)setView(b.dataset.v);};
+document.getElementById('stateSeg').onclick=e=>{const b=e.target.closest('button');if(b)setState(b.dataset.s==='incident');};
+document.getElementById('approve').onclick=()=>toast('Abriendo revisión para aprobación humana…');
+document.getElementById('aiSend').onclick=()=>{const q=document.getElementById('aiIn').value.trim();toast(q?'Ontagio IA analizando…':'Escribe una pregunta');};
+document.getElementById('aiIn').addEventListener('keydown',e=>{if(e.key==='Enter')document.getElementById('aiSend').click();});
+setView('landing');setState(false);resize();frame();
+</script>
+</body>
+</html>
