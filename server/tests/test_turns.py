@@ -1,6 +1,7 @@
 """One busy company must not stop the others: how many connections it may hold or wait with."""
 import asyncio
 import time
+from unittest.mock import ANY
 
 import pytest
 
@@ -251,6 +252,35 @@ async def test_a_ticket_waits_for_a_busy_company(w, monkeypatch, caplog, kind): 
     await asyncio.gather(*held)
     await w.door.close()
     assert tickets() == 1
+
+
+async def test_a_busy_company_uses_up_no_code(w):           # noqa: F811
+    """The console with a recovery code, the staff app with a code from the app: 'busy' first, and the same code works afterwards."""
+    marta, vera = await w.person(MARTA), w.id["vera@one.test"]
+    _, codes = await w.switch_app_on(marta)
+    boss = w.id["s@staff.test"]
+    w.con.execute("UPDATE users SET totp=%s,totp_step=0 WHERE id=%s", (w.keys.seal(SECRET, boss), boss))
+    admin = await w.staff_browser()
+    await w.start(admin, "s@staff.test")
+    assert (await w.post(admin, "login/verify", code=app_code(SECRET)))[1] == {"signed_in": True}
+    w.con.execute("UPDATE users SET totp_step=0 WHERE id=%s", (boss,))
+    for client, path, body, code in (
+            (marta, "people", {"name": "n", "email": "q@one.test", "role": "viewer"}, codes[0]), (marta, f"people/{vera}/deactivate", {}, codes[1]),
+            (admin, f"admin/companies/1/assign/{boss}", {}, app_code(SECRET)), (admin, f"admin/users/{w.id['ana@one.test']}/deactivate", {"typed": f"deactivate user {w.id['ana@one.test']}"}, None)):
+        if code is None:
+            w.con.execute("UPDATE users SET totp_step=0 WHERE id=%s", (boss,))
+            code = app_code(SECRET)
+        used = "SELECT count(*) FROM recovery_codes WHERE used IS NOT NULL UNION ALL SELECT totp_step FROM users WHERE id=%s"
+        before = w.con.execute(used, (boss,)).fetchall()
+        w.con.execute(LOCK, (1,))
+        try:
+            assert await w.post(client, path, **body, password=PW, code=code) == (503, {"error": "busy"}), path
+        finally:
+            w.con.execute(FREE, (1,))
+        assert w.con.execute(used, (boss,)).fetchall() == before, path
+        if client is admin:                 # half a minute may have passed
+            code = app_code(SECRET)
+        assert await w.post(client, path, **body, password=PW, code=code) == (200, ANY), path
 
 
 async def test_turns():

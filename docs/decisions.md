@@ -76,6 +76,7 @@ S2 takes it before all of them.
 | S2.17 | A second `tenant()` of the same company inside an open one is an error, always | Three such requests would wait for each other | `tenant()` in `db.py` |
 | S2.18 | **An agent cannot protect a person from being deactivated.** One message at a time per company; another one waits at most 8 seconds and then gets 503, and the agent keeps its events. A message is stored in parts of 100 events, each a transaction of its own that asks again whether agent and company are active | Somebody with an agent key and four big messages running could not be deactivated: up to three stood in line for the lock with 2 to 3 seconds each | `take()`, `PART` in `ingest.py`; `messages` in `db.py` |
 | S2.19 | The tickets "somebody denied a sign-in" and "somebody guesses codes" are opened in the background. The answer comes as soon as the denial itself is saved. A busy company is tried again for about 6 minutes, and once more when the program stops | The denial was saved, then the ticket failed with "busy" and nobody ever saw one | `ticket()`, `close()`, `TICKET_GAPS` in `signin.py`. If it cannot be opened, or a stop cuts it off, a line in the program's log names company and ticket, never the person; after a crash there is not even that. The sign-in log always has the event |
+| S2.20 | After the password and before the app or recovery code, the company's lock is asked for once and given back | "Busy" used up a code, and a recovery code exists only once. In the short time after that look it can still happen; the text on the page says so. A decision on a response already asks before (its first check), and payments do not need this lock | `confirmed()` in `people.py`, `proven()` in `staff.py` |
 
 **What erasing empties:** `users` name, e-mail, password, board layout, language, app and setup codes; `mcp_tokens.name`; `orgs.dpo` if it holds the
 person's e-mail or full name (then a new contact must be entered). `mail_links.data`, `devices`, `challenges`, `sessions` and `recovery_codes` were
@@ -114,7 +115,7 @@ too, the console's database role would need to see sessions, which S1.1 does not
 
 **For another program with its own connections (staff app, S10):** run `deactivate_user`, `erase_user` and `deactivate_org` inside
 `db.company_door(org)` or `door.work(company=org)`, never in plain `door()`. For a user number ask `people.org_of()` first, in a short `door()` of its own.
-`Refused("busy", 503)` means: nothing was done, try again. The turns count inside one program; each program has its own pool, so that is enough.
+`Refused("busy", 503)` means: nothing was done, try again; only a code typed in the same request may be used up. The turns count inside one program; each program has its own pool, so that is enough.
 The local commands use plain `door()` and wait as long as it takes.
 
 **What parts mean for a message:** the snapshot is stored with the first one, the last sign of life with each. If it ends in the middle (revoked, busy, the server stops),
