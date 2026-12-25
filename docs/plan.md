@@ -32,7 +32,7 @@ from here on the tags are `s01-postgresql`, `s02-deletion`, ...
 | S7 | Wazuh intake adapter | sample alerts become the right events; unknown and broken alerts are counted, not sent; no raw text leaves; Docker files checked by `docker compose config`, not run | done, `s07-wazuh`. Wazuh itself never run |
 | S8 | WireGuard templates and docs | templates parse; no real key in them; nothing on this laptop's network changes | done, `s08-wireguard`. Never run on a real machine. S12 must add the proxy listener for it |
 | S9 | Response console, dry-run | no code path runs a command; approval by a second step; every request, approval and refusal logged | done, `s09-response`. Simulation only |
-| S10 | Staff app: roles, least privilege | separate app and cookie; each role sees only what it may; access tests between companies; customers refused, staff refused in the customer console | in progress, branch `s10-staff` |
+| S10 | Staff app: roles, least privilege | separate app and cookie; each role sees only what it may; access tests between companies; customers refused, staff refused in the customer console | built and committed (171641d, `s10-staff`), read by the lead; NOT merged: waits for the security review and the lead's full test run |
 | S11 | Payments, mock provider | prices in the settings; signed test webhooks, replay refused; plan changes only from a verified event; no real provider call | done, `s11-payments`. Mock only, off by default. Sent back twice after security reviews (5 and 5 corrections); the last ones were checked by the lead only: include in the final review |
 | S12 | Security, secrets, dependency review; browser check ES and EN; deployment files, `docs/deploy.md` | review findings fixed or listed; all checks pass; deployment files checked without running them here | S12a and S12b (`s12b-deploy`) merged; the final reviews come last |
 
@@ -48,6 +48,13 @@ Handed on to later tasks:
 - S10: warn the staff about `mismatch`, `unknown_checkout` and `second_payment` of S11.
 - S12: full licence texts in `web/vendor/LICENSES.txt`.
 
+### To resume (2026-12-25)
+
+1. S10: security review and the lead's full run (tests, browser, secrets) were still going. If either is missing, do it again; correct the findings; merge; tag `s10-staff-app`.
+2. S12c (`s12c-fixes`, made from `s10-staff`): the corrections below, then read the diff, all tests, merge after S10, tag.
+3. S12: last look at the whole, licence texts, browser check ES and EN, the two mail and proxy notes under "Handed on".
+4. `docs/report.md` in simple Persian, shown to the owner; remove clean worktrees; nothing left running. Push only when the owner asks.
+
 ### After S10 is committed: corrections from the last review of S2 (branch `s12c-fixes`)
 
 They touch `db.py`, `app.py`, `signin.py` and `people.py`, which S10 is editing, so they wait. Proofs: the reviewer's `test_round3.py`.
@@ -57,6 +64,10 @@ They touch `db.py`, `app.py`, `signin.py` and `people.py`, which S10 is editing,
    a deactivation waits longer for the lock (about 8 s) than an invitation. Test: it succeeds within a few seconds during the flood, also from the staff app.
 2. **LOW.** "No, it's not me" can lose its ticket when the company is busy. Answer first; raise the ticket in the background and try again for some minutes. The same for `_guessing()`.
 3. **LOW.** "Busy, nothing was done" is not true for an app or recovery code: it is already used up. Ask for the company's turn once before `confirmed()`, and correct the text.
+
+4. **LOW**, from the last review of S11 (money, plan and rights were found sound): the payment history can call the payment that counted "late, no effect", when messages arrive in the order
+   t3, t1, ended t2. `state()` in `billing.py`: show "old" only while a newer applied message still makes it so. Test with this example; `test_random_stories` must compare "old" itself.
+   Before a real provider: load only the newest part of the history.
 
 Rules for every task: own ports and own PostgreSQL test cluster; a time limit on every test run; what a run starts, it stops, also after a failure;
 browser checks one at a time (shared lock); no test is skipped or weakened. Migration numbers: S1 0001, S2 0002, S4 0004, S5 0005, S6 0006, S9 0009, S10 0010, S11 0011.
