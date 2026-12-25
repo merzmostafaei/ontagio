@@ -14,5 +14,12 @@
   "_response": "own_addresses: the public addresses or networks of this Ontagio server; nobody may ask to block them. minutes: how long a request waits for approval.",
   "response": {"own_addresses": [], "minutes": 30},
   "_mcp": "docs/mcp.md. per_minute: requests per key. origins: other web pages that may send requests, for example https://ai.your-domain.es; normally none.",
-  "mcp": {"per_minute": 60, "origins": []}
+  "mcp": {"per_minute": 60, "origins": []},
+  "_billing": "docs/payments.md. Leave mode off on a real server. test: customers can switch plans WITHOUT paying. live does not exist. plans: whole cents a month.",
+  "billing": {
+    "mode": "off",
+    "currency": "EUR",
+    "tax": {"es": "Impuestos (IVA) no incluidos", "en": "Taxes (VAT) not included"},
+    "plans": [{"id": "basico", "cents": 500}, {"id": "aepd", "cents": 14900}, {"id": "dora", "cents": 39000}]
+  }
 }
