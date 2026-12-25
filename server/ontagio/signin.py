@@ -62,6 +62,7 @@ async def forget(con, user_id, keep=None):
     await con.execute("DELETE FROM devices WHERE user_id=%s", (user_id,))
     await con.execute("UPDATE challenges SET status='dead' WHERE user_id=%s AND status IN ('waiting','approved')", (user_id,))
     await con.execute("UPDATE mail_links SET used=now() WHERE user_id=%s AND used IS NULL", (user_id,))
+    await con.execute("UPDATE mcp_tokens SET revoked=now() WHERE user_id=%s AND revoked IS NULL", (user_id,))      # the keys of their AI
 
 
 async def reset_second_factor(con, keys, user):

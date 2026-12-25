@@ -59,7 +59,7 @@ async def guard(request, handler):
     except web.HTTPException as exc:
         response = exc
     response.headers.update({"Content-Security-Policy": CSP, "X-Content-Type-Options": "nosniff",
-                             "Referrer-Policy": "no-referrer", "Cache-Control": "no-store" if request.path.startswith("/api/") else "no-cache"})
+                             "Referrer-Policy": "no-referrer", "Cache-Control": "no-store" if request.path.startswith(("/api/", "/mcp")) else "no-cache"})
     if isinstance(response, web.HTTPException):
         raise response
     return response
