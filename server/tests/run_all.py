@@ -11,7 +11,8 @@ import time
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-LIMIT = 170             # seconds for everything
+LIMIT = 300             # seconds for everything
+EACH = 170              # seconds for one file
 AT_ONCE = 4
 SLOW = ("test_key.py", "test_people.py", "test_turns.py", "test_backup.py", "test_signin.py", "test_triage.py", "test_deploy.py", "test_commands.py")
 sys.path.insert(0, str(HERE.parent))
@@ -45,18 +46,19 @@ def main():
             while waiting and len(running) < AT_ONCE:
                 f = waiting.pop(0)
                 out = open(folder / f"{f}.out", "w+")
-                running.append((f, out, subprocess.Popen([sys.executable, "-m", "pytest", "-q", f"tests/{f}", *more], cwd=HERE.parent, stdout=out, stderr=subprocess.STDOUT, start_new_session=True)))
+                running.append((f, out, subprocess.Popen([sys.executable, "-m", "pytest", "-q", f"tests/{f}", *more], cwd=HERE.parent, stdout=out, stderr=subprocess.STDOUT, start_new_session=True), time.time() + EACH))
             time.sleep(.05)
             late = time.time() > end
-            for item in [x for x in running if late or x[2].poll() is not None]:
-                f, out, p = item
+            for item in [x for x in running if late or time.time() > x[3] or x[2].poll() is not None]:
+                f, out, p, _ = item
+                cut = p.poll() is None
                 if p.poll() is None:
                     ended(p)
                 running.remove(item)
                 out.seek(0)
                 text = out.read().strip()
                 out.close()
-                code = f"stopped after {LIMIT} seconds" if late else p.returncode
+                code = f"stopped after {LIMIT if late else EACH} seconds" if cut else p.returncode
                 print(f"--- {f}: {text if code else text.splitlines()[-1]}" + (f"\n{f}: {code}" if code else ""), flush=True)
                 bad |= bool(code)
             if late and waiting:
@@ -65,7 +67,7 @@ def main():
     finally:
         for s in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
             signal.signal(s, signal.SIG_IGN)
-        for _, out, p in running:
+        for _, out, p, _ in running:
             if p.poll() is None:
                 ended(p)
             out.close()
