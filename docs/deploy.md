@@ -127,7 +127,7 @@ apt update && apt install caddy
 ```
 
 Automatic updates do not cover this source by default: step 14, "Once a month".
-Our `Caddyfile` was checked with Caddy 2.11.9 (`caddy validate`, on 2026-12-25), not served by it.
+Our `Caddyfile` was checked with Caddy 2.11.9 on 2026-12-25: `caddy validate`, and served on one machine without certificates (a test does it wherever `caddy` is installed).
 
 ## 5. Install Ontagio
 
@@ -433,7 +433,11 @@ customers, the data processing agreement must say that Ontagio's staff can look 
    (Its cookies are only for HTTPS; these two make an exception for `localhost`, Safari does not.)
 4. Or with its own name: a DNS record `staff.console.your-domain.es`; in `/etc/caddy/Caddyfile` remove the `#` in front of the block at the end and put
    **your own fixed address** in `remote_ip` (several, with spaces). `caddy validate --adapter caddyfile --config /etc/caddy/Caddyfile && systemctl restart caddy`.
-   Everybody else gets no answer. The certificate still comes: Caddy answers Let's Encrypt itself, before the filter. **Not tried on a real server.**
+   Everybody else gets no answer. The certificate still comes: Caddy answers Let's Encrypt itself, before the filter. The filter was tried with a real Caddy 2.11.9 on one machine, **not on a real server**: do the check from another network in step 10.
+   **If you opened this block before 2026-12-26, correct it now.** It had `abort @outside` in a line of its own, and that stopped nobody: Caddy
+   sorts directives by kind and ran it after `handle`. Updates do not change your `/etc/caddy/Caddyfile`. Copy the new block, in which `route`
+   keeps the order, put in your name and address, validate and restart as above. The app also asks for a password and a code, so
+   the page was open to everybody, but not the data.
 5. Sign in, type the setup code, scan the picture, keep the recovery codes in the password manager. Then the checks of step 10.
 
 | What | How it behaves |
