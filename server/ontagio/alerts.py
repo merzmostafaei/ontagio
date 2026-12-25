@@ -55,7 +55,7 @@ TITLES = {
     "service_errors": ("Errores repetidos", "Repeated errors"), "failed_starts": ("Fallos al arrancar", "Failures to start"),
     "service_down": ("Algo ha dejado de funcionar", "Something stopped working"), "new_port": ("Un puerto nuevo abierto", "A new open port"),
     "disk_high": ("Falta espacio", "Low on space"), "agent_silent": ("Falta la señal de un servidor", "The signal of a server is missing"),
-    "signin_denied": ("Un inicio de sesión no reconocido", "A sign-in that was not recognised"),
+    "second_factor_guessing": ("Alguien prueba códigos de acceso", "Somebody is trying access codes"), "signin_denied": ("Un inicio de sesión no reconocido", "A sign-in that was not recognised"),
 }
 OTHER = ("Aviso de seguridad", "Security alert")
 OPERATOR = {
@@ -189,9 +189,9 @@ async def take(con, org_id, channel, keys, link):
         if s and channel == "telegram" and s["chat"]:
             try:
                 to = keys.open(s["chat"], f"telegram:{org_id}")
-            except (InvalidTag, ValueError):        # another server key than the one it was stored with
-                await note(con, org_id, r["id"], "failed", "address")
-                continue
+            except (InvalidTag, ValueError):        # server.key was lost and there is a new one: the chat must be linked again
+                await con.execute("UPDATE alert_settings SET chat='',linked_at=NULL WHERE org_id=%s", (org_id,))
+                await audit(con, org_id, "local", "alerts.telegram_off", "alerts", reason="new_key")
         elif s and channel == "email" and s["email_on"]:
             u = await one(con, "SELECT email FROM users WHERE org_id=%s AND id=%s AND deactivated_at IS NULL", (org_id, r["user_id"]))
             to = u and u["email"]

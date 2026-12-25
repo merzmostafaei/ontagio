@@ -1,5 +1,5 @@
 """python -m ontagio serve [--demo] | stop | add-user | add-staff | reset-2fa | reset-password | check-log |
-backup | restore FILE | import-sqlite FILE | alert-operator WORD"""
+backup | restore FILE [--key-lost] | new-key | import-sqlite FILE | alert-operator WORD"""
 import argparse
 import asyncio
 import getpass
@@ -18,12 +18,12 @@ from aiohttp import web
 
 from . import alerts, auth, authlog, config, keys as keyfile, mail, pg, signin, sqlite_import
 from .app import make_app
-from .db import DB, one
+from .db import DB, one, rows
 from .demo import seed
 from .web_tools import Ctx
 
 STAFF_ORG = "_ontagio"              # no company can get this short name
-COMMANDS = ("serve", "stop", "add-user", "add-staff", "reset-2fa", "reset-password", "check-log", "backup", "restore", "import-sqlite", "alert-operator")
+COMMANDS = ("serve", "stop", "add-user", "add-staff", "reset-2fa", "reset-password", "check-log", "backup", "restore", "new-key", "import-sqlite", "alert-operator")
 
 
 async def add_user(db, org, email, name, password, role="customer"):
@@ -54,9 +54,19 @@ async def local_command(a, cluster, database, keys):
         if a.command == "check-log":
             async with db.door() as con:
                 n, bad = await authlog.check(con, keys)
+                older = (await one(con, "SELECT COUNT(*) AS n FROM auth_log"))["n"] - n
             if bad:
-                sys.exit(f"The sign-in log was changed at line {bad}.")
-            return print(f"The sign-in log is intact ({n} lines).")
+                sys.exit(f"The sign-in log was changed at line {bad}, or server.key is not the one of this data.")
+            return print(f"The sign-in log is intact ({n} lines)." + (f" {older} older lines cannot be checked: their key was lost." if older else ""))
+        if a.command == "new-key":
+            async with db.door() as con:
+                people = await rows(con, "SELECT u.* FROM users u WHERE totp<>'' OR totp_new<>'' OR setup<>'' OR EXISTS(SELECT 1 FROM recovery_codes r WHERE r.user_id=u.id) "
+                                    "ORDER BY id FOR NO KEY UPDATE OF u")
+                await authlog.write(con, keys, None, "key.new")             # the chain begins again here
+                for u in people:
+                    await signin.reset_second_factor(con, keys, u)
+            return print(f"There is a new server.key. Save it now, apart from the backups. The authenticator app was removed for {len(people)} people.\n"
+                         "Customers sign in with e-mail again. For everybody of the staff run reset-2fa: it prints a new setup code.")
         if a.command in ("add-user", "add-staff"):
             staff = a.command == "add-staff"
             org = "Ontagio" if staff else input("Company: ").strip()
@@ -126,6 +136,33 @@ def stop(folder):
         f.unlink(missing_ok=True)
 
 
+def server_key(cluster, database, folder, needed=False, check=True):
+    """The key, if it fits. A new one only for an empty database; needed: the old data that is about to come in was written with one."""
+    with cluster.connect(database, pg.SUPER) as con:
+        used = con.execute("SELECT EXISTS(SELECT 1 FROM users) OR EXISTS(SELECT 1 FROM auth_log)").fetchone()[0]
+        keys = keyfile.load(folder / "server.key", may_create=not used and not needed)
+        if used and check:
+            authlog.fits(con, keys)
+    return keys
+
+
+def new_key(cluster, database, folder, stamp):
+    """The way out when server.key is lost for good. What it had sealed is lost too."""
+    if cluster.users_of(database):
+        sys.exit("Stop Ontagio first.")
+    try:
+        server_key(cluster, database, folder)
+    except SystemExit:
+        pass
+    else:
+        sys.exit("server.key fits this data. Nothing was changed.")
+    print("server.key is missing or does not fit. A new key removes the authenticator app and the recovery codes of EVERYBODY, and the old lines of the\n"
+          "sign-in log can no longer be checked. If you may still find the old file, look for it first.")
+    if input("Type: the key is lost\n").strip() != "the key is lost":
+        sys.exit("Nothing was changed.")
+    return keyfile.replace(folder / "server.key", stamp)
+
+
 def serve(a, cluster, database, folder):
     if not ipaddress.ip_address(a.host).is_loopback:
         sys.exit("Ontagio only listens on this machine. For the network, put an HTTPS proxy in front (--behind-https).")
@@ -137,7 +174,7 @@ def serve(a, cluster, database, folder):
         with cluster.connect(database, pg.LOGIN) as con:
             if not con.execute("SELECT 1 FROM users WHERE deactivated_at IS NULL").fetchone():
                 sys.exit("No user yet. Run: ./run.sh add-user")
-        cfg, keys = config.load(), keyfile.load(folder / "server.key")
+        cfg, keys = config.load(), server_key(cluster, database, folder)
         mailer = mail.choose(cfg["mail"], folder / "mail")
         if a.behind_https and not cfg["base_url"].startswith("https://"):
             sys.exit("config: base_url must be the https:// address that people open.")
@@ -176,6 +213,8 @@ def main():
     p.add_argument("--host", default="127.0.0.1")
     p.add_argument("--port", type=int, default=8090)
     p.add_argument("--behind-https", action="store_true", help="a proxy on this machine serves HTTPS")
+    p.add_argument("--accept-broken-log", action="store_true", help="import-sqlite: also if the old sign-in log was changed; the new log says so")
+    p.add_argument("--key-lost", action="store_true", help="restore: also without the right server.key; new-key must follow")
     a = p.parse_args()
     folder = Path(os.environ.get("ONTAGIO_DATA", Path(__file__).resolve().parents[1] / "data")).resolve()
     if a.command == "alert-operator":           # before anything that needs the database
@@ -206,13 +245,22 @@ def main():
             print(f"Saved {file}\nKeep a copy on another machine. Keep {folder / 'server.key'} as well, in a DIFFERENT place: "
                   "without it the authenticator apps stop working, and together with the backup it opens them.")
         elif a.command == "restore":
-            before = cluster.restore(a.file, stamp, database)
-            print(f"Restored: {sum(cluster.counts(database).values())} rows." + (f" The data from before is kept in the database {before}." if before else ""))
+            check = {}
+            if not a.key_lost:
+                keys = keyfile.load(folder / "server.key")
+                check = {"check": lambda con: authlog.fits(con, keys)}
+            before = cluster.restore(a.file, stamp, database, **check)
+            print(f"Restored: {sum(cluster.counts(database).values())} rows." + (f" The data from before is kept in the database {before}." if before else "")
+                  + (" The key was not checked. If it is lost, run new-key now." if a.key_lost else ""))
         else:
             cluster.prepare(database)
-            keys = keyfile.load(folder / "server.key")
-            if a.command == "import-sqlite":
-                sqlite_import.run(cluster, database, a.file, folder / "backups", keys, stamp)
+            old = a.command == "import-sqlite"
+            if a.command == "new-key":
+                keys = new_key(cluster, database, folder, stamp)
+            else:                           # check-log says itself which line does not fit
+                keys = server_key(cluster, database, folder, needed=old and sqlite_import.needs_key(a.file), check=a.command != "check-log")
+            if old:
+                sqlite_import.run(cluster, database, a.file, folder / "backups", keys, stamp, accept_broken_log=a.accept_broken_log)
             else:
                 asyncio.run(local_command(a, cluster, database, keys))
     finally:

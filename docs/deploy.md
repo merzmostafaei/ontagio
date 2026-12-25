@@ -251,7 +251,8 @@ data, so also in the EU, and delete it afterwards), not on the real one:
 4. Sign in with your authenticator app through an SSH tunnel or that other name. Compare the newest tickets. `ontagio check-log`.
 5. Write down the date and how long it took.
 
-On the real server, a restore is: `systemctl stop ontagio`, `ontagio restore FILE`, `systemctl start ontagio`. The database from
+On the real server, a restore is: `systemctl stop ontagio`, `ontagio restore FILE`, `systemctl start ontagio`. `server.key` must
+be the one of that backup; if not, the restore stops and nothing changes. The database from
 before is kept inside PostgreSQL under another name; it needs disk space until you remove it by hand.
 
 ## 12. Update
@@ -306,6 +307,7 @@ cannot open it. The script then says so and does nothing. You choose:
 | "The database is newer than this program" | An old release with a new database: `update.sh` with the newer one, or step 13 |
 | Neither release answers after an update | `systemctl stop ontagio`; `ontagio restore` with the backup named in the messages; `systemctl start ontagio` |
 | No certificate | `journalctl -u caddy -n 50`; DNS, port 80 and 443 in both firewalls. Do not retry again and again: Let's Encrypt has limits |
+| "server.key does not fit this data", or it is missing | Put back the copy from step 8 (owner `ontagio`, mode 600). Only if every copy is lost: `systemctl stop ontagio`, `ontagio new-key`, `ontagio reset-2fa` for each person of the staff, `systemctl start ontagio`, step 8 again. For a backup without its key: `ontagio restore FILE --key-lost`, then the same |
 | No SSH | Hetzner web console; Cloud Firewall; `firewall.sh off` |
 | "not marked as the Ontagio server" | Wrong machine, or step 3 is missing |
 | Server lost | New server, steps 2 to 5, then `server.key` and the newest backup as in the exercise, DNS to the new address |

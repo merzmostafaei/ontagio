@@ -122,6 +122,7 @@ def post(tmp_path):
     make.cert, make.folder = cert, tmp_path
     yield make
     for p in made:
+        p.sock.shutdown(socket.SHUT_RDWR)       # wakes its thread
         p.sock.close()
 
 
@@ -167,6 +168,7 @@ class Box(mail.MemoryMailer):
 class World:
     def __init__(self, db, con):
         self.db, self.con, self.clients = db, con, []
+        con.execute("SET lock_timeout='5s'")            # a mistake in a test shall fail, not hang
 
     async def begin(self, *, mailer=None, telegram=True, demo=False):
         """Also used in the middle of a test: the program starts again on the same data."""
@@ -212,7 +214,10 @@ class World:
     def sends(self, what="state", org=1):
         return [r[0] for r in self.con.execute(f"SELECT {what} FROM alert_sends WHERE org_id=%s ORDER BY id", (org,))]
 
-    def due_now(self):
+    async def due_now(self):
+        """The senders must be at rest: self.con would wait for their row, and they for this thread."""
+        await self.db.settle()
+        await self.ctx.alerts.settle()
         self.con.execute("UPDATE alert_sends SET next_try=now() WHERE state='waiting'")
 
 
@@ -439,7 +444,7 @@ def test_the_text_itself():
             alerts.message("case" if field != "count" else "more", "en", link, **{field: EVIL})
     assert "The 72 hours ended 2 h 5 min ago" in alerts.message("case", "en", link, number=1, severity="high", left=-7500)[1]
     from ontagio import rules
-    for rule in [r for r, *_ in rules.THRESHOLD.values()] + ["ssh_success_after_failures", "agent_silent", "signin_denied"]:
+    for rule in [r for r, *_ in rules.THRESHOLD.values()] + ["ssh_success_after_failures", "agent_silent", "signin_denied", "second_factor_guessing"]:
         assert rule in alerts.TITLES and not re.search("ssh|sip|asterisk|lab|wazuh", " ".join(alerts.TITLES[rule]), re.I)
 
 
@@ -532,7 +537,7 @@ async def test_reminders_stop_and_do_not_pile_up(w):
     await c.post("/api/incidents/2", json={"action": "dismiss", "reason": "no personal data"}, headers=H)
     w.box.trouble, mails = None, len(w.box.box)
     w.con.execute("UPDATE incidents SET aware_at=now()-interval '73 hours'")
-    w.due_now()
+    await w.due_now()
     await w.work()
     assert w.sends()[-2:] == ["skipped", "skipped"] and len(w.box.box) == mails
 
@@ -579,7 +584,7 @@ async def test_two_senders_take_each_message_once(w):
     for _ in range(4):
         await w.ticket()
     w.box.trouble = None
-    w.due_now()
+    await w.due_now()
     other = alerts.Alerts(w.ctx)
     await asyncio.gather(*(x.deliver(1, "email") for x in (w.ctx.alerts, other, w.ctx.alerts, other)))
     assert w.sends() == ["sent"] * 4 and len(w.box.to("a@one.test")) == 4
@@ -594,7 +599,7 @@ async def test_failures_grow_and_end(w, caplog):
     while w.sends() == ["waiting"]:
         waits.append(w.con.execute("SELECT extract(epoch FROM next_try-now()) FROM alert_sends").fetchone()[0])
         assert len(waits) < 20
-        w.due_now()
+        await w.due_now()
         await w.work()
     assert len(waits) == alerts.TRIES - 1 and waits == sorted(waits) and waits[0] > 50 and waits[-1] > 40000
     last = (await (await c.get("/api/state")).json())["alerts"]["last"][0]
@@ -695,7 +700,7 @@ async def test_only_active_people_of_the_company(w):
     await w.ticket()
     w.con.execute("UPDATE users SET deactivated_at=now() WHERE email='old@one.test'")
     w.box.trouble = None
-    w.due_now()
+    await w.due_now()
     await w.work()
     assert sorted(w.sends()) == ["sent", "skipped"] and w.box.to("old@one.test") == []
     await w.ticket()
@@ -769,7 +774,7 @@ async def test_link_and_unlink(w):
     await do(c, "telegram-unlink")
     w.bot.trouble = None
     n = len(w.bot.sent())
-    w.due_now()
+    await w.due_now()
     await w.ticket()
     assert w.sends()[-1] == "skipped" and len(w.bot.sent()) == n
 
@@ -804,6 +809,31 @@ async def test_codes_are_short_lived_and_guessing_is_limited(w):
     for _ in range(5):
         await do(b, "telegram-link")
     assert "too_many_codes" in str(await do(b, "telegram-link", ok=False))
+
+
+async def test_a_lost_server_key_unlinks(w):
+    """After new-key the number of the chat cannot be read: nothing is sent, the page says "not linked", and it can be linked again."""
+    c = await w.client("a@one.test")
+    await linked(w, c)
+    n = len(w.bot.sent())
+    w.ctx.keys = keys.Keys(b"n" * 32)
+    await w.ticket()
+    assert w.sends() == ["skipped"] and len(w.bot.sent()) == n
+    assert (await (await c.get("/api/state")).json())["alerts"]["linked_at"] is None
+    await linked(w, c)
+    await w.ticket()
+    assert w.sends()[-1] == "sent"
+
+
+async def test_guessed_codes_raise_an_alert(w):
+    """The ticket that sign-in opens by itself (S1) comes through too, with fixed words."""
+    c = await w.client("a@one.test")
+    await on(c)
+    async with w.db.door() as con:
+        u = await signin.user_by_email(con, "a@one.test")
+    await w.door._guessing(u)
+    await w.work()
+    assert "Alguien prueba códigos de acceso" in w.box.to("a@one.test")[-1]["text"]
 
 
 async def test_the_code_dies_with_the_account(w):
@@ -909,8 +939,8 @@ def test_a_half_filled_account_stops_the_start(home):
     import signal
 
     from homes import free_port
-    run = subprocess.run([sys.executable, "-c", "import asyncio,os\nfrom pathlib import Path\nfrom ontagio import pg\nfrom ontagio.db import DB\nfrom ontagio.__main__ import add_user\n"
-                          "c=pg.Cluster(Path(os.environ['ONTAGIO_DATA']),fast=True).start()\nc.prepare('ontagio')\n"
+    run = subprocess.run([sys.executable, "-c", "import asyncio,os\nfrom pathlib import Path\nfrom ontagio import keys,pg\nfrom ontagio.db import DB\nfrom ontagio.__main__ import add_user\n"
+                          "keys.load(Path(os.environ['ONTAGIO_DATA'])/'server.key',may_create=True)\nc=pg.Cluster(Path(os.environ['ONTAGIO_DATA']),fast=True).start()\nc.prepare('ontagio')\n"
                           "async def go():\n d=await DB(c,'ontagio').open()\n await add_user(d,'one','a@one.test','one','a long password 1')\n await d.close()\n"
                           "asyncio.run(go())\nc.stop_if_idle()"], cwd=SERVER, env=home.env, capture_output=True, text=True, timeout=40)
     assert run.returncode == 0, run.stderr
