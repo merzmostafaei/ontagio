@@ -33,7 +33,7 @@ After that: password and a code from the app, every time. You are signed out aft
 | Notices about payments and lost alerts | no | no | yes, read only |
 
 Nobody here can say that something is a breach, change, approve or send a case, approve a response, switch the AI, change a plan or see
-passwords and keys. **The company decides about a breach. Nothing is sent to the AEPD.** If you see a running clock, call the company.
+passwords and keys. **The company decides about a breach,** also after you closed the ticket. A ticket that it marked as a risk or a breach can only be closed by the company. **Nothing is sent to the AEPD.** If you see a running clock, call the company.
 
 ## Good to know
 

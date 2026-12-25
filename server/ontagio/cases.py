@@ -17,9 +17,10 @@ async def ticket_action(con, user, number, body):
     t = await one(con, "SELECT * FROM tickets WHERE org_id=%s AND number=%s", (org, number))
     if not t:
         raise LookupError
-    if t["stage"] == "closed":
+    action, closed = body.get("action"), t["stage"] == "closed"
+    # Closing is no decision about personal data: whoever closed it, the company can still say that it was a breach.
+    if closed and action != "breach":
         raise Refused("ticket_closed")
-    action = body.get("action")
     if action == "escalate":
         if t["stage"] == "L3":
             raise Refused("already_l3")
@@ -37,10 +38,10 @@ async def ticket_action(con, user, number, body):
             raise Refused("already_breach")
         aware = _moment(body.get("aware_at"))
         n = await next_number(con, "incidents", org)
-        await con.execute("UPDATE tickets SET stage='L3',verdict='breach' WHERE id=%s", (t["id"],))
+        await con.execute("UPDATE tickets SET stage=%s,verdict='breach' WHERE id=%s", ("closed" if closed else "L3", t["id"]))        # a newer ticket of the same kind may be open
         i = await one(con, "INSERT INTO incidents(org_id,ticket_id,number,status,aware_at) VALUES(%s,%s,%s,'open',%s) RETURNING *", (org, t["id"], n, aware))
         await _history(con, i, who, "open")
-        await audit(con, org, who, "incident.open", f"incident:{n}", ticket=number, aware_at=aware.isoformat())
+        await audit(con, org, who, "incident.open", f"incident:{n}", ticket=number, aware_at=aware.isoformat(), **({"closed_as": t["verdict"]} if closed else {}))
         mark(con)
         return {"incident": n}
     else:

@@ -134,6 +134,10 @@ async function cases(browser) {
   check('the key is not shown again', !(await p.content()).includes(key));
   await p.screenshot({path: join(shots, 'mcp.png'), fullPage: true}); await p.locator('#mcp').screenshot({path: join(shots, 'mcp-card.png')});
   await p.click('#mcpKeys [data-mcp=revoke]'); await p.click('#dlg [data-mcp=yes]'); await until('the key is revoked', async () => (await p.textContent('#mcpKeys')).includes('anulada') && (await ask()).status === 401);
+  await p.click('[data-sec=tickets]'); await p.click('.kan .kc:has-text("Nuevo puerto")'); await p.click('[data-tact=resolved]'); await until('a ticket is closed', async () => p.locator('.kcol:nth-child(4) .kc:has-text("Nuevo puerto")').count());
+  await p.click('.kcol:nth-child(4) .kc:has-text("Nuevo puerto")'); check('a closed ticket still has the breach form, and nothing else', (await p.textContent('#dlg')).includes('El ticket sigue cerrado') && await p.locator('#dlg [data-tact]').count() === 1);
+  await p.locator('#dlg').screenshot({path: join(shots, 'ticket-closed-breach.png')}); await p.click('[data-tact=breach]'); await p.waitForSelector('#caseForm'); await p.click('[data-act=close]'); await p.click('[data-sec=tickets]');
+  check('the case is open, the ticket stays closed', /brecha/.test(await p.textContent('.kcol:nth-child(4) .kc:has-text("Nuevo puerto")')));
   await p.click('[data-sec=incidentes]'); await p.click('.card [data-case="1"]');
   await p.fill('#f_measures', 'Clave cambiada <b>x</b>'); await p.click('#caseForm button.btn:not([type=button])');
   await until('the draft is saved', async () => (await p.textContent('#toast')).includes('Guardado') && await p.inputValue('#f_measures') === 'Clave cambiada <b>x</b>');

@@ -439,11 +439,31 @@ async def test_tickets(w):
     assert w.con.execute("SELECT stage FROM tickets WHERE org_id=2 AND number=1").fetchone() == ("L1",)
     t = next(t for t in (await w.get(c, "companies/1"))[1]["tickets"] if t["number"] == 1)
     assert [x["text"] for x in t["comments"]] == [text, "after the end"] and t["closed_by"] == t["comments"][0]["by"] == L1
+    # and the company can still say that it was a breach
+    marta = await w.person(MARTA)
+    assert (await w.post(marta, "tickets/1", action="breach", aware_at=time.time() - 60))[0] == 200
+    t = next(t for t in (await w.get(c, "companies/1"))[1]["tickets"] if t["number"] == 1)
+    assert (t["stage"], t["verdict"], t["closed_by"]) == ("closed", "breach", L1)
     # the customer reads it, from "Ontagio"; the other company does not
     s = await w.state(await w.person(MARTA))
     t = next(t for t in s["tickets"] if t["number"] == 1)
     assert t["comments"][0]["text"] == text and t["closed_by"] == "Ontagio" and "staff.test" not in str(s)
     assert "4444" not in str(await w.state(await w.person("b@two.test")))
+
+
+@pytest.mark.parametrize("verdict,code", [("risk", "is_risk"), ("breach", "is_breach")])
+async def test_what_the_company_said_stays(w, verdict, code):
+    """The staff may still comment and raise it, not close it: then the company would lose its own decision."""
+    c, marta = await w.at_work(L1), await w.person(MARTA)
+    assert (await w.post(marta, "tickets/1", action=verdict, aware_at=time.time() - 60))[0] == 200
+    for action in ("resolved", "false_positive"):
+        assert await w.post(c, "companies/1/tickets/1", action=action) == (403, {"error": code})
+        with pytest.raises(psycopg.errors.RaiseException, match="may only raise or close"):
+            await w.sql(L1, 1, "UPDATE tickets SET stage='closed',verdict=%s,closed_by=%s,closed_at=now() WHERE number=1", action, w.id[L1])
+    assert (await w.post(c, "companies/1/tickets/1", action="comment", text="call us"))[0] == 200
+    assert (await w.post(c, "companies/1/tickets/1", action="escalate"))[0] == (200 if verdict == "risk" else 400)
+    assert w.con.execute("SELECT stage,verdict FROM tickets WHERE org_id=1 AND number=1").fetchone() == ("L3", verdict)
+    assert (await w.post(marta, "tickets/1", action="resolved"))[0] == (200 if verdict == "risk" else 400)          # a breach has an open case
 
 
 # --- something changes while a request waits

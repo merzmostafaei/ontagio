@@ -106,12 +106,12 @@ GRANT SELECT, INSERT, UPDATE (ended_at, ended_by) ON staff_assignments TO ontagi
 CREATE POLICY one_org ON ticket_comments TO ontagio_app USING (org_id = current_org()) WITH CHECK (org_id = current_org());
 GRANT SELECT ON ticket_comments TO ontagio_app;
 
--- On a ticket the staff can do two things: raise it to a person (L3), or close it in the own name. Whether something is a breach is the
--- company's decision: the staff can neither say so nor close such a ticket.
+-- On a ticket the staff can do two things: raise it to a person (L3), or close it in the own name. Whether something is a risk or a breach is
+-- the company's decision: the staff can neither say so nor close a ticket about which the company has said it.
 CREATE FUNCTION staff_limits() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN
   IF current_user <> 'ontagio_staff' THEN RETURN NEW; END IF;
   IF OLD.stage IN ('L1','L2') AND NEW.stage = 'L3' AND (NEW.verdict, NEW.closed_by, NEW.closed_at) IS NOT DISTINCT FROM (OLD.verdict, OLD.closed_by, OLD.closed_at) THEN RETURN NEW; END IF;
-  IF OLD.stage <> 'closed' AND OLD.verdict <> 'breach' AND NEW.stage = 'closed' AND NEW.verdict IN ('resolved','false_positive')
+  IF OLD.stage <> 'closed' AND OLD.verdict = '' AND NEW.stage = 'closed' AND NEW.verdict IN ('resolved','false_positive')
     AND NEW.closed_by = current_staff() AND NEW.closed_at IS NOT NULL THEN RETURN NEW; END IF;
   RAISE EXCEPTION 'the staff may only raise or close a ticket: %', OLD.number;
 END $$;

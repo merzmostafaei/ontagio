@@ -134,8 +134,8 @@ async def ticket_action(con, me, org, number, body):
         await con.execute("UPDATE tickets SET stage='L3' WHERE org_id=%s AND id=%s", (org, t["id"]))
         await audit(con, org, me["id"], "ticket.escalate", target)
         return {}
-    if t["verdict"] == "breach":            # the company said so, and only the company can finish it
-        raise Refused("is_breach", 403)
+    if t["verdict"]:                # the company said breach or risk, and only the company can finish it
+        raise Refused("is_breach" if t["verdict"] == "breach" else "is_risk", 403)
     await rules.close(con, org, t["id"], number, me["id"], action)
     return {}
 
