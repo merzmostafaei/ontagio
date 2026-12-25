@@ -1,6 +1,8 @@
 [Unit]
 Description=Ontagio nightly backup
 After=ontagio.service network-online.target
+# Also when the copy to the other machine fails.
+OnFailure=ontagio-alert@backup_failed.service
 
 [Service]
 Type=oneshot

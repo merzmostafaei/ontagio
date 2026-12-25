@@ -10,7 +10,7 @@ DEFAULTS = {
     # Written by Ontagio itself the first time it starts its database.
     "database": {"port": 0, "super_password": "", "owner_password": "", "login_password": "", "app_password": ""},
     # Empty host: messages are only saved as files in server/data/mail/.
-    "mail": {"host": "", "port": 587, "user": "", "password": "", "from": ""},
+    "mail": {"host": "", "port": 587, "security": "starttls", "user": "", "password": "", "from": ""},
 }
 
 
@@ -52,6 +52,18 @@ def save_group(name, values):
 
 
 def load():
+    return from_environment(read())
+
+
+def from_environment(cfg):
+    """Two secrets may come from outside the file. Nothing here is ever written back to it."""
+    for name, group, key in (("ONTAGIO_MAIL_PASSWORD", "mail", "password"), ("ONTAGIO_TELEGRAM_TOKEN", "alerts", "telegram_token")):
+        if os.environ.get(name):
+            cfg = cfg | {group: cfg[group] | {key: os.environ[name]}}
+    return cfg
+
+
+def read():
     path = where()
     if not path.exists():
         return defaults()

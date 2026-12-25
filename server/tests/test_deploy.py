@@ -145,6 +145,26 @@ def test_units():
     assert "--behind-https" in s["ExecStart"]
 
 
+def test_the_operator_hears_of_failures(machine):
+    """systemd itself starts the message when a backup or its copy fails; the words are from the program's own list."""
+    from ontagio.alerts import OPERATOR
+    name = "ontagio-alert@{}.service".format
+    assert unit("ontagio-backup.service")["Unit"]["OnFailure"] == name("backup_failed")
+    s = unit(name(""))["Service"]
+    assert s["ExecStart"].endswith("-m ontagio alert-operator %i") and s["User"] == "ontagio" and s["ReadWritePaths"] == "/var/lib/ontagio"
+    used = {w for f in [*SCRIPTS, *UNITS] for w in re.findall(r"ontagio-alert@(\w+)\.service", f.read_text())}
+    assert used == set(OPERATOR)
+    m = machine.installed()
+    assert (m.root / "etc/systemd/system" / name("")).is_file()
+    m.touch("mute")
+    stub = m.root / "fakes/systemctl"
+    stub.write_text(stub.read_text().replace('case "$1" in', 'case "$*" in *alert@*) exit 1 ;; esac\ncase "$1" in', 1))
+    for _ in range(5):
+        m.run("health.sh")
+    order = [m.calls().index(x) for x in (name("console_restarted"), "restart ontagio")]            # the message failed, the restart did not
+    assert order == sorted(order)
+
+
 @pytest.mark.skipif(not shutil.which("systemd-analyze"), reason="no systemd-analyze")
 def test_units_with_systemd(tmp_path):
     """Only reads the files; the paths of the server are replaced by a program that exists here."""

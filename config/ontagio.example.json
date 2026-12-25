@@ -1,5 +1,9 @@
 {
   "_help": "Copy to ontagio.local.json, then: chmod 600 config/ontagio.local.json. Lines with _ are comments. Empty means off.",
   "base_url": "",
-  "timezone": "Europe/Madrid"
+  "timezone": "Europe/Madrid",
+  "_mail": "docs/alerts.md. security: starttls (port 587) or tls (port 465). Without host, messages are only saved as files.",
+  "mail": {"host": "", "port": 587, "security": "starttls", "user": "", "password": "", "from": ""},
+  "_alerts": "telegram_token: one bot for this installation. operator_email: who hears when a backup fails.",
+  "alerts": {"telegram_token": "", "operator_email": ""}
 }

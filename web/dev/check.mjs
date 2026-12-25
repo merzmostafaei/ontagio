@@ -119,7 +119,13 @@ async function cases(browser) {
   await p.click('[data-act=close]');
   await p.click('[data-sec=dispositivos]'); await until('my devices', async () => (await p.textContent('#content')).includes('Chrome'));
   await p.screenshot({path: join(shots, 'devices.png')});
-  await p.click('[data-sec=ajustes]'); await p.click('[data-acct=totp-start]'); await p.fill('#acPw', pw); await p.click('#acctForm button.btn'); await p.waitForSelector('#dlg img');
+  await p.click('[data-sec=ajustes]'); await p.selectOption('#alMail', '1'); await p.selectOption('#alMin', 'medium');
+  await until('a choice not saved yet survives a refresh', async () => { await p.waitForResponse(r => r.url().endsWith('/api/state')); await p.waitForTimeout(200); return await p.inputValue('#alMin') === 'medium'; });
+  await p.click('#alertForm button.btn:not([type=button])'); await until('alerts are switched on', async () => (await p.textContent('#toast')).includes('Guardado'));
+  await p.click('[data-alert=test]'); await until('a test alert arrives in the invented mailbox', async () => (await mails()).includes('Mensaje de prueba') && (await p.textContent('#alerts')).includes('enviado'), 15000);
+  check('no Telegram without a bot', (await p.textContent('#alerts')).includes('aún no tiene bot'));
+  await p.locator('#alerts').screenshot({path: join(shots, 'alerts.png')});
+  await p.click('[data-acct=totp-start]'); await p.fill('#acPw', pw); await p.click('#acctForm button.btn'); await p.waitForSelector('#dlg img');
   check('the QR picture loads', await p.evaluate(() => document.querySelector('#dlg img').naturalWidth > 100));
   await p.screenshot({path: join(shots, 'totp.png')});
   await p.fill('#acCode', totp(await p.textContent('#secret'))); await p.fill('#acPw', pw); await p.click('#acctForm button.btn'); await p.waitForSelector('#recovery');
