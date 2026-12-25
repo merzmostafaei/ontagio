@@ -175,8 +175,8 @@ def make_app(ctx, *, secure_cookie=False, retention_days=30, background=True):
             if not (await con.execute("UPDATE agents SET revoked=now() WHERE id=%s AND org_id=%s AND revoked IS NULL", (n, u["org_id"]))).rowcount:
                 raise LookupError
             await audit(con, u["org_id"], u["id"], "agent.revoke", f"agent:{n}")
-            t = await one(con, "SELECT id,number FROM tickets WHERE org_id=%s AND dedupe=%s AND stage<>'closed'", (u["org_id"], f"agent_silent:{n}:agent"))
-            if t:
+            t = await one(con, "SELECT id,number FROM tickets WHERE org_id=%s AND dedupe=%s AND stage<>'closed' AND verdict=''", (u["org_id"], f"agent_silent:{n}:agent"))
+            if t:               # one that is marked as breach or risk stays open: removing an agent says nothing about that
                 await rules.close(con, u["org_id"], t["id"], t["number"], u["id"], "resolved")
         return answer({})
 

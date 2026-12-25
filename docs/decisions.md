@@ -394,3 +394,10 @@ Lock 7011 (payments of one company) is taken after a person's row and never toge
 Known limits: a deactivated company keeps its subscription; at a real provider it would go on paying. The mock does not renew it. In `test` mode a
 renewal happens by itself every month. A backup from before a payment does not know that payment.
 The payment history shows what each message means today, with all the others ("came late" only while the newer message that made it so still counts itself); when a late one changes what a payment counts for, the activity log gets a line.
+
+## S12f: decisions of people, floods at the entrance, reopening a case
+
+| # | Decision | Why | Where to change it |
+|---|---|---|---|
+| S12f.1 | **What a person decided stays.** A ticket marked as breach or risk is never closed or changed by the rules, the AI or by removing the agent; it stays open until a person of the company closes it, and no second ticket is opened for the same thing meanwhile. A ticket "agent silent" that somebody raised to L3 stays open too, as "service down" already did | One message of the agent closed a ticket with an open breach case and wrote "recovered" over "breach" | `tick()` in `rules.py`, `revoke` in `app.py`, `finish()` in `triage.py` |
+| S12f.2 | The database refuses it too: in the console's role only a transaction that names an active, deciding person of the company (`app.user_id`, set by `db.acting()`) may replace "breach" or "risk", or close such a ticket | A mistake in the program must not be enough | `decided_by_a_person()` in `0014_decisions.sql` |

@@ -268,7 +268,7 @@ class Triage:
                               ("answered" if given else "failed", error, cost, g.get("recommendation"), g.get("confidence"), g.get("reason"), org, job["id"]))
             if g.get("recommendation") in RAISE:
                 stage, below = RAISE[g["recommendation"]]
-                t = await one(con, "UPDATE tickets SET stage=%s WHERE org_id=%s AND id=%s AND stage=ANY(%s) RETURNING number", (stage, org, job["ticket"], below))
+                t = await one(con, "UPDATE tickets SET stage=%s WHERE org_id=%s AND id=%s AND verdict='' AND stage=ANY(%s) RETURNING number", (stage, org, job["ticket"], below))
                 if t:
                     await audit(con, org, "ai", "ticket.escalate", f"ticket:{t['number']}", stage=stage, simulated=self.demo)
                     mark(con)

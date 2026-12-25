@@ -149,6 +149,7 @@ class DB:
                 raise Refused("signed_out", 401)
             if u["role"] not in roles:
                 raise Refused("not_allowed", 403)
+            await con.execute("SELECT set_config('app.user_id',%s,true)", (str(int(user["id"])),))         # the database asks for it: 0014_decisions.sql
             yield con
 
     def door(self):

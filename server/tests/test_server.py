@@ -5,6 +5,7 @@ import time
 
 import pytest
 from aiohttp.test_utils import TestClient, TestServer
+from psycopg.errors import RaiseException
 
 from ontagio import auth, config, keys, mail, rules, signin
 from ontagio.__main__ import add_user
@@ -257,6 +258,65 @@ async def test_silent_agent_and_old_data(env):
     con.execute("UPDATE events SET ts=ts-interval '31 days'")
     await tick(c.server.app[CTX], 30)
     assert (await state(c))["events"] == []
+
+
+@pytest.mark.parametrize("mark", ["breach", "risk", "escalate"])
+@pytest.mark.parametrize("what", ["agent back", "quiet", "agent removed", "service back"])
+async def test_a_decision_of_a_person_stays(env, what, mark):
+    """Whatever the rules see, and also when the agent is removed: what a person marked is neither closed nor changed, and no second ticket is opened for it."""
+    con, client = env
+    c = await client("a@one.test")
+    a, ctx = await new_agent(c), c.server.app[CTX]
+    await send(c, a["token"], {"quiet": [ev(i, "service.error", ip="") for i in range(5)], "service back": [ev(1, "service.down", ip="")]}.get(what, []))
+    if what.startswith("agent"):
+        con.execute("UPDATE agents SET last_seen=last_seen-interval '999 seconds'")
+        await tick(ctx)
+    assert (await c.post("/api/tickets/1", json={"action": mark, "aware_at": time.time() - 60}, headers=H)).status == 200
+    look = "SELECT number,stage,verdict,closed_at FROM tickets"
+    before = con.execute(look).fetchall()
+    assert len(before) == 1 and before[0][2] == ("" if mark == "escalate" else mark)
+    for _ in range(3):
+        await tick(ctx)
+    assert con.execute(look).fetchall() == before
+    if what == "quiet":
+        con.execute("UPDATE tickets SET last_ts=last_ts-interval '25 hours'")
+    elif what == "agent removed":
+        assert (await c.post(f"/api/agents/{a['id']}/revoke", json={}, headers=H)).status == 200
+    else:
+        await send(c, a["token"], [ev(9, "service.up", ip="")] if what == "service back" else [])
+    await tick(ctx)
+    after = con.execute(look).fetchall()
+    if (what, mark) == ("agent removed", "escalate"):           # a person removed it, and nobody had decided anything about the ticket
+        assert after[0][1:3] == ("closed", "resolved")
+    else:
+        assert after == before
+        assert con.execute("SELECT count(*) FROM audit WHERE action='ticket.close'").fetchone()[0] == 0
+    if mark == "breach":
+        assert (await state(c))["incidents"][0]["status"] == "open"
+
+
+async def test_the_database_keeps_the_decision_of_a_person(env, db):
+    """0014_decisions.sql: even a mistake in the program cannot do it."""
+    con, client = env
+    c = await client("a@one.test")
+    a = await new_agent(c)
+    await send(c, a["token"], [ev(1, "service.down", ip="", service="lab")])
+    await add_user(db, "one", "v@one.test", "v", PW, "viewer")
+    marta, viewer, two = (con.execute("SELECT id FROM users WHERE email=%s", (e,)).fetchone()[0] for e in ("a@one.test", "v@one.test", "b@two.test"))
+    for verdict in ("breach", "risk"):
+        con.execute("UPDATE tickets SET verdict=%s,stage='L3'", (verdict,))
+        for change in ("verdict='resolved'", "verdict=''", "stage='closed'", "stage='closed',verdict='recovered'"):
+            for who in ("", viewer, two, 999999):
+                with pytest.raises(RaiseException, match="only a person of the company"):
+                    async with db.tenant(1) as x:
+                        await x.execute("SELECT set_config('app.user_id',%s,true)", (str(who),))
+                        await x.execute(f"UPDATE tickets SET {change}")
+        async with db.tenant(1) as x:
+            await x.execute("UPDATE tickets SET count=count+1")             # news about it are still counted
+    async with db.acting({"id": marta, "org_id": 1}) as x:
+        await x.execute("UPDATE tickets SET stage='closed',verdict='resolved'")
+    async with db.tenant(1) as x:           # the name does not stay on the connection
+        assert (await (await x.execute("SELECT current_setting('app.user_id',true) AS u")).fetchone())["u"] in (None, "")
 
 
 async def test_service_down_closes_when_it_returns(env):
