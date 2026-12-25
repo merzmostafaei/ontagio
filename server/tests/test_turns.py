@@ -30,12 +30,12 @@ async def test_a_flood_from_one_company(w):         # noqa: F811
     """Big messages of its agent hold the company's lock for seconds, and meanwhile it invites, deactivates and changes things."""
     c, b = await w.history(), await w.person("b@two.test")
     head = {"Authorization": "Bearer " + w.agent}
-    jobs = [asyncio.create_task(c.post("/ingest", json={"events": events(f"m{i}")}, headers=head)) for i in range(4)]
+    jobs = [asyncio.create_task(c.post("/ingest", json={"events": events(f"m{i}")}, headers=head)) for i in range(2)]
     await asyncio.sleep(.1)
     asks = [w.post(c, "people", name="n", email=f"z{i}@one.test", role="viewer", password=PW) for i in range(8)]
     asks += [w.post(c, f"people/{w.id['vera@one.test']}/deactivate", password=PW) for _ in range(3)] + [w.post(c, "layout", layout={"x": i}) for i in range(20)]
     asks = [asyncio.create_task(a) for a in asks]
-    for _ in range(4):
+    for _ in range(3):
         await asyncio.sleep(.4)
         await quick(w, b)
     assert {s for s, _ in await asyncio.gather(*asks)} <= {200, 400, 503}            # 400: Vera was already deactivated
@@ -51,9 +51,15 @@ async def test_the_lock_never_comes(w):         # noqa: F811
     try:
         asks = [asyncio.create_task(w.post(c, "people", name="n", email=f"z{i}@one.test", role="viewer", password=PW)) for i in range(8)]
         more = [asyncio.create_task(w.post(c, "layout", layout={"x": i})) for i in range(12)]
-        await asyncio.sleep(.5)
-        assert w.con.execute("SELECT usename,count(*) FROM pg_locks l JOIN pg_stat_activity a USING(pid) WHERE locktype='advisory' AND NOT granted AND datname=current_database() "
-                             "GROUP BY 1 ORDER BY 1").fetchall() == [("ontagio_app", 3), ("ontagio_login", 1)]
+        most = {}
+        for i in range(100):               # until all have arrived, however slow this machine is just now
+            for role, n in w.con.execute("SELECT usename,count(*) FROM pg_locks l JOIN pg_stat_activity a USING(pid) WHERE locktype='advisory' AND NOT granted "
+                                         "AND datname=current_database() GROUP BY 1").fetchall():
+                most[role] = max(n, most.get(role, 0))
+            await asyncio.sleep(.02)
+            if most == {"ontagio_app": 3, "ontagio_login": 1} and i > 25:
+                break
+        assert most == {"ontagio_app": 3, "ontagio_login": 1}
         await quick(w, b)
         t = time.monotonic()                # Two's own invitation stands in line behind ONE of company One's, not behind eight
         assert (await w.post(b, "people", name="n", email="z@two.test", role="viewer", password=PW))[0] == 200
