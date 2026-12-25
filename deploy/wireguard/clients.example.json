@@ -1,0 +1,26 @@
+{
+  "network": "10.77.0.0/24",
+  "server": {
+    "address": "10.77.0.1",
+    "listen_port": 51820,
+    "endpoint": "vpn.ontagio.example:51820",
+    "private_key_file": "keys/server.key",
+    "public_key_file": "keys/server.pub"
+  },
+  "clients": [
+    {
+      "name": "example-web-1",
+      "address": "10.77.0.11",
+      "private_key_file": "keys/example-web-1.key",
+      "public_key_file": "keys/example-web-1.pub",
+      "preshared_key_file": "keys/example-web-1.psk"
+    },
+    {
+      "name": "example-pbx-1",
+      "address": "10.77.0.12",
+      "private_key_file": "keys/example-pbx-1.key",
+      "public_key_file": "keys/example-pbx-1.pub",
+      "preshared_key_file": "keys/example-pbx-1.psk"
+    }
+  ]
+}
