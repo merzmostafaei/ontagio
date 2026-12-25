@@ -128,3 +128,88 @@ Known limit: Wazuh was not run. The mapping was checked against the official 4.1
 | 12.10 | 5 failed checks in a row restart Ontagio; skipped during deployments and backups | It must not fight an update | `LIMIT` in `health.sh` |
 | 12.11 | Caddy comes from its own package source | The worker judged Ubuntu's version too old; not looked up | `docs/deploy.md`, step 4 |
 | 12.12 | `MemoryDenyWriteExecute` is left out of the unit | PostgreSQL's JIT needs it | `ontagio.service` |
+
+## S5: AI triage
+
+Off until three things are true: `triage.enabled` in the settings file, a key (there as `triage.api_key` or in the variable `ONTAGIO_AI_KEY`),
+and a customer user of that company has switched it on. **The real API has never been called; everything was tested with an invented server.**
+
+| # | Decision | Why | To change it |
+|---|---|---|---|
+| 5.1 | Model `claude-haiku-5-5`, 0.10 USD per million tokens in and 0.50 out, checked in the Claude docs on 2026-12-25 | The cheapest current Claude model, and made for sorting | `model`, `input_price`, `output_price`, `price_checked` in group `triage`. Whole millionths of a dollar. Always change model and prices together. If the Anthropic workspace is fixed to the USA, set prices 10% higher |
+| 5.2 | A direct HTTPS call with aiohttp, no SDK | One small request; no new dependency. No redirects, no proxy variables, no second try | `Triage.call()` |
+| 5.3 | Sent: rule, severity, number of events, minutes, kind of service, part of the day (local time). The service name is mapped to a fixed list, otherwise "other" | No text from a client's server can reach the model, so nobody can give it orders | `facts()`, `SERVICES` |
+| 5.4 | The answer has only fixed words, **no free text** | Nothing to misuse, and the page shows it in both languages | `SCHEMA`, `REASONS` |
+| 5.5 | "Raise" is done at once and recorded with "AI"; "looks harmless" is only shown | More caution is allowed without a person, less is not. A raised ticket is no longer closed by the rules after 24 quiet hours: a person must close it | `RAISE` |
+| 5.6 | The database refuses, in a transaction marked `app.part = 'ai'`, everything except raising a ticket's stage | A mistake in the program must not close a ticket or touch a case. It is a guard against mistakes, not against somebody who controls the program: that would need a database role of its own | `ai_limits()` in `0005_ai_triage.sql` |
+| 5.7 | Limits per calendar month (UTC): 5 USD for the installation, 1 USD per company | Small and safe; one question costs well under 0.001 USD | `month_cap`, `org_month_cap` |
+| 5.8 | The highest possible cost is reserved before the call. It is given back only if the real use is known, or after a 4xx answer or when no connection was made | Rather count too much than too little | `reserve()`, `call()` |
+| 5.9 | One question per ticket and state, also when it failed; again at 10 times more events. Not after a person marked it as risk | Cost, and no hammering during a fault | `AGAIN` |
+| 5.10 | 3 failures in a row pause all questions for 1 minute, then 2, 4 ... up to 1 hour. A refused key or "too many requests" pauses at once. The pause is forgotten at a restart | Simple; the spending limit still holds | `FAILURES`, `PAUSE` |
+| 5.11 | Only role `customer` can switch it on or off, not `viewer` and not Ontagio's staff. If it is switched off while a question is on its way, the answer is thrown away | It is the company's own decision about its data | `switch()` |
+| 5.12 | Switching on also asks about the L1 tickets that are open at that moment; the page says so | Otherwise nothing would be seen for days | `reserve()` |
+| 5.13 | The demo invents the answer, marks it SIMULATED and never opens a connection. There too it starts switched off | It shows the real way in | `ask()` |
+
+**Open legal points, before the first real company switches it on:**
+- A data processing agreement with Anthropic must be accepted and kept.
+- International transfer: on 2026-12-25 Anthropic's own API offered storage only in the USA and processing only "global" or "USA", not EU-only. The basis for the transfer has to be checked.
+- Anthropic must be listed as a (sub)processor in Ontagio's contract and privacy texts, and customers told before.
+- How long Anthropic keeps requests must be checked and written into the explanation on the settings page.
+- Whether these facts are personal data at all: they name nobody, but together with a company and a time they might. We treat them as if they were.
+
+Known limits: how good the suggestions are is unknown. Only `service_errors` and `disk_high` open L1 tickets today, so the AI sees only those.
+
+## S6: MCP server for the customer's AI
+
+What it shows, the limits and how to connect: `docs/mcp.md`.
+
+| # | Decision | Why | To change it |
+|---|---|---|---|
+| 6.1 | Speaks revision 2026-07-28 and also 2025-11-25 and 2025-06-18. Not 2025-03-26 | The current revision removed `initialize`, `ping` and sessions, but many programs still use the older ones. 2025-03-26 would need batches | `MODERN`, `LEGACY` in `mcp.py` |
+| 6.2 | A key made in the console, not OAuth | OAuth needs an authorization server of our own. The price: programs that accept only OAuth cannot connect | `owner()` |
+| 6.3 | A key is tied to the person who made it. Every place that calls `signin.forget` ends it: new password, new e-mail, app switched on, off or reset | Whoever cleans up an account expects that nothing old still works | the last line of `forget()` |
+| 6.4 | A `viewer` can neither make nor revoke keys | Sending company data to an outside AI is a decision, not a look | `may_decide()` |
+| 6.5 | Left out: e-mails, names of people, IP addresses, the DPO contact, the company's name, the sign-in log, who did each step, and all text typed into a case. Only which fields are filled in | The data goes to another company (the AI's). An AI needs none of it to say what is urgent | `_ticket()`, `_case()` |
+| 6.6 | Names of agents, services and processes do leave: 60 characters, no invisible characters, and anything that looks like an e-mail, an IP address or an Ontagio key becomes `[hidden]` | Without them a ticket cannot be understood. An attacker may choose some of them, so they could carry instructions to the AI | `outside()` |
+| 6.7 | Tools run in a READ ONLY transaction, 5 s at most | A mistake in a tool cannot write; PostgreSQL refuses | `call()` |
+| 6.8 | Calls have their own append-only table, `mcp_calls`, not `audit`. Making and revoking a key is in `audit` | An AI makes many calls; they would push what people did off the activity log | `0006_mcp.sql` |
+| 6.9 | The call is recorded before the answer leaves; without a record there is no answer. Arguments are not recorded | The record must be complete, and an argument could hold personal data | `call()`, `record()` |
+| 6.10 | 60 requests per key and minute; 20 refused keys per address and minute, then that address waits up to a minute, also with a good key | The wait is short because several customers can share the address of one AI provider | `per_minute` in the settings, `WRONG` |
+| 6.11 | Requests with an `Origin` other than Ontagio's own address get 403 | The specification asks for it (DNS rebinding) | `mcp.origins` in the settings |
+
+Known limits: the counters live in memory and start again with the program. `mcp_calls` is never pruned: one key in constant use at the
+limit writes 86,400 rows a day. The filter in 6.6 knows shapes, not people: a server called `laptop-marta` is sent as it is.
+
+## S9: response console (dry-run only)
+
+| # | Decision | Why | To change it |
+|---|---|---|---|
+| 9.1 | Nothing is ever carried out. There is no state "executed" in the database, and the agent has no way to receive an order | Order of the owner; see the list below | not by a setting |
+| 9.2 | Five fixed actions: block an address, end a user's sessions, restart a service, isolate a server, rotate a key. No free command | Free text cannot be checked | `CATALOGUE` in `response.py` and the CHECK in migration 0009 |
+| 9.3 | Only role `customer` asks and approves. A viewer only looks; staff accounts cannot act for a company | Staff access is S10 and needs its own rules | `MAY` |
+| 9.4 | With more than one such active account, another person must approve. With one, the same person may, and it is marked. Taking back one's own request is always allowed | Four eyes where there are four | `check()` |
+| 9.5 | Approving and refusing both need the password, and the app code if it is on | One separate step for every decision | `decision()` |
+| 9.6 | An approval names the hash of the request. The preview is also built again: if the server, its services or its SSH port changed, a new request is needed | The person approves what they read, not something else | `fingerprint()`, `check()` |
+| 9.7 | A request lives 30 minutes; at most 20 wait at once per company | Old requests describe an old situation | `response.minutes` in the settings, `MAX_WAITING` |
+| 9.8 | Refused for blocking: loopback, private and VPN networks, Ontagio's own address, the address the person is using now, anything that is not one public address | Each would lock somebody out | `clean()` |
+| 9.9 | Ontagio's own name is not looked up (that is a network call). **On a real server fill in `response.own_addresses`**; until then the preview tells the person to check | Without it Ontagio does not know its address | settings file |
+| 9.10 | A service whose reported name has unusual characters is refused, not quoted | A name is chosen on the client's server and could be hostile | `_SERVICE` |
+| 9.11 | Names never appear in the commands, only checked parameters; every word is quoted | A copied line must not become another command | `_cmd()`, `_printable()` |
+| 9.12 | Isolation starts with a command that undoes it after 15 minutes, and keeps SSH from one address | A mistake must not lock the owner out | `preview()` |
+| 9.13 | The audit has only the kind of action, not the address or account; those are in `responses`. An account name of the client's server can be personal data, and it stays there | Records hold numbers of persons, not names | `_note()` |
+
+Known limits: the manual commands were checked as text only, never run on a server; they expect a Linux with systemd and nftables.
+A wrong password is counted in memory (like the rest of the sign-in), so a restart of Ontagio forgets the count.
+
+### Before anything may really be executed
+
+None of this exists. All of it is needed, and it is a new project with its own review:
+
+1. **Signed commands.** Each order signed with a key that is not on the web server, for one agent, with a number used once and a short life. The agent checks it itself.
+2. **A list on the agent.** The owner of the server writes there which actions, services and addresses are allowed; empty by default. The agent takes an action name and parameters, never a command line, and checks everything again.
+3. **Least rights.** A small separate helper with only the rights of those actions. Today's agent only reads and stays that way.
+4. **Separate approval.** Always a second person, for each action, shown the exact text; no approval by an AI, a rule or Ontagio's staff alone. An emergency stop for the company.
+5. **Way back.** Every action with an automatic undo and a time limit, a check of the result, and a report that is honest about "unknown".
+6. **Records** of the order, the approval, the result and the undo, also kept on the client's server.
+7. **Legal and contract basis.** A contract that names the actions, who is liable for an outage, and support hours; the data processing agreement (GDPR Art. 28) and the security measures (Art. 32) extended; insurance; for financial clients the DORA duties. A lawyer has to look at it.
+8. **Tests** on throw-away servers and an outside security review of the whole path.

@@ -313,6 +313,7 @@ function ticketDialog(n) {
   const local = new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 16);
   dialog(`Ticket #${n} · ${w(RULE, t.rule)}`, findings(t) + frow(L('Nivel', 'Level'), t.stage === 'closed' ? `${L('cerrado por', 'closed by')} ${who(t.closed_by)} · ${date(t.closed_at)}` : t.stage) +
     (t.incident ? `<button class="btn sm" data-case="${t.incident}" style="margin-top:10px">${L('Ver caso', 'See case')} #${t.incident}</button>` : '') +
+    PARTS.map(p => p.ticket?.(t) || '').join('') +
     (t.stage === 'closed' ? '' : `<div class="row" style="margin-top:14px">${b('resolved', L('Cerrar: resuelto', 'Close: resolved'))}${b('false_positive', L('Cerrar: falso positivo', 'Close: false positive'))}${t.stage !== 'L3' ? b('escalate', L('Subir a L3', 'Move to L3')) : ''}${t.verdict ? '' : b('risk', L('Marcar como riesgo', 'Mark as risk'))}</div>
     ${t.incident ? '' : `<div class="note amber" style="margin-top:14px"><b>${L('¿Hay datos personales afectados?', 'Are personal data affected?')}</b><p style="margin:6px 0">${L('Abre un caso de brecha. El plazo de 72 h cuenta desde el momento en que tu empresa lo supo.', 'Open a breach case. The 72 h count from the moment your company knew about it.')}</p>
       <div class="field"><label for="aware">${L('¿Cuándo lo supisteis? (hora de este equipo)', 'When did you know? (time on this computer)')}</label><input type="datetime-local" id="aware" value="${local}" max="${local}"></div>${b('breach', L('Abrir caso de brecha', 'Open breach case'), '')}</div>`}`));
