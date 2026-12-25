@@ -329,6 +329,58 @@ async def test_service_down_closes_when_it_returns(env):
     assert (await state(c))["tickets"][0]["stage"] == "closed"
 
 
+async def test_unknown_tokens_do_not_reach_the_database(env, monkeypatch):
+    """Invented sessions and keys: a few a minute are looked up. Those who are in, also behind the same address, notice nothing."""
+    con, client = env
+    c, nobody = await client("a@one.test"), await client()
+    app, a = c.server.app, await new_agent(c)
+    db, asked, real = app[CTX].db, [], app[CTX].db.door
+    monkeypatch.setattr(db, "door", lambda: asked.append(1) or real())
+
+    async def body():
+        yield b"{"
+        await asyncio.sleep(30)
+    async with asyncio.timeout(5):          # no cookie, or an invented one: the answer does not wait for the body
+        assert (await nobody.post("/api/layout", data=body(), headers=H)).status == 401 and not asked
+        assert (await nobody.post("/api/layout", data=body(), headers=H | {"Cookie": "ontagio_session=invented"})).status == 401 and len(asked) == 1
+    for path, headers in (("/api/state", lambda i: {"Cookie": f"ontagio_session=x{i}"}), ("/ingest", lambda i: {"Authorization": f"Bearer ont_x{i}"})):
+        asked.clear()
+        got = await asyncio.gather(*((nobody.get if path == "/api/state" else nobody.post)(path, headers=headers(i)) for i in range(100)))
+        assert {r.status for r in got} == {401, 429} and 55 < len(asked) <= 60
+        assert (await c.get("/api/state")).status == 200 and (await send(c, a["token"], [])).status == 200           # they come from the same address
+    assert (await sign_in(await client(), app[CTX].door, "b@two.test")).status == 200           # and somebody can still come in
+    b = await new_agent(c, "second")
+    assert (await send(c, b["token"], [])).status == 200                # a new key works at once
+    await c.post(f"/api/agents/{b['id']}/revoke", json={}, headers=H)
+    assert (await send(c, b["token"], [])).status == 401
+    asked.clear()
+    assert (await send(c, b["token"], [])).status == 401 and not asked           # ended is ended
+
+
+async def test_health_is_cheap_and_true(env, monkeypatch):
+    con, client = env
+    c = await client()
+    db, asked = c.server.app[CTX].db, []
+    real = db.door
+
+    def door():
+        asked.append(1)
+        return real()
+    monkeypatch.setattr(db, "door", door)
+    assert {r.status for r in await asyncio.gather(*(c.get("/healthz") for _ in range(50)))} == {200} and len(asked) == 1
+    db.pulse_at -= 2
+    assert (await c.get("/healthz")).status == 200 and len(asked) == 2
+
+    def broken():
+        raise OSError("no database")
+    monkeypatch.setattr(db, "door", broken)
+    db.pulse_at -= 2
+    assert {(await c.get("/healthz")).status for _ in range(2)} == {500}
+    monkeypatch.setattr(db, "door", door)
+    db.pulse_at -= 2
+    assert (await c.get("/healthz")).status == 200
+
+
 async def test_page_and_demo(env):
     _, client = env
     c = await client("a@one.test")
