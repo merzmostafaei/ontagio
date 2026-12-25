@@ -714,6 +714,17 @@ async def test_a_wait_has_an_end(w, monkeypatch):
     assert (await w.post(c, "companies/1/tickets/1", action="escalate"))[0] == 200
 
 
+async def test_without_the_right_there_is_no_wait(w):
+    """Somebody without an assignment learns nothing from a busy company, not even that it is busy, and takes nobody's place."""
+    c, admin, op = await w.at_work(L1), await w.at_work(ADMIN), await w.at_work(OP)
+    async with w.db.door() as con:
+        await lock_org(con, 2)
+        began = time.monotonic()
+        rs = await asyncio.gather(*(w.post(x, f"companies/{n}/tickets/1", action="escalate") for x in (c, admin) for n in (2, 999) for _ in range(4)))
+        assert rs == [(404, {"error": "not_found"})] * 16 and time.monotonic() - began < 1.5 and not w.inner.changing.used
+        assert (await w.post(op, "companies/1/tickets/1", action="escalate"))[0] == 200
+
+
 async def test_guessing_a_colleagues_codes_raises_a_ticket(w):
     """The only thing for which the staff app uses the console's role."""
     w.code(OP)
