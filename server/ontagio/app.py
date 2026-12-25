@@ -208,8 +208,7 @@ def make_app(ctx, *, secure_cookie=False, retention_days=30, background=True):
         if not agent:
             return answer({"error": "unknown_agent"}, status=401)
         raw = await request.read()
-        async with db.tenant(agent["org_id"]) as con:
-            return answer(await ingest.handle(con, agent, raw))
+        return answer(await ingest.take(db, agent, raw))
 
     @routes.get("/healthz")
     async def health(request):

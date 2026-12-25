@@ -5,7 +5,7 @@ tickets, cases, approvals and logs stay as they were. Erasing then empties the n
 
 For the staff app and the local commands: deactivate_user, erase_user and deactivate_org. Each needs
 - a transaction of the sign-in role in which nothing but the company has been locked yet. In a server that is `db.company_door(org)`
-  or `door.work(company=org)`, never plain `door()`; both may answer Refused("busy", 503). org_of() gives the company of a user
+  or `door.work(company=org)`, for a deactivation with ending=True, never plain `door()`; both may answer Refused("busy", 503). org_of() gives the company of a user
   number, in a short transaction of its own before. A local command has its own connections and may wait longer: `db.door()`;
 - `who`: "local" for a command on the server, or the number of the person who does it. They check themselves what that person may
   do; the caller has already asked for password and app code, in a transaction of its own that has ended (confirmed()).
@@ -268,7 +268,7 @@ def setup(app, ctx):
     async def deactivate(request):
         me, n = customer(request), int(request.match_info["n"])
         await confirmed(door, me, await body_of(request), request[IP])
-        async with door.work(company=me["org_id"]) as con:
+        async with door.work(company=me["org_id"], ending=True) as con:
             await deactivate_user(con, door.keys, n, me["id"])
         return answer({})
 

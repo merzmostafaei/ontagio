@@ -8,11 +8,12 @@ from datetime import datetime, timezone
 from psycopg.types.json import Jsonb
 
 from . import rules
-from .db import lock_org, now
+from .db import lock_org, now, one
 from .errors import Refused
 
 MAX_BODY = 512 * 1024
 MAX_EVENTS = 500
+PART = 100              # events in one transaction: nobody waits longer than that for the company's lock
 _UID = re.compile(r"[A-Za-z0-9_.:-]{8,80}")
 
 
@@ -84,7 +85,38 @@ def _place(p):
     return {"label": _text(p["label"], 40), "lat": _num(p["lat"], -90, 90), "lon": _num(p["lon"], -180, 180)}
 
 
-async def handle(con, agent, body):
+async def take(db, agent, body):
+    """One message at a time per company, stored in parts. Between two parts others get the company's lock, and each part looks again
+    whether the agent may still send. If a message ends in the middle (revoked, or busy), the parts before stay: sent again, their events
+    are known by their uid and count for no ticket a second time, and the rest is stored as if nothing had happened."""
+    msg, good, refused, snap = read(body)
+    org, stored, version = agent["org_id"], 0, _text(msg.get("version", ""), 20)
+    async with db.messages.take(org):
+        for i in range(0, len(good) or 1, PART):            # at least once: a message without events is a sign of life
+            async with db.tenant(org) as con:
+                await lock_org(con, org)
+                if not await one(con, "UPDATE agents SET last_seen=%s,version=%s,snapshot=COALESCE(%s,snapshot) WHERE org_id=%s AND id=%s AND revoked IS NULL "
+                                 "AND EXISTS(SELECT 1 FROM orgs WHERE id=%s AND deactivated_at IS NULL) RETURNING id",
+                                 (now(), version, Jsonb(snap) if snap is not None and not i else None, org, agent["id"], org)):
+                    raise Refused("unknown_agent", 401)
+                stored += await _store(con, agent, good[i:i + PART])
+    return {"stored": stored, "duplicates": len(good) - stored, "refused": refused}
+
+
+async def _store(con, agent, events):
+    org, stored = agent["org_id"], 0
+    for e in events:
+        cur = await con.execute("INSERT INTO events(org_id,agent_id,uid,ts,kind,service,src_ip,suspicious,data) VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s) "
+                                "ON CONFLICT (org_id,agent_id,uid) DO NOTHING",
+                                (org, agent["id"], e["uid"], e["ts"], e["kind"], e["service"], e["src_ip"], rules.KINDS[e["kind"]], Jsonb(e["data"])))
+        if cur.rowcount:
+            stored += 1
+            await rules.on_event(con, org, agent["id"], e)
+    return stored
+
+
+def read(body):
+    """(message, events in the order of their times, how many were refused, snapshot or None)"""
     try:
         msg = json.loads(body)
         if not isinstance(msg, dict):
@@ -95,24 +127,10 @@ async def handle(con, agent, body):
         snap = clean_snapshot(msg["snapshot"]) if "snapshot" in msg else None
     except (KeyError, TypeError, AttributeError, RecursionError, ValueError) as exc:
         raise Bad(str(exc) or "bad message") from None
-    good, refused, org = [], 0, agent["org_id"]
+    good, refused = [], 0
     for e in events:
         try:
             good.append(clean_event(e, time.time()))
         except (ValueError, TypeError):
             refused += 1
-    good.sort(key=lambda e: e["ts"])
-    stored = 0
-    await lock_org(con, org)
-    if not (await con.execute("UPDATE agents SET last_seen=%s,version=%s WHERE org_id=%s AND id=%s AND revoked IS NULL", (now(), _text(msg.get("version", ""), 20), org, agent["id"]))).rowcount:
-        raise Refused("unknown_agent", 401)         # revoked while the message was still arriving
-    if snap is not None:
-        await con.execute("UPDATE agents SET snapshot=%s WHERE org_id=%s AND id=%s", (Jsonb(snap), org, agent["id"]))
-    for e in good:
-        cur = await con.execute("INSERT INTO events(org_id,agent_id,uid,ts,kind,service,src_ip,suspicious,data) VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s) "
-                                "ON CONFLICT (org_id,agent_id,uid) DO NOTHING",
-                                (org, agent["id"], e["uid"], e["ts"], e["kind"], e["service"], e["src_ip"], rules.KINDS[e["kind"]], Jsonb(e["data"])))
-        if cur.rowcount:
-            stored += 1
-            await rules.on_event(con, org, agent["id"], e)
-    return {"stored": stored, "duplicates": len(good) - stored, "refused": refused}
+    return msg, sorted(good, key=lambda e: e["ts"]), refused, snap

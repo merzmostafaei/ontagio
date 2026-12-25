@@ -4,13 +4,14 @@ import time
 
 import pytest
 
-from ontagio import people
+from ontagio import ingest, people
 from ontagio.app import tick
 from ontagio.db import Turns
 from ontagio.errors import Refused
 from test_people import MARTA, Crew, w          # noqa: F401
-from test_signin import PW
+from test_signin import PW, app_code
 
+SECRET = "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ"
 LOCK = "SELECT pg_advisory_lock(7002,%s)"
 FREE = "SELECT pg_advisory_unlock(7002,%s)"
 
@@ -40,6 +41,90 @@ async def test_a_flood_from_one_company(w):         # noqa: F811
         await quick(w, b)
     assert {s for s, _ in await asyncio.gather(*asks)} <= {200, 400, 503}            # 400: Vera was already deactivated
     assert {r.status for r in await asyncio.gather(*jobs)} <= {200, 503}
+
+
+async def flood(c, token, tag, stop, seen):
+    """One of several programs that send big messages without a pause."""
+    i = 0
+    while not stop.is_set():
+        i += 1
+        r = await c.post("/ingest", json={"events": events(f"{tag}x{i:03d}")}, headers={"Authorization": "Bearer " + token})
+        seen.append(r.status)
+        await asyncio.sleep(.02)
+
+
+@pytest.mark.parametrize("program", ["console", "staff"])
+async def test_who_floods_can_be_deactivated(w, program):           # noqa: F811
+    """Ana made an agent key, keeps four big messages running and sends invitations; she is deactivated at the first try."""
+    marta, ana, two = await w.person(MARTA), await w.person("ana@one.test"), await w.person("b@two.test")
+    n = w.id["ana@one.test"]
+    if program == "staff":
+        w.con.execute("UPDATE users SET totp=%s,totp_step=0 WHERE email='s@staff.test'", (w.keys.seal(SECRET, w.id["s@staff.test"]),))
+        admin = await w.staff_browser()
+        await w.start(admin, "s@staff.test")
+        assert (await w.post(admin, "login/verify", code=app_code(SECRET)))[1] == {"signed_in": True}
+        w.con.execute("UPDATE users SET totp_step=0 WHERE email='s@staff.test'")
+    token = (await w.post(ana, "agents", name="mine", platform="x"))[1]["token"]
+    stop, seen = asyncio.Event(), []
+    jobs = [asyncio.create_task(flood(ana, token, f"flood{k}", stop, seen)) for k in range(4)]
+    jobs += [asyncio.create_task(w.post(ana, "people", name="n", email=f"z{i}@one.test", role="viewer", password=PW)) for i in range(12)]
+    try:
+        await asyncio.sleep(1)
+        t = time.monotonic()
+        if program == "staff":
+            r = await w.post(admin, f"admin/users/{n}/deactivate", password=PW, code=app_code(SECRET), typed=f"deactivate user {n}")
+        else:
+            r = await w.post(marta, f"people/{n}/deactivate", password=PW)
+        assert r[0] == 200 and time.monotonic() - t < 8, (r, time.monotonic() - t)
+        await quick(w, two)
+        assert not await w.inside(ana)
+        if program == "console":
+            t = time.monotonic()
+            assert (await w.post(marta, "agents/1/revoke"))[0] == 200 and time.monotonic() - t < 4
+            assert (await ana.post("/ingest", json={"events": []}, headers={"Authorization": "Bearer " + token})).status == 401
+    finally:
+        stop.set()
+        await asyncio.gather(*jobs)
+    assert set(seen) <= {200, 401, 503} and not w.db.messages.used
+
+
+async def test_a_message_cut_in_the_middle(w, monkeypatch):         # noqa: F811
+    """The agent is revoked, or the company is busy, between two parts. What was stored stays, and sending all of it again counts nothing twice."""
+    c = await w.person(MARTA)
+    token = (await w.post(c, "agents", name="a", platform="x"))[1]["token"]
+    now, head = time.time(), {"Authorization": "Bearer " + token}
+    body = {"events": [{"uid": f"message-{i:04d}", "kind": "ssh.failed", "service": "ssh", "ts": now - 400 + i, "src_ip": "203.0.113.9", "data": {}} for i in range(250)], "version": "7", "snapshot": {"host": "h"}}
+    real, parts = ingest._store, []
+
+    async def store(con, *a):
+        parts.append(1)
+        if len(parts) == 3:
+            raise Refused("busy", 503)
+        return await real(con, *a)
+    monkeypatch.setattr(ingest, "_store", store)
+    r = await c.post("/ingest", json=body, headers=head)
+    assert (r.status, await r.json()) == (503, {"error": "busy"}) and w.n("events") == 200
+    ticket = "SELECT number,count,first_ts,last_ts,data->>'src_ip' FROM tickets"
+    assert [x[1] for x in w.con.execute(ticket).fetchall()] == [200]
+    monkeypatch.setattr(ingest, "_store", real)
+    r = await c.post("/ingest", json=body, headers=head)
+    assert await r.json() == {"stored": 50, "duplicates": 200, "refused": 0}
+    assert await (await c.post("/ingest", json=body, headers=head)).json() == {"stored": 0, "duplicates": 250, "refused": 0}
+    whole = w.con.execute(ticket).fetchall()
+    assert [x[1] for x in whole] == [250]                    # as with one message in one piece
+    assert w.con.execute("SELECT version,snapshot->>'host',last_seen IS NOT NULL FROM agents").fetchone() == ("7", "h", True)
+    # now the revocation comes between the first part and the second
+    async def revoked(con, *a):
+        n = await real(con, *a)
+        cut.append(asyncio.create_task(w.post(c, "agents/1/revoke")))
+        await asyncio.sleep(.3)             # it stands in line for the lock that this part holds
+        return n
+    cut = []
+    monkeypatch.setattr(ingest, "_store", revoked)
+    body["events"] = events("again", 300)
+    r = await c.post("/ingest", json=body, headers=head)
+    assert (r.status, await r.json()) == (401, {"error": "unknown_agent"}) and len(cut) == 1 and (await cut[0])[0] == 200
+    assert w.n("events") == 350 and not w.db.messages.used
 
 
 async def test_the_lock_never_comes(w):         # noqa: F811

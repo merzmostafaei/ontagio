@@ -251,14 +251,14 @@ def make_app(ctx, *, secure_cookie=False, letters=None):
         if not o:
             raise LookupError
         me, typed = await proven(request, people.deactivate_sentence(o["slug"]))
-        async with door.work(company=number(request)) as con:
+        async with door.work(company=number(request), ending=True) as con:
             return answer(await people.deactivate_org(con, door.keys, number(request), me["id"], typed))
 
     @routes.post(f"/api/admin/users/{N}/deactivate")
     async def end_person(request):
         n = number(request)
         me, _ = await proven(request, people.end_sentence(n))
-        async with door.work(company=await org_of(n)) as con:
+        async with door.work(company=await org_of(n), ending=True) as con:
             await people.deactivate_user(con, door.keys, n, me["id"])
         return answer({})
 

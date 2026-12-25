@@ -67,7 +67,8 @@ class DB:
         self.app, self.login = self.pools[pg.APP], self.pools[pg.LOGIN]
         # Turns are taken BEFORE a connection: whoever stands in line must not keep one from the other companies.
         self.companies, self.inside = Turns(3, 15), set()          # one company never has more than 3 of the 6; inside: (task, company)
-        self.leaving, self.locking = Turns(1, 5), Turns(1, 10)     # see company_door()
+        self.leaving, self.locking = Turns(1, 5), Turns(1, 20)     # see company_door(); 20: also behind two that wait for 8 seconds
+        self.messages = Turns(1, 8)         # agents' messages, one per company (ingest.py); an agent gives up after 15 seconds
 
     async def open(self):
         for p in self.pools.values():
@@ -150,12 +151,14 @@ class DB:
         return self._transaction(self.login)
 
     @contextlib.asynccontextmanager
-    async def company_door(self, org_id, seconds=3):
+    async def company_door(self, org_id, ending=False, seconds=None):
         """door() with the company's lock already taken. In a server EVERY sign-in-role transaction that needs that lock begins here
-        (or with SignIn.work(company=...), which also sends mail). The lock can be busy for seconds, for example while an agent's big
-        message is stored, and everybody's session is checked over these 4 connections: so only one of them ever waits for a company.
-        Each company has one place in the line for it. Refused("busy", 503): nothing was done, try again."""
-        async with self.leaving.take(int(org_id)), self.locking.take(None), self.door() as con:
+        (or with SignIn.work(company=...), which also sends mail). The lock can be busy for a while, and everybody's session is checked
+        over these 4 connections: so only one of them ever waits for a company. Each company has one place in the line for it, and one
+        more for deactivating a person or the company (ending=True): that waits longer, and invitations cannot stand before it.
+        Refused("busy", 503): nothing was done, try again."""
+        seconds = seconds or (8 if ending else 3)
+        async with self.leaving.take((int(org_id), ending)), self.locking.take(None), self.door() as con:
             await con.execute("SELECT set_config('lock_timeout',%s,true)", (f"{int(seconds * 1000)}ms",))
             try:
                 await lock_org(con, org_id)
