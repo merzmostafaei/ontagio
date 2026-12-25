@@ -14,7 +14,7 @@ CREATE TABLE ai_calls(
   recommendation text CHECK (recommendation IN ('keep','raise_l2','raise_l3','looks_harmless')),
   confidence text CHECK (confidence IN ('low','medium','high')), reason text,
   CHECK ((status = 'answered') = (recommendation IS NOT NULL AND confidence IS NOT NULL AND reason IS NOT NULL)),
-  UNIQUE (ticket_id, ticket_count),
+  UNIQUE (org_id, ticket_id, ticket_count),
   FOREIGN KEY (org_id, ticket_id) REFERENCES tickets(org_id, id) ON DELETE RESTRICT);
 CREATE INDEX ai_calls_month ON ai_calls(month, org_id);
 
