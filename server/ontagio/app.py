@@ -20,6 +20,7 @@ WEB = Path(__file__).resolve().parents[2] / "web"
 AGENT = Path(__file__).resolve().parents[2] / "agent" / "ontagio_agent.py"
 PROXY = web.AppKey("proxy", bool)
 CTX = web.AppKey("ctx", Ctx)
+GATE = web.AppKey("gate", auth.Gate)
 COOKIE, PENDING, DEVICE = "ontagio_session", "ontagio_pending", "ontagio_device"
 OPEN = ("/api/login", "/api/link/", "/api/forgot")          # without a session
 VIEWER = ("/api/account/", "/api/devices/", "/api/layout", "/api/logout")       # all that a viewer may change: only their own things
@@ -40,20 +41,40 @@ def address(request):
 @web.middleware
 async def guard(request, handler):
     request[IP] = address(request)
+    try:
+        refused = await admit(request)
+    except Refused as exc:              # too many unknown sessions from this address, or a long line
+        refused = answer({"error": str(exc)}, status=exc.status)
+    return await respond(request, handler) if refused is None else refused
+
+
+async def signed_in(request, cookie, app="console", awake=False):
+    """The person of this session, or None. The staff app uses it too."""
+    token, gate = request.cookies.get(cookie), request.app[GATE]
+
+    async def find():
+        async with request.app[CTX].db.door() as con:
+            return await auth.session_user(con, token, app, awake)
+    if not token or not gate.good(token) and request.can_read_body and not await gate.look(request[IP], token, find):
+        return None             # nobody: the body is not worth reading
+    # The look that counts comes after the body: one that arrives slowly must not outlive the session it came with.
+    await request.read()
+    return await gate.look(request[IP], token, find)
+
+
+async def admit(request):
+    """None: go on. Otherwise the answer that ends the request here."""
     if request.path.startswith("/api/"):
         # The cookie is SameSite=Strict; the custom header is a second lock against other sites.
         if request.method != "GET" and request.headers.get("X-Ontagio") != "1":
             return answer({"error": "bad_origin"}, status=403)
         if not request.path.startswith(OPEN):
-            await request.read()            # first: a body that arrives slowly must not outlive the session it came with
-            async with request.app[CTX].db.door() as con:
-                user = await auth.session_user(con, request.cookies.get(COOKIE))
+            user = await signed_in(request, COOKIE)
             if not user:
                 return answer({"error": "signed_out"}, status=401)
             if user["role"] == "viewer" and request.method != "GET" and not request.path.startswith(VIEWER):
                 return answer({"error": "not_allowed"}, status=403)
             request[USER] = user
-    return await respond(request, handler)
 
 
 async def respond(request, handler):
@@ -77,7 +98,8 @@ async def respond(request, handler):
 
 def make_app(ctx, *, secure_cookie=False, retention_days=30, background=True):
     app = web.Application(middlewares=[guard], client_max_size=ingest.MAX_BODY)
-    app[CTX], app[PROXY] = ctx, secure_cookie
+    app[CTX], app[PROXY], app[GATE] = ctx, secure_cookie, auth.Gate()
+    agents = auth.Gate()
     db, door, demo = ctx.db, ctx.door, ctx.demo
     routes = web.RouteTableDef()
 
@@ -87,6 +109,7 @@ def make_app(ctx, *, secure_cookie=False, retention_days=30, background=True):
             if key in out:
                 r.set_cookie(name, out[key], max_age=age, httponly=True, samesite="Strict", secure=secure_cookie, path="/")
         if "session" in out:
+            app[GATE].remember(out["session"])
             r.del_cookie(PENDING, path="/")
         return r
 
@@ -166,6 +189,7 @@ def make_app(ctx, *, secure_cookie=False, retention_days=30, background=True):
             n = (await one(con, "INSERT INTO agents(org_id,name,platform,token) VALUES(%s,%s,%s,%s) RETURNING id",
                            (u["org_id"], name, platform, auth.token_hash(token))))["id"]
             await audit(con, u["org_id"], u["id"], "agent.add", f"agent:{n}", name=name)
+        agents.remember(token)
         return answer({"id": n, "token": token})
 
     @routes.post("/api/agents/{n:[0-9]{1,9}}/revoke")
@@ -175,8 +199,8 @@ def make_app(ctx, *, secure_cookie=False, retention_days=30, background=True):
             if not (await con.execute("UPDATE agents SET revoked=now() WHERE id=%s AND org_id=%s AND revoked IS NULL", (n, u["org_id"]))).rowcount:
                 raise LookupError
             await audit(con, u["org_id"], u["id"], "agent.revoke", f"agent:{n}")
-            t = await one(con, "SELECT id,number FROM tickets WHERE org_id=%s AND dedupe=%s AND stage<>'closed'", (u["org_id"], f"agent_silent:{n}:agent"))
-            if t:
+            t = await one(con, "SELECT id,number FROM tickets WHERE org_id=%s AND dedupe=%s AND stage<>'closed' AND verdict=''", (u["org_id"], f"agent_silent:{n}:agent"))
+            if t:               # one that is marked as breach or risk stays open: removing an agent says nothing about that
                 await rules.close(con, u["org_id"], t["id"], t["number"], u["id"], "resolved")
         return answer({})
 
@@ -203,9 +227,12 @@ def make_app(ctx, *, secure_cookie=False, retention_days=30, background=True):
     @routes.post("/ingest")
     async def take(request):
         token = request.headers.get("Authorization", "").removeprefix("Bearer ")
-        async with db.door() as con:
-            agent = await one(con, "SELECT a.id,a.org_id FROM agents a JOIN orgs o ON o.id=a.org_id WHERE a.token=%s AND a.revoked IS NULL AND o.deactivated_at IS NULL",
-                              (auth.token_hash(token),))
+
+        async def find():
+            async with db.door() as con:
+                return await one(con, "SELECT a.id,a.org_id FROM agents a JOIN orgs o ON o.id=a.org_id WHERE a.token=%s AND a.revoked IS NULL AND o.deactivated_at IS NULL",
+                                 (auth.token_hash(token),))
+        agent = await agents.look(request[IP], token, find)
         if not agent:
             return answer({"error": "unknown_agent"}, status=401)
         db.say_if_full()
@@ -219,8 +246,7 @@ def make_app(ctx, *, secure_cookie=False, retention_days=30, background=True):
 
     @routes.get("/healthz")
     async def health(request):
-        async with db.door() as con:
-            await con.execute("SELECT 1")
+        await db.alive()
         return answer({"ok": True})
 
     @routes.get("/")

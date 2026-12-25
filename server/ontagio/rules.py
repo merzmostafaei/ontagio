@@ -86,7 +86,8 @@ async def on_event(con, org_id, agent_id, e):
 
 
 async def close(con, org_id, ticket_id, number, who, verdict):
-    """who: a user number, or the name of the part of Ontagio that closes it."""
+    """who: a user number, or the name of the part of Ontagio that closes it.
+    A program never closes a ticket that a person marked as breach or risk; the caller looks, and the database refuses it (0014_decisions.sql)."""
     await con.execute("UPDATE tickets SET stage='closed',verdict=%s,closed_by=%s,closed_at=%s WHERE org_id=%s AND id=%s",
                       (verdict, who if isinstance(who, int) else None, now(), org_id, ticket_id))
     await audit(con, org_id, who, "ticket.close", f"ticket:{number}", verdict=verdict)
@@ -101,13 +102,13 @@ async def tick(con, org_id, retention_days):
     if not await one(con, "SELECT 1 FROM orgs WHERE id=%s AND deactivated_at IS NULL", (org_id,)):
         return
     for a in await rows(con, "SELECT * FROM agents WHERE org_id=%s AND revoked IS NULL AND last_seen IS NOT NULL", (org_id,)):
-        opened = await one(con, "SELECT id,number FROM tickets WHERE org_id=%s AND dedupe=%s AND stage<>'closed'", (org_id, f"agent_silent:{a['id']}:agent"))
+        opened = await one(con, "SELECT id,number,stage,verdict FROM tickets WHERE org_id=%s AND dedupe=%s AND stage<>'closed'", (org_id, f"agent_silent:{a['id']}:agent"))
         silent = a["last_seen"] < ago(SILENT_AFTER)
         if silent and not opened:
             await raise_ticket(con, org_id, a["id"], "agent_silent", "agent", "medium", a["last_seen"], 1, {"service": a["name"]})
-        elif opened and not silent:
+        elif opened and not silent and opened["stage"] == "L2" and not opened["verdict"]:         # as with service.up: what a person marked or raised stays
             await close(con, org_id, opened["id"], opened["number"], "rules", "recovered")
-    for t in await rows(con, "SELECT id,number FROM tickets WHERE org_id=%s AND stage='L1' AND last_ts<%s", (org_id, ago(QUIET_CLOSE))):
+    for t in await rows(con, "SELECT id,number FROM tickets WHERE org_id=%s AND stage='L1' AND verdict='' AND last_ts<%s", (org_id, ago(QUIET_CLOSE))):
         await close(con, org_id, t["id"], t["number"], "rules", "quiet")
 
 

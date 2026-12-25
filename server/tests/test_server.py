@@ -5,6 +5,7 @@ import time
 
 import pytest
 from aiohttp.test_utils import TestClient, TestServer
+from psycopg.errors import RaiseException
 
 from ontagio import auth, config, keys, mail, rules, signin
 from ontagio.__main__ import add_user
@@ -213,6 +214,45 @@ async def test_a_closed_ticket_can_still_be_a_breach(env, root, closed_by, end):
     assert s["incidents"][0]["status"] == ("notified" if end == "notified" else "dismissed") and next(t for t in s["tickets"] if t["number"] == 2)["stage"] != "closed"
 
 
+@pytest.mark.parametrize("hours", [1, 100])
+@pytest.mark.parametrize("closed", [False, True])
+async def test_a_case_dismissed_by_mistake(env, db, hours, closed):
+    """It can be opened again: same clock, a new approval, everything in the history, and the ticket says "breach" again."""
+    con, client = env
+    c, b = await client("a@one.test"), await client("b@two.test")
+    a = await new_agent(c)
+    await send(c, a["token"], [ev(1, "port.new", port=4444)])
+    aware = int(time.time() - hours * 3600)
+
+    async def do(path, who=c, **body):
+        r = await who.post("/api/" + path, json=body, headers=H)
+        return r.status, (await r.json()).get("error")
+    why = "It was a mistake, sorry."
+    assert (await do("tickets/1", action="breach", aware_at=aware))[0] == (await do("incidents/1", action="save", fields={"nature": "x"}))[0] == 200
+    assert await do("incidents/1", action="reopen", reason=why) == (400, "not_dismissed")
+    assert (await do("incidents/1", action="approve"))[0] == (await do("incidents/1", action="dismiss", reason="It was our own test."))[0] == 200
+    if closed:
+        assert (await do("tickets/1", action="resolved"))[0] == 200
+    assert await do("incidents/1", action="reopen", reason=" too short ") == (400, "reason_needed") == await do("incidents/1", action="reopen")
+    assert await do("incidents/1", who=b, action="reopen", reason=why) == (404, "not_found")
+    await add_user(db, "one", "v@one.test", "v", PW, "viewer")
+    assert await do("incidents/1", who=await client("v@one.test"), action="reopen", reason=why) == (403, "not_allowed")
+    got = await asyncio.gather(*(do("incidents/1", action="reopen", reason=why) for _ in range(3)))
+    assert sorted(got, key=str) == [(200, None), (400, "not_dismissed"), (400, "not_dismissed")]
+    s = await state(c)
+    case, t = s["incidents"][0], s["tickets"][0]
+    assert (case["status"], case["aware_at"], case["deadline"], case["approved_at"], case["approved_by"], case["dismiss_reason"], case["fields"]["nature"]) == (
+        "open", aware, aware + 72 * 3600, None, None, "", "x")
+    assert (t["stage"], t["verdict"]) == ("closed" if closed else "L3", "breach")
+    assert [(h["action"], h["note"]) for h in case["history"]][-2:] == [("dismiss", "It was our own test."), ("reopen", why)]
+    assert con.execute("SELECT user_id IS NOT NULL,target FROM audit WHERE action='incident.reopen'").fetchall() == [(True, "incident:1")]
+    assert await do("incidents/1", action="notified") == (400, "not_approved")
+    if not closed:
+        assert await do("tickets/1", action="resolved") == (400, "open_incident")
+    assert (await do("incidents/1", action="approve"))[0] == (await do("incidents/1", action="notified"))[0] == 200
+    assert await do("incidents/1", action="reopen", reason=why) == (400, "incident_finished")            # what was notified stays notified
+
+
 async def test_dismissing_needs_a_reason(env):
     _, client = env
     c = await client("a@one.test")
@@ -259,6 +299,65 @@ async def test_silent_agent_and_old_data(env):
     assert (await state(c))["events"] == []
 
 
+@pytest.mark.parametrize("mark", ["breach", "risk", "escalate"])
+@pytest.mark.parametrize("what", ["agent back", "quiet", "agent removed", "service back"])
+async def test_a_decision_of_a_person_stays(env, what, mark):
+    """Whatever the rules see, and also when the agent is removed: what a person marked is neither closed nor changed, and no second ticket is opened for it."""
+    con, client = env
+    c = await client("a@one.test")
+    a, ctx = await new_agent(c), c.server.app[CTX]
+    await send(c, a["token"], {"quiet": [ev(i, "service.error", ip="") for i in range(5)], "service back": [ev(1, "service.down", ip="")]}.get(what, []))
+    if what.startswith("agent"):
+        con.execute("UPDATE agents SET last_seen=last_seen-interval '999 seconds'")
+        await tick(ctx)
+    assert (await c.post("/api/tickets/1", json={"action": mark, "aware_at": time.time() - 60}, headers=H)).status == 200
+    look = "SELECT number,stage,verdict,closed_at FROM tickets"
+    before = con.execute(look).fetchall()
+    assert len(before) == 1 and before[0][2] == ("" if mark == "escalate" else mark)
+    for _ in range(3):
+        await tick(ctx)
+    assert con.execute(look).fetchall() == before
+    if what == "quiet":
+        con.execute("UPDATE tickets SET last_ts=last_ts-interval '25 hours'")
+    elif what == "agent removed":
+        assert (await c.post(f"/api/agents/{a['id']}/revoke", json={}, headers=H)).status == 200
+    else:
+        await send(c, a["token"], [ev(9, "service.up", ip="")] if what == "service back" else [])
+    await tick(ctx)
+    after = con.execute(look).fetchall()
+    if (what, mark) == ("agent removed", "escalate"):           # a person removed it, and nobody had decided anything about the ticket
+        assert after[0][1:3] == ("closed", "resolved")
+    else:
+        assert after == before
+        assert con.execute("SELECT count(*) FROM audit WHERE action='ticket.close'").fetchone()[0] == 0
+    if mark == "breach":
+        assert (await state(c))["incidents"][0]["status"] == "open"
+
+
+async def test_the_database_keeps_the_decision_of_a_person(env, db):
+    """0014_decisions.sql: even a mistake in the program cannot do it."""
+    con, client = env
+    c = await client("a@one.test")
+    a = await new_agent(c)
+    await send(c, a["token"], [ev(1, "service.down", ip="", service="lab")])
+    await add_user(db, "one", "v@one.test", "v", PW, "viewer")
+    marta, viewer, two = (con.execute("SELECT id FROM users WHERE email=%s", (e,)).fetchone()[0] for e in ("a@one.test", "v@one.test", "b@two.test"))
+    for verdict in ("breach", "risk"):
+        con.execute("UPDATE tickets SET verdict=%s,stage='L3'", (verdict,))
+        for change in ("verdict='resolved'", "verdict=''", "stage='closed'", "stage='closed',verdict='recovered'"):
+            for who in ("", viewer, two, 999999):
+                with pytest.raises(RaiseException, match="only a person of the company"):
+                    async with db.tenant(1) as x:
+                        await x.execute("SELECT set_config('app.user_id',%s,true)", (str(who),))
+                        await x.execute(f"UPDATE tickets SET {change}")
+        async with db.tenant(1) as x:
+            await x.execute("UPDATE tickets SET count=count+1")             # news about it are still counted
+    async with db.acting({"id": marta, "org_id": 1}) as x:
+        await x.execute("UPDATE tickets SET stage='closed',verdict='resolved'")
+    async with db.tenant(1) as x:           # the name does not stay on the connection
+        assert (await (await x.execute("SELECT current_setting('app.user_id',true) AS u")).fetchone())["u"] in (None, "")
+
+
 async def test_service_down_closes_when_it_returns(env):
     _, client = env
     c = await client("a@one.test")
@@ -267,6 +366,57 @@ async def test_service_down_closes_when_it_returns(env):
     assert (await state(c))["tickets"][0]["stage"] == "L2"
     await send(c, a["token"], [ev(2, "service.up", ip="", service="lab")])
     assert (await state(c))["tickets"][0]["stage"] == "closed"
+
+
+async def test_unknown_tokens_do_not_reach_the_database(env, monkeypatch):
+    """Invented sessions and keys: a few a minute are looked up. Those who are in, also behind the same address, notice nothing."""
+    con, client = env
+    c, nobody = await client("a@one.test"), await client()
+    app, a = c.server.app, await new_agent(c)
+    db, asked, real = app[CTX].db, [], app[CTX].db.door
+    monkeypatch.setattr(db, "door", lambda: asked.append(1) or real())
+
+    async def body():
+        yield b"{"
+        await asyncio.sleep(30)
+    async with asyncio.timeout(5):          # no cookie, or an invented one: the answer does not wait for the body
+        assert (await nobody.post("/api/layout", data=body(), headers=H)).status == 401 and not asked
+        assert (await nobody.post("/api/layout", data=body(), headers=H | {"Cookie": "ontagio_session=invented"})).status == 401 and len(asked) == 1
+    for path, headers in (("/api/state", lambda i: {"Cookie": f"ontagio_session=x{i}"}), ("/ingest", lambda i: {"Authorization": f"Bearer ont_x{i}"})):
+        asked.clear()
+        got = await asyncio.gather(*((nobody.get if path == "/api/state" else nobody.post)(path, headers=headers(i)) for i in range(100)))
+        assert {r.status for r in got} == {401, 429} and 55 < len(asked) <= 60
+        assert (await c.get("/api/state")).status == 200 and (await send(c, a["token"], [])).status == 200           # they come from the same address
+    assert (await sign_in(await client(), app[CTX].door, "b@two.test")).status == 200           # and somebody can still come in
+    b = await new_agent(c, "second")
+    assert (await send(c, b["token"], [])).status == 200                # a new key works at once
+    await c.post(f"/api/agents/{b['id']}/revoke", json={}, headers=H)
+    assert (await send(c, b["token"], [])).status == 401
+    assert [r.status for r in await asyncio.gather(*(send(c, b["token"], []) for _ in range(80)))] == [401] * 80           # a key that has ended is no guessing
+
+
+async def test_health_is_cheap_and_true(env, monkeypatch):
+    con, client = env
+    c = await client()
+    db, asked = c.server.app[CTX].db, []
+    real = db.door
+
+    def door():
+        asked.append(1)
+        return real()
+    monkeypatch.setattr(db, "door", door)
+    assert {r.status for r in await asyncio.gather(*(c.get("/healthz") for _ in range(50)))} == {200} and len(asked) == 1
+    db.pulse_at -= 2
+    assert (await c.get("/healthz")).status == 200 and len(asked) == 2
+
+    def broken():
+        raise OSError("no database")
+    monkeypatch.setattr(db, "door", broken)
+    db.pulse_at -= 2
+    assert {(await c.get("/healthz")).status for _ in range(2)} == {500}
+    monkeypatch.setattr(db, "door", door)
+    db.pulse_at -= 2
+    assert (await c.get("/healthz")).status == 200
 
 
 async def test_page_and_demo(env):

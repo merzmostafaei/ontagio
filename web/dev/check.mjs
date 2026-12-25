@@ -147,6 +147,13 @@ async function cases(browser) {
   dl = p.waitForEvent('download'); await p.click('[data-cact=pdf]');
   const file = readFileSync(await (await dl).path()); writeFileSync(join(shots, 'case.pdf'), file);
   check('PDF', file.subarray(0, 5).toString() === '%PDF-');
+  const pdfState = async () => { const d = p.waitForEvent('download'); await p.click('[data-cact=pdf]'); return readFileSync(await (await d).path()).toString('latin1'); };
+  await p.click('summary:has-text("No hay que notificar")'); await p.fill('#reason', 'Era una prueba nuestra'); await p.click('[data-cact=dismiss]');
+  await until('a case is dismissed', async () => p.locator('#reopen').count()); check('the PDF says that it is not notified', (await pdfState()).includes('NO SE NOTIFICA'));
+  await p.click('#reopen summary'); await p.locator('#dlg').screenshot({path: join(shots, 'case-reopen.png')});
+  await p.fill('#reason', 'Fue un error de Marta'); await p.click('[data-cact=reopen]');
+  await until('a case dismissed by mistake is open again and must be approved again', async () => p.isVisible('[data-cact=approve]') && /reabierto: Fue un error de Marta/.test(await p.textContent('#history')) && /Era una prueba nuestra/.test(await p.textContent('#history')));
+  check('its clock goes on, and the PDF is a draft again', (await p.locator('#dlg .cd').count()) === 1 && (await pdfState()).includes('BORRADOR SIN APROBAR'));
   await p.click('[data-act=close]');
   await p.click('[data-sec=tickets]'); await p.click('.kan [data-ticket]:has-text("SIP")'); await p.click('[data-rsnew]'); await p.click('[data-rspick=block_address]');
   check('the form knows the address and says simulation', await p.inputValue('#rsParam') === '198.51.100.23' && (await p.textContent('#dlg')).includes('SIMULACIÓN'));

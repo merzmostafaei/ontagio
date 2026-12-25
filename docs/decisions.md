@@ -396,3 +396,23 @@ Lock 7011 (payments of one company) is taken after a person's row and never toge
 Known limits: a deactivated company keeps its subscription; at a real provider it would go on paying. The mock does not renew it. In `test` mode a
 renewal happens by itself every month. A backup from before a payment does not know that payment.
 The payment history shows what each message means today, with all the others ("came late" only while the newer message that made it so still counts itself); when a late one changes what a payment counts for, the activity log gets a line.
+
+## S12f: decisions of people, floods at the entrance, reopening a case
+
+| # | Decision | Why | Where to change it |
+|---|---|---|---|
+| S12f.1 | **What a person decided stays.** A ticket marked as breach or risk is never closed or changed by the rules, the AI or by removing the agent; it stays open until a person of the company closes it, and no second ticket is opened for the same thing meanwhile. A ticket "agent silent" that somebody raised to L3 stays open too, as "service down" already did | One message of the agent closed a ticket with an open breach case and wrote "recovered" over "breach" | `tick()` in `rules.py`, `revoke` in `app.py`, `finish()` in `triage.py` |
+| S12f.2 | The database refuses it too: in the console's role only a transaction that names an active, deciding person of the company (`app.user_id`, set by `db.acting()`) may replace "breach" or "risk", or close such a ticket | A mistake in the program must not be enough | `decided_by_a_person()` in `0014_decisions.sql` |
+| S12f.3 | **Invented sessions and agent keys hardly reach the database.** The console and the staff app remember, as hashes in memory, which tokens are good. Those are always looked up. All others are looked up one at a time, and after 60 wrong ones a minute from one address (IPv6: one /64) that address gets 429 for them. Without a cookie, or with an unknown one, the answer comes before the body is read. A token that was good and has ended is looked up one at a time too, but does not count as a wrong one | Each such request took one of the 4 connections over which everybody signs in | `Gate` in `auth.py`; `signed_in()` and `/ingest` in `app.py` |
+| S12f.4 | `/healthz` asks the database at most once a second, and never twice at the same time | A flood could make it fail for five minutes, and then `health.sh` restarts Ontagio | `alive()` in `db.py` |
+| S12f.5 | **A case dismissed by mistake can be reopened** by a deciding person of the company, with a reason of 10 letters or more. The time of awareness stays, so the 72 hours go on from the first moment, also when they are already over. The draft must be approved again; the ticket says "breach" again (a closed one stays closed); the reason for not notifying leaves the case and stays in the history. A notified case is never reopened. Viewers and Ontagio's staff cannot do it, an AI key only sees it | There is one case per ticket, so one wrong click stopped the clock for good | `reopen` in `incident_action()` in `cases.py`; `caseDialog()` in `web/app.js` |
+| S12f.6 | After reopening only the reminder that is due now is sent, and none that was sent before. One that was dropped because of the dismissal goes out after all if it is still the one due | The person must be warned, but not twice | `reopen` in `cases.py`; `take()` in `alerts.py` |
+| S12f.7 | **The time of awareness cannot be changed after opening a case**, also not by reopening | It decides whether the 72 hours were kept; if it could be moved, nobody could trust the record | `incident_action()` has no action for it |
+
+Measured with 200 clients that ask every half second (on the laptop, server and clients in one process), before and now: connections used in the same time by unknown
+sessions 1609 and 70, unknown keys 1616 and 70, `/healthz` 1381 and 11; the slowest answer to a signed-in person 0.23-0.63 s and 0.06-0.6 s (the larger ones with bodies of 400 KB).
+
+Known limits: after a restart nothing is remembered. If somebody then floods from the same address as a good agent or browser, these can get 429 until the flood pauses; agents
+keep their events, and signing in again works at once. A flood that keeps the processor itself busy still makes everything slow: that is for the firewall or the provider.
+If the time of awareness was typed wrong, do not dismiss the case: that says "no need to notify". Write the right time and what happened into the draft ("nature") and save it; the
+history keeps it with name and time. The clock and the reminders keep following the first time.

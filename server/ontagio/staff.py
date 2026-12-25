@@ -15,7 +15,7 @@ from datetime import timedelta
 from aiohttp import web
 
 from . import auth, cases, people, rules, signin
-from .app import CTX, PROXY, WEB, address, respond
+from .app import CTX, GATE, PROXY, WEB, address, respond, signed_in
 from .db import ago, audit, now, one, rows
 from .errors import Refused
 from .web_tools import IP, USER, answer, body_of
@@ -36,10 +36,11 @@ async def guard(request, handler):
         if request.method != "GET" and not ours:
             return answer({"error": "bad_origin"}, status=403)
         if request.path != "/api/login" and not request.path.startswith("/api/login/"):
-            await request.read()                # first, as in the console
-            async with request.app[CTX].db.door() as con:
+            try:
                 # The page sends our header with a GET only if somebody used it since the last one: a page left open signs out.
-                user = await auth.session_user(con, request.cookies.get(COOKIE), "staff", awake=ours)
+                user = await signed_in(request, COOKIE, "staff", awake=ours)
+            except Refused as exc:
+                return answer({"error": str(exc)}, status=exc.status)
             if not user:
                 return answer({"error": "signed_out"}, status=401)
             request[USER] = user
@@ -146,7 +147,7 @@ async def ticket_action(con, me, org, number, body):
 def make_app(ctx, *, secure_cookie=False, letters=None):
     """letters: the folder of messages that were only saved; an erasure looks there too."""
     app = web.Application(middlewares=[guard], client_max_size=128 * 1024)
-    app[CTX], app[PROXY] = ctx, secure_cookie
+    app[CTX], app[PROXY], app[GATE] = ctx, secure_cookie, auth.Gate()
     db, door = ctx.db, ctx.door
     routes = web.RouteTableDef()
     N, T, U = "{n:[0-9]{1,9}}", "{t:[0-9]{1,9}}", "{u:[0-9]{1,9}}"
@@ -161,6 +162,7 @@ def make_app(ctx, *, secure_cookie=False, letters=None):
             if key in out:
                 r.set_cookie(name, out[key], max_age=age, httponly=True, samesite="Strict", secure=secure_cookie, path="/")
         if "session" in out:
+            app[GATE].remember(out["session"])
             r.del_cookie(PENDING, path="/")
         return r
 
@@ -292,8 +294,7 @@ def make_app(ctx, *, secure_cookie=False, letters=None):
 
     @routes.get("/healthz")
     async def health(request):
-        async with db.door() as con:
-            await con.execute("SELECT 1")
+        await db.alive()
         return answer({"ok": True})
 
     app.add_routes(routes)

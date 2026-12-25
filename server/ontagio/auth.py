@@ -5,7 +5,8 @@ import ipaddress
 import secrets
 import time
 
-from .db import ago, one
+from .db import Turns, ago, one
+from .errors import Refused
 
 STAFF = ("staff", "operator", "admin")
 SECONDS = {"console": 12 * 3600, "staff": 8 * 3600}         # how long a session of each app lasts at most
@@ -101,3 +102,42 @@ class Throttle:
     def forgive(self, key, t):
         if t in self.seen.get(key, ()):
             self.seen[key].remove(t)
+
+
+class Gate:
+    """Before the database is asked about a session or an agent's key. Tokens that are good are remembered (as hashes) and always looked up;
+    all others only one at a time, and invented ones not at all after `limit` wrong ones a minute from the same address. So a flood costs
+    one connection at most, and those who are already in do not notice it, also behind the same address."""
+    def __init__(self, limit=60, most=50000):
+        self.wrong, self.most, self.seen = Throttle(limit, 60), most, {}        # seen: hash -> was it good the last time?
+        self.turn = Turns(1, 5)
+
+    def good(self, token):
+        return self.seen.get(token_hash(token), False)
+
+    def remember(self, token, good=True):
+        key = token_hash(token)
+        self.seen.pop(key, None)
+        self.seen[key] = good
+        if len(self.seen) > self.most:
+            del self.seen[next(iter(self.seen))]
+
+    async def look(self, ip, token, find):
+        """What find() gives for this token, or None. It asks the database; Refused("too_many", 429): not now."""
+        if not token:
+            return None
+        if self.good(token):
+            found = await find()
+        else:
+            ip, real = network(ip), token_hash(token) in self.seen          # real: it was good once and has ended. That is no guessing
+            if not real and self.wrong.blocked(ip):          # before standing in line, and again after it
+                raise Refused("too_many", 429)
+            async with self.turn.take(None):
+                if not real and self.wrong.blocked(ip):
+                    raise Refused("too_many", 429)
+                found = await find()
+                if not found and not real:
+                    self.wrong.attempt(ip)
+                    return None
+        self.remember(token, bool(found))
+        return found

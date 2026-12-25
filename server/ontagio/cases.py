@@ -75,8 +75,14 @@ async def incident_action(con, user, number, body):
     if not i:
         raise LookupError
     action, note = body.get("action"), ""
-    if i["status"] not in ("open", "approved"):
+    if action == "reopen" and i["status"] in ("open", "approved"):
+        raise Refused("not_dismissed")
+    if i["status"] not in ("open", "approved") and (action, i["status"]) != ("reopen", "dismissed"):
         raise Refused("incident_finished")
+    if action in ("dismiss", "reopen"):
+        note = str(body.get("reason", "")).strip()[:4000]
+        if len(note) < 10:
+            raise Refused("reason_needed")      # Art. 33(5): the decision not to notify must be documented, and so must a change of mind
     if action == "save":
         given = body.get("fields")
         if not isinstance(given, dict):
@@ -93,11 +99,15 @@ async def incident_action(con, user, number, body):
             raise Refused("not_approved")
         change, args = "status='notified',notified_at=%s", (now(),)
     elif action == "dismiss":
-        note = str(body.get("reason", "")).strip()[:4000]
-        if len(note) < 10:
-            raise Refused("reason_needed")      # Art. 33(5): the decision not to notify must be documented
         change, args = "status='dismissed',dismiss_reason=%s", (note,)
         await con.execute("UPDATE tickets SET verdict='risk' WHERE org_id=%s AND id=%s", (org, i["ticket_id"]))
+    elif action == "reopen":
+        # Dismissed by mistake. aware_at stays: the 72 hours never stopped. The earlier reason is in the history.
+        change, args = "status='open',approved_by=NULL,approved_at=NULL,dismiss_reason=''", ()
+        await con.execute("UPDATE tickets SET stage=CASE stage WHEN 'closed' THEN 'closed' ELSE 'L3' END,verdict='breach' WHERE org_id=%s AND id=%s", (org, i["ticket_id"]))
+        # A reminder that was dropped because the case was finished may go out after all; alerts.take() drops it again unless it is the one due now.
+        await con.execute("UPDATE alert_sends SET state='waiting',tries=0,next_try=now(),done=NULL WHERE org_id=%s AND state='skipped' "
+                          "AND alert_id IN (SELECT id FROM alerts WHERE org_id=%s AND kind='case' AND number=%s)", (org, org, number))
     else:
         raise Refused("unknown_action")
     i = await one(con, f"UPDATE incidents SET {change} WHERE org_id=%s AND id=%s RETURNING *", (*args, org, i["id"]))

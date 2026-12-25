@@ -545,6 +545,45 @@ async def test_reminders_stop_and_do_not_pile_up(w):
     assert w.sends()[-2:] == ["skipped", "skipped"] and len(w.box.box) == mails
 
 
+async def test_reminders_of_a_reopened_case(w):
+    """They go on where the clock is now. What was sent is not sent again; what was dropped with the dismissal goes out if it is the one due now."""
+    c = await w.client("a@one.test")
+    await on(c)
+    await c.post(f"/api/tickets/{await w.ticket()}", json={"action": "breach", "aware_at": time.time() - 60}, headers=H)
+
+    async def at(hours_left):
+        w.con.execute("UPDATE incidents SET aware_at=now()-interval '72 hours'+%s", (timedelta(hours=hours_left, seconds=30),))
+        await w.due_now()
+        await w.work()
+
+    async def case(action):
+        assert (await c.post("/api/incidents/1", json={"action": action, "reason": "that was a mistake"}, headers=H)).status == 200
+        await w.work()
+    await at(47)
+    count = len(w.box.box)
+    await case("dismiss")
+    await case("reopen")
+    await at(46)
+    assert len(w.box.box) == count          # the one of 48 hours had been sent
+    w.box.trouble = mail.Failed("connection")
+    await at(23)                            # this one could not leave
+    w.box.trouble = None
+    await c.post("/api/incidents/1", json={"action": "dismiss", "reason": "that was a mistake"}, headers=H)
+    await w.due_now()
+    await w.work()
+    assert len(w.box.box) == count and w.sends()[-1] == "skipped"
+    await case("reopen")
+    assert len(w.box.box) == count + 1 and "Quedan 23 h" in w.box.box[-1]["text"] and w.sends()[-1] == "sent"
+    await case("dismiss")
+    await at(3)                             # finished: silent
+    assert len(w.box.box) == count + 1
+    await at(-5)
+    await case("reopen")                    # reopened when the time is already over: said once
+    assert len(w.box.box) == count + 2 and "terminaron hace" in w.box.box[-1]["text"]
+    await at(-6)
+    assert len(w.box.box) == count + 2
+
+
 # --- outbox
 async def test_restart_in_the_middle(w, monkeypatch):
     c = await w.client("a@one.test")

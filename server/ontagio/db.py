@@ -73,6 +73,7 @@ class DB:
         # Messages in memory, counted before their body is read: of one company the one at work and 11 that wait; and of all companies together.
         self.bodies, self.all_bodies = Turns(12, 0), Turns(60, 0)
         self.full_said = -60
+        self.pulse, self.pulse_at = None, 0         # alive()
 
     async def open(self):
         for p in self.pools.values():
@@ -149,10 +150,24 @@ class DB:
                 raise Refused("signed_out", 401)
             if u["role"] not in roles:
                 raise Refused("not_allowed", 403)
+            await con.execute("SELECT set_config('app.user_id',%s,true)", (str(int(user["id"])),))         # the database asks for it: 0014_decisions.sql
             yield con
 
     def door(self):
         return self._transaction(self.login)
+
+    async def alive(self):
+        """For /healthz: does the database answer? Asked at most once a second and never twice at the same time, however many want to know."""
+        if not self.pulse or self.pulse.done() and time.monotonic() > self.pulse_at + 1:
+            self.pulse = asyncio.create_task(self._beat())
+        await asyncio.shield(self.pulse)
+
+    async def _beat(self):
+        try:
+            async with self.door() as con:
+                await con.execute("SELECT 1")
+        finally:
+            self.pulse_at = time.monotonic()
 
     def say_if_full(self):
         """A line in the log, at most one a minute, when no company can send: who holds the places for messages. Numbers only."""
