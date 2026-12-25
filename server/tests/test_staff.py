@@ -155,6 +155,19 @@ async def test_only_its_own_files_and_a_strict_page(w):
         assert (await staff.get("/static/" + f)).status == 404, f
     for f in ("staff.js", "staff.html", "%73taff.js", "./staff.js", "vendor/../staff.js", "parts/%2e%2e/staff.js"):
         assert (await console.get("/static/" + f)).status == 404, f
+    # The test client tidies a path before it sends it, an attacker does not.
+    async def raw(server, path):
+        r, out = await asyncio.open_connection("127.0.0.1", server.port)
+        out.write(f"GET {path} HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n".encode())
+        found = await asyncio.wait_for(r.read(), 10)
+        out.close()
+        return int(found.split()[1]), b"web-staff" in found or b"RULE, KIND" in found or b"staff.js" in found
+    assert (await raw(w.server, "/static/./words.js"))[0] == (await raw(w.staff_server, "/static/staff.js"))[0] == 200
+    up = ("", "./", "x/../", "x%2f..%2f", "/", "%2f", "parts%2f../", "../web-staff/", "%2e%2e/web-staff/", "..%2fweb-staff%2f", "x/../../web-staff/", "%2e%2e%2f%2e%2e%2fweb-staff/")
+    for path in [f"/static/{u}{f}" for u in up for f in ("staff.js", "staff.html")] + ["/web-staff/staff.js", "/static/../web-staff/staff.js", "//web-staff/staff.js"]:
+        status, shown = await raw(w.server, path)
+        assert status in (403, 404) and not shown, path
+    assert not list((pg.MIGRATIONS.parents[1] / "web").rglob("staff.*"))
     assert (await console.get("/static/words.js")).status == 200 and (await staff.get("/healthz")).status == 200
 
 

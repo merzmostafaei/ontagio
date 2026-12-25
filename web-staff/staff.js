@@ -1,4 +1,4 @@
-// The app of Ontagio's own staff. Its server is server/ontagio/staff.py; the customer's console does not serve this file.
+// The app of Ontagio's own staff. Its server is server/ontagio/staff.py; the customer's console serves only the folder web/. words.js and the styles come from there.
 import {RULE, KIND, SEV, VERDICT, AGENT, CASE, FIELD} from './words.js';
 
 const $ = (s, r = document) => r.querySelector(s), $$ = (s, r = document) => [...r.querySelectorAll(s)];

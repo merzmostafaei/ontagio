@@ -21,7 +21,8 @@ from .errors import Refused
 from .web_tools import IP, USER, answer, body_of
 
 COOKIE, PENDING = "ontagio_staff_session", "ontagio_staff_pending"
-FILES = ("staff.js", "words.js", "app.css", "vendor/space-grotesk-latin-wght-normal.woff2", "vendor/jetbrains-mono-latin-wght-normal.woff2")
+OWN = WEB.parent / "web-staff"          # not inside web/: the console gives out everything in there
+FILES = ("words.js", "app.css", "vendor/space-grotesk-latin-wght-normal.woff2", "vendor/jetbrains-mono-latin-wght-normal.woff2")
 DAYS = 90               # how far back the notices for the admin go
 AEPD = timedelta(seconds=cases.AEPD_SECONDS)
 SILENT = "a.revoked IS NULL AND a.last_seen<%s"
@@ -278,13 +279,14 @@ def make_app(ctx, *, secure_cookie=False, letters=None):
     # --- the page: these files and no others
     @routes.get("/")
     async def index(request):
-        return web.FileResponse(WEB / "staff.html")
+        return web.FileResponse(OWN / "staff.html")
 
     @routes.get("/static/{file:.+}")
     async def static(request):
-        if request.match_info["file"] not in FILES:
+        file = request.match_info["file"]
+        if file != "staff.js" and file not in FILES:
             raise LookupError
-        return web.FileResponse(WEB / request.match_info["file"])
+        return web.FileResponse((OWN if file == "staff.js" else WEB) / file)
 
     @routes.get("/healthz")
     async def health(request):
