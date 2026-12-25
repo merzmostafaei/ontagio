@@ -136,27 +136,19 @@ class Intake(oa.Agent):
         self.skipped, self.counted = collections.Counter(), time.time()
 
     def lines(self):
-        """New lines. After a rotation the rest of the old file comes too: Wazuh keeps it as YEAR/Month/ossec-alerts-DD.json."""
-        files = self.state.setdefault("files", {})
-        old = files.get(self.path_in)
-        new = self.tail(self.path_in)
-        if old and files[self.path_in][0] != old[0]:
-            folder = glob.escape(os.path.dirname(os.path.abspath(self.path_in)))
-            for path in glob.glob(folder + "/*") + glob.glob(folder + "/*/*/*.json"):
-                try:
-                    if os.stat(path).st_ino != old[0]:
-                        continue
-                except OSError:
-                    continue
-                files[path] = old
-                while rest := self.tail(path):
-                    yield from rest
-                del files[path]
-                break
-        yield from new
+        """New lines, a limited part each time."""
+        out, problem = self.tail(self.path_in, self.room())
+        self.watch(self.path_in, "wazuh", problem)
+        return out
+
+    def rotated(self, path, old):
+        """Wazuh keeps the old file as YEAR/Month/ossec-alerts-DD.json."""
+        folder = glob.escape(os.path.dirname(os.path.abspath(path)))
+        return next((p for p in glob.glob(folder + "/*") + glob.glob(folder + "/*/*/*.json") if oa.inode(p) == old[0]), None)
 
     def read_logs(self):
-        for _, _, line in self.lines():
+        self.more = self.room() <= 0
+        for _, _, line in [] if self.more else self.lines():
             if not line:
                 continue
             try:

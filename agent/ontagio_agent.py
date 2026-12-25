@@ -13,6 +13,7 @@ import json
 import os
 import platform
 import re
+import select
 import shutil
 import subprocess
 import sys
@@ -22,9 +23,12 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-VERSION = "0.1.0"
+VERSION = "0.1.1"
 MAX_QUEUE = 5000
+KEEP_FREE = 500                 # of the queue, for what is not read from a log
+MAX_LINES = 5000                # of one log in one round
 MAX_READ = 4 * 1024 * 1024
+SECONDS = 20
 
 # --- log lines -> events. A remote person controls parts of these lines (user names, SIP headers), so the address is
 # --- taken only from the place where the program itself writes it.
@@ -77,6 +81,62 @@ def run(*cmd):
         return ""
 
 
+def stream(cmd):
+    """The lines of a program while it writes them. It gets SECONDS; OSError says what went wrong, after the lines that did come."""
+    with tempfile.TemporaryFile() as err:
+        p = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=err)
+        try:
+            rest, skip, end = b"", False, time.monotonic() + SECONDS
+            while True:
+                left = end - time.monotonic()
+                if left <= 0 or not select.select([p.stdout], [], [], left)[0]:
+                    raise OSError(f"{cmd[0]} did not finish in {SECONDS} seconds")
+                block = os.read(p.stdout.fileno(), 65536)
+                if not block:
+                    break
+                *whole, rest = (rest + block).split(b"\n")
+                for line in whole:
+                    if not skip:
+                        yield line
+                    skip = False
+                if len(rest) > MAX_READ:                            # one endless line: skip it
+                    rest, skip = b"", True
+            try:
+                code = p.wait(max(1, end - time.monotonic()))
+            except subprocess.TimeoutExpired:
+                raise OSError(f"{cmd[0]} did not finish in {SECONDS} seconds") from None
+            if code:
+                err.seek(0)
+                raise OSError(f"{cmd[0]} ended with {code}: {err.read(200).decode('utf-8', 'replace').strip()}")
+        finally:
+            if p.poll() is None:
+                p.kill()
+            p.stdout.close()
+            p.wait()
+
+
+def inode(path):
+    try:
+        return os.stat(path).st_ino
+    except OSError:
+        return None
+
+
+def part(f, ino, pos, limit):
+    """(lines, position after them, is there more). At most `limit` whole lines of an open file."""
+    f.seek(pos)
+    block, out = f.read(MAX_READ), []
+    end = block.rfind(b"\n") + 1
+    if not end and len(block) == MAX_READ:                          # one endless line: skip it
+        end = len(block)
+    for line in block[:end].splitlines(keepends=True):
+        if len(out) == limit:
+            return out, pos, True
+        out.append((f"{ino}:{pos}:{hashlib.sha256(line).hexdigest()[:16]}", None, line.decode("utf-8", "replace").rstrip()))
+        pos += len(line)
+    return out, pos, len(block) == MAX_READ
+
+
 class Agent:
     def __init__(self, config, state_path):
         self.c, self.path = config, state_path
@@ -86,7 +146,7 @@ class Agent:
         except FileNotFoundError:
             self.state = {}
         self.queue = self.state.setdefault("queue", [])
-        self.cpu = None
+        self.cpu, self.more, self.problems = None, False, {}       # more: a log has lines that we have not read yet
 
     def save(self):
         fd, tmp = tempfile.mkstemp(dir=os.path.dirname(os.path.abspath(self.path)))      # mode 0600
@@ -101,31 +161,71 @@ class Agent:
                            "ts": ts or time.time(), "src_ip": src_ip, "data": data})
         del self.queue[:-MAX_QUEUE]
 
-    # --- logs
+    # --- logs. Each round reads a limited part, and never more than there is room for: what is not read yet waits in the log
+    # --- itself. `state` holds how far we are, together with the events that came of it, so nothing is lost and nothing skipped.
     def read_logs(self):
+        self.more = False
         for s in self.c.get("logs", []):
             name = s.get("journal") or s["file"]
-            lines = self.journal(s["journal"]) if "journal" in s else self.tail(s["file"])
+            limit = self.room()
+            if limit <= 0:
+                self.more = True
+                break
+            lines, problem = self.journal(s["journal"], limit) if "journal" in s else self.tail(s["file"], limit)
+            self.watch(name, s["service"], problem)
             for key, ts, line in lines:
                 hit = PARSERS[s["parser"]](line)
                 if hit:
                     self.add(hit[0], s["service"], hit[1], ts, f"{name}:{key}")
 
-    def journal(self, unit):
+    def room(self):
+        return min(MAX_LINES, MAX_QUEUE - KEEP_FREE - len(self.queue))
+
+    def watch(self, name, service, problem):
+        """A log that cannot be read must not look like a quiet one: a line in our own log, and from the third time in a row a ticket."""
+        bad = self.state.setdefault("unread", {})
+        if problem:
+            bad[name] = bad.get(name, 0) + 1
+            if problem != self.problems.get(name):
+                print(f"cannot read {name}: {problem}", file=sys.stderr, flush=True)
+            self.problems[name] = problem
+            if bad[name] == 3:
+                self.add("service.down", f"log: {service}")
+        elif name in bad:
+            print(f"can read {name} again", file=sys.stderr, flush=True)
+            if bad.pop(name) >= 3:
+                self.add("service.up", f"log: {service}")
+            self.problems.pop(name, None)
+
+    def journal(self, unit, limit):
+        """(lines, problem). The position moves with every line, so whatever ends the reading, the next round goes on from there."""
         cursors = self.state.setdefault("cursors", {})
         where = ["--after-cursor", cursors[unit]] if unit in cursors else ["-n", "1"]
-        out, first = [], unit not in cursors
-        for raw in run("journalctl", "-u", unit, "-o", "json", "--no-pager", *where).splitlines():
-            try:
-                j = json.loads(raw)
-                cursors[unit] = j["__CURSOR"]
-                if not first and isinstance(j.get("MESSAGE"), str):
-                    out.append((j["__CURSOR"], int(j["__REALTIME_TIMESTAMP"]) / 1e6, j["MESSAGE"]))
-            except (ValueError, KeyError):
-                continue
-        return out
+        out, first, n, size, moved, problem = [], unit not in cursors, 0, 0, False, ""
+        source = stream(["journalctl", "-u", unit, "-o", "json", "--no-pager", *where])
+        try:
+            for raw in source:
+                n, size = n + 1, size + len(raw)
+                try:
+                    j = json.loads(raw)
+                    at, message = int(j["__REALTIME_TIMESTAMP"]) / 1e6, j.get("MESSAGE")
+                    cursors[unit], moved = str(j["__CURSOR"]), True
+                    if not first and isinstance(message, str):
+                        out.append((cursors[unit], at, message))
+                except (ValueError, KeyError, TypeError):
+                    problem = "journalctl wrote something that is not a journal entry"
+                if n >= limit or size >= MAX_READ:
+                    break
+        except OSError as exc:
+            problem = str(exc)
+        finally:
+            source.close()
+        # Slow or interrupted, but further than before: not a problem, only more to read.
+        self.more = self.more or moved and (n >= limit or size >= MAX_READ or bool(problem))
+        return out, "" if moved else problem
 
-    def tail(self, path):
+    def tail(self, path, limit):
+        """(lines, problem). After a rotation the rest of the old file comes first."""
         files, out = self.state.setdefault("files", {}), []
         try:
             with open(path, "rb") as f:
@@ -133,20 +233,26 @@ class Agent:
                 old = files.get(path)
                 if old is None:                                     # first time: only what comes from now on
                     files[path] = [st.st_ino, st.st_size]
-                    return out
+                    return out, ""
+                rotated = self.rotated(path, old) if old[0] != st.st_ino else None
+                if rotated:
+                    with open(rotated, "rb") as g:
+                        out, pos, more = part(g, old[0], old[1], limit)
+                    if more:
+                        files[path], self.more = [old[0], pos], True
+                        return out, ""
                 pos = old[1] if old[0] == st.st_ino and old[1] <= st.st_size else 0        # rotated or emptied
-                f.seek(pos)
-                block = f.read(MAX_READ)
-                end = block.rfind(b"\n") + 1
-                if not end and len(block) == MAX_READ:              # one endless line: skip it
-                    end = len(block)
-                for line in block[:end].splitlines(keepends=True):
-                    out.append((f"{st.st_ino}:{pos}:{hashlib.sha256(line).hexdigest()[:16]}", None, line.decode("utf-8", "replace").rstrip()))
-                    pos += len(line)
+                if len(out) < limit:
+                    lines, pos, more = part(f, st.st_ino, pos, limit - len(out))
+                    out, self.more = out + lines, self.more or more
                 files[path] = [st.st_ino, pos]
         except OSError as exc:
-            print(f"cannot read {path}: {exc.strerror}", file=sys.stderr)
-        return out
+            return out, exc.strerror or "error"
+        return out, ""
+
+    def rotated(self, path, old):
+        """Where the file that we were reading is now, or None."""
+        return path + ".1" if inode(path + ".1") == old[0] else None
 
     # --- state of the server
     def ports(self):
@@ -260,8 +366,10 @@ class Agent:
     def forever(self):
         problem = None
         while True:
+            behind = False
             try:
                 self.step()
+                behind = self.more
                 if problem:
                     print("connected again", file=sys.stderr, flush=True)
                 problem = None
@@ -269,7 +377,7 @@ class Agent:
                 if str(exc) != problem:
                     problem = str(exc)
                     print(f"cannot send, will keep trying: {problem}", file=sys.stderr, flush=True)
-            time.sleep(max(5, self.c.get("every_seconds", 15)))
+            time.sleep(1 if behind else max(5, self.c.get("every_seconds", 15)))
 
 
 class NoRedirect(urllib.request.HTTPRedirectHandler):

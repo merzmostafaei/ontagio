@@ -184,7 +184,7 @@ backup is restored, alerts that were waiting in it may be sent again.
 | 8.6 | Key renewal is by hand. **The automatic renewal in the design is not built** | One address can belong to only one key, so an overlap needs a second address | README, "Renew" |
 | 8.7 | IPv4 only inside the tunnel | Simpler to check; the public endpoint may be IPv6 | `check_address()` |
 
-Known limits: while a tunnel is changed the agent keeps only its newest 5000 events. Renewing the server's own key has no overlap.
+Known limits: while a tunnel is changed the agent keeps up to 4500 events and the rest waits in the logs. Renewing the server's own key has no overlap.
 
 ## S7: Wazuh intake
 
@@ -231,6 +231,7 @@ Known limit: Wazuh was not run. The mapping was checked against the official 4.1
 | 12b.7 | The WireGuard listener is settled: `deploy/server/wireguard/ingest.caddy`. Caddy 2.11.9 accepts it together with our `Caddyfile`; no certificate was ever asked for it | It is still optional | `docs/deploy.md`, "Optional: WireGuard" |
 | 12b.8 | PostgreSQL must be 16.16 or newer; checked by hand once a month | Before that, row security had a hole (CVE-2026-120154) | `docs/deploy.md`, step 14 |
 | 12b.9 | Secrets of the server stay in the settings file, not in environment variables | The services get no variables; one place is easier to protect | the units in `deploy/server/systemd/` |
+| 12b.10 | The agent reads at most 5000 lines of a log in a round and never more than its queue has room for; with a backlog the next round comes after 1 second. A log that cannot be read three times in a row is reported as `service.down` of `log: NAME` | Reading everything at once took too long, so nothing arrived and the console showed the agent as active. The message format did not have to change | `MAX_LINES`, `watch()` in `ontagio_agent.py` |
 
 Known limits: neither the agent's units nor the server's have run under systemd; `systemd-analyze` only read them. The sandbox may
 refuse something. The full licence texts of the libraries in `web/vendor/` are missing (`docs/dependencies.md`).
