@@ -31,6 +31,8 @@ if [ -n "$NEWER" ] && [ -z "$FILE" ]; then
     say "release $TO does not know these database changes: $NEWER"
     say "It can only start with a backup from before them. Everything written after that backup will be missing in"
     say "Ontagio (tickets, breach decisions, the log). The present database is kept under another name, not deleted."
+    say "Everybody signs in again. Whoever was removed since then has access again until you repeat it: the restore"
+    say "prints what to repeat."
     [ ! -f "$RELEASES/$NOW/.backup-before" ] || say "The backup made before $NOW: $(cat "$RELEASES/$NOW/.backup-before")"
     die "nothing was changed. To go on, add: --restore-database FILE"
 fi

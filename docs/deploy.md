@@ -296,8 +296,25 @@ data, so also in the EU, and delete it afterwards), not on the real one:
 5. Write down the date and how long it took.
 
 On the real server, a restore is: `systemctl stop ontagio`, `ontagio restore FILE`, `systemctl start ontagio`. `server.key` must
-be the one of that backup; if not, the restore stops and nothing changes. The database from
-before is kept inside PostgreSQL as `ontagio_before_DATE_TIME`. It needs disk space and holds personal data, so remove it when you are
+be the one of that backup; if not, the restore stops and nothing changes.
+
+**After a restore old access is valid again**, because the backup does not know what you withdrew later. The restore itself signs everybody
+out, forgets all browsers, revokes all keys for an AI, and makes links in e-mails and setup codes useless; each company sees a line in its log.
+It compares the backup with the data it replaces and prints numbers of what was withdrawn since. Repeat all of this, best before the start:
+
+| Done after the backup | Repeat it with |
+|---|---|
+| Person or company deactivated, person erased | `ontagio deactivate-user`, `erase-user`, `deactivate-org` |
+| Authenticator app reset or replaced, recovery codes used | `ontagio reset-2fa`; the person sets the app up again |
+| Password changed (the old one works again) | `ontagio reset-password`, or the person uses "I forgot my password" |
+| E-mail address changed (the old one counts again) | the person, in the console |
+| Access of Ontagio's staff to a company ended | staff app, the company's page |
+| Agent removed, Telegram chat unlinked, AI switched off | the company, in its console: tell it |
+
+If the replaced data is damaged or on another server, there is no list: use your own notes. **After a break-in** the list is not enough, and
+whoever got in could have changed it: new passwords, authenticator apps and agent keys for everybody.
+
+The database from before is kept inside PostgreSQL as `ontagio_before_DATE_TIME`. It needs disk space and holds personal data, so remove it when you are
 sure that you do not need it. This cannot be undone:
 
 ```sh
@@ -319,7 +336,8 @@ Your computer: make a new archive with a new name (step 5) and copy it. Server:
 
 It installs the new release beside the old one, stops Ontagio, makes a backup, switches and waits for `/healthz`. Ontagio is off
 for about a minute; browsers get an error, agents send their events later. If the check fails, the old release comes back by
-itself. If the new release had changed the database, the backup from a minute before comes back with it.
+itself. If the new release had changed the database, the backup from a minute before comes back with it; then everybody signs in again and
+the keys for an AI must be made again.
 
 Changes in `Caddyfile` are **not** copied, because you may have edited yours. Compare:
 `diff /etc/caddy/Caddyfile /opt/ontagio/current/deploy/server/Caddyfile`.
@@ -339,7 +357,7 @@ cannot open it. The script then says so and does nothing. You choose:
 - better: correct the problem in a new release and update; nothing is lost;
 - or `rollback.sh --restore-database /var/lib/ontagio/backups/FILE.dump` with the backup from before the update (the script names
   it). **Everything written since then is missing in Ontagio:** tickets, breach decisions, the 72 h clock, the log. Write down the
-  open cases first.
+  open cases first. Access withdrawn since then is valid again: see "After a restore" in step 11.
 
 ## 14. Watching it and keeping it up to date
 
