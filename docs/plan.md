@@ -7,7 +7,7 @@ Written 2026-12-24 from `design/soc-v2/` (page and DESIGN_PROMPT.md). First clie
 1. **Real data only.** A number that cannot be measured is not shown. Invented data exists only in demo mode, in its own database, with a DEMO mark.
 2. **Ontagio is its own server**, multi-client from the first day: every row belongs to an organisation and every query filters by it.
    Sawron stays a separate product (one company, on premises, several containers). It can become a source of alerts later.
-3. **Light first:** Python (aiohttp) and SQLite, no Docker, so it runs on the development laptop.
+3. **Light first:** Python (aiohttp) and a private PostgreSQL cluster of the same user, no Docker, so it runs on the development laptop.
 4. **Small own agent first, Wazuh later.** The agent reads the logs on the client's server and sends only the fields it recognises. Raw log lines never leave the server.
 5. **A person decides what is a breach.** The 72 h clock starts from the time a person confirms. Nothing is ever sent to the AEPD by Ontagio.
 6. **Staff console is a separate app**, never in the client's menu.
@@ -15,23 +15,29 @@ Written 2026-12-24 from `design/soc-v2/` (page and DESIGN_PROMPT.md). First clie
 
 ## Stages
 
-Work order given by the owner on 2026-12-25: all stages in sequence, each on its own branch with tests, merged into `main` locally and tagged.
-Decisions on the way: `docs/decisions.md`. Nothing is pushed, deployed or sent.
+Work order of the owner, 2026-12-25: finish up to "ready to deploy". A boss session plans, reviews and merges; workers write the code,
+each in its own branch and worktree (`.worktrees/<task>`). Nothing is pushed, deployed or sent. Decisions: `docs/decisions.md`.
 
-| Stage | Content | State |
-|---|---|---|
-| 1 | Server, sign-in, agent, detection rules, tickets, breach cases, console in ES/EN, demo mode | done, `stage-1` |
-| 2 | Two-step sign-in: authenticator app; "Is this you?" by e-mail with a number; code by e-mail; remembered devices; password reset; append-only log | done, `stage-2` |
-| 2-pg | PostgreSQL instead of SQLite: own cluster, Row-Level Security, migrations, backup and restore; deactivate instead of delete, erase personal data | next |
-| 3 | Alerts: Telegram, then e-mail | |
-| 4 | AI triage (Claude API), off by default, spending cap | |
-| 5 | MCP server, read-only | |
-| 6 | Wazuh intake adapter, Docker files (not run here) | |
-| 7 | WireGuard templates and docs only | |
-| 8 | Response console, dry-run only | |
-| 9 | Staff app: roles, least privilege | |
-| 10 | Payments: mock or test mode only | |
-| 11 | Security review, deployment files for a separate server with HTTPS | |
+The numbers below are the owner's final numbers. The older tags `stage-1` (first console) and `stage-2` (two-step sign-in) came before them;
+from here on the tags are `s01-postgresql`, `s02-deletion`, ...
+
+| Task | Content | Done when these pass | State |
+|---|---|---|---|
+| S1 | PostgreSQL instead of SQLite; private cluster; migrations; forced RLS; backup and restore; import from SQLite; `run.sh stop` | all old tests on PostgreSQL; app and sign-in roles are not owner/superuser/BYPASSRLS; no company set = no rows; a connection given back keeps no company; one company cannot read or change another's rows by SQL; audit, sign-in log and case history refuse UPDATE/DELETE/TRUNCATE; applied migration files cannot change; real restore gives equal counts and content; import from both old SQLite versions gives equal counts and keeps the file; Ctrl+C and `stop` leave no process | in work |
+| S2 | Deactivate instead of delete; erase personal data | schema test: every foreign key RESTRICT; no DELETE right on orgs, users, tickets, incidents; tickets, cases, audit stay after deactivation and erasure; cannot sign in; sessions, devices, codes, 2FA secrets gone; last active admin refused; same e-mail registers again as a new user without the old data | waits for S1 |
+| S3 | Two-step sign-in | built before this order (tag `stage-2`, 32 tests); verify on PostgreSQL, review by another worker | waits for S1 |
+| S4 | Telegram and e-mail alerts | the message has only ticket ID, severity, generic title, time left; no IP, name, host or log text can appear; fake receivers only; repeated and failed sends limited | waits for S2 |
+| S5 | AI triage (Claude API) | off by default; only listed fields leave; cap stops spending before the call; every error falls back to rules; no path from AI to breach, approval or L3 closing; prompt injection in fields changes nothing; fake API only | waits for S2 |
+| S6 | MCP server, read-only | no token = 401; one company only; no write tool exists; every call logged; tokens hashed, revocable | waits for S2 |
+| S7 | Wazuh intake adapter | sample alerts become the right events; unknown and broken alerts are counted, not sent; no raw text leaves; Docker files checked by `docker compose config`, not run | ready |
+| S8 | WireGuard templates and docs | templates parse; no real key in them; nothing on this laptop's network changes | ready |
+| S9 | Response console, dry-run | no code path runs a command; approval by a second step; every request, approval and refusal logged | waits for S4-S6 |
+| S10 | Staff app: roles, least privilege | separate app and cookie; each role sees only what it may; access tests between companies; customers refused, staff refused in the customer console | waits for S2 |
+| S11 | Payments, mock provider | prices in the settings; signed test webhooks, replay refused; plan changes only from a verified event; no real provider call | waits for S10 |
+| S12 | Security, secrets, dependency review; browser check ES and EN; deployment files, `docs/deploy.md` | review findings fixed or listed; all checks pass; deployment files checked without running them here | last |
+
+Rules for every task: own ports and own PostgreSQL test cluster; a time limit on every test run; what a run starts, it stops, also after a failure;
+browser checks one at a time (shared lock); no test is skipped or weakened. Migration numbers: S1 0001, S2 0002, S4 0004, S5 0005, S6 0006, S9 0009, S10 0010, S11 0011.
 
 ## Differences from the design, on purpose
 
