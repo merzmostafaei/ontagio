@@ -59,7 +59,7 @@ async def guard(request, handler):
     except web.HTTPException as exc:
         response = exc
     response.headers.update({"Content-Security-Policy": CSP, "X-Content-Type-Options": "nosniff",
-                             "Referrer-Policy": "no-referrer", "Cache-Control": "no-store" if request.path.startswith("/api/") else "no-cache"})
+                             "Referrer-Policy": "no-referrer", "Cache-Control": "no-store" if request.path.startswith(("/api/", "/mcp")) else "no-cache"})
     if isinstance(response, web.HTTPException):
         raise response
     return response
@@ -252,8 +252,8 @@ def make_app(ctx, *, secure_cookie=False, retention_days=30, background=True):
 
 
 async def tick(ctx, retention_days=30):
+    await auth.clean(ctx.db)
     async with ctx.db.door() as con:
-        await auth.clean(con)
         orgs = [r["id"] for r in await rows(con, "SELECT id FROM orgs WHERE deactivated_at IS NULL")]
     for org in orgs:
         async with ctx.db.tenant(org) as con:

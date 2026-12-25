@@ -4,7 +4,7 @@
 # ./run.sh stop       stop everything that this folder started
 # ./run.sh add-user   create a company and its user
 # ./run.sh add-staff | reset-2fa | reset-password | check-log   other local commands
-# ./run.sh backup | restore FILE | import-sqlite FILE
+# ./run.sh backup | restore FILE | import-sqlite FILE | new-key (only if server.key is lost for good)
 # ./run.sh test       automatic tests
 # The database (PostgreSQL, only for Ontagio) starts by itself and stops with the last program that uses it.
 set -e
@@ -16,8 +16,8 @@ PY="$HERE/.venv/bin/python"; cd server
 case "${1:-serve}" in
   serve) exec "$PY" -m ontagio serve ;;
   demo) exec "$PY" -m ontagio serve --demo ;;
-  stop|add-user|add-staff|reset-2fa|reset-password|check-log|backup) exec "$PY" -m ontagio "$1" ;;
-  restore|import-sqlite) exec "$PY" -m ontagio "$1" "$FILE" ;;
+  stop|add-user|add-staff|reset-2fa|reset-password|check-log|backup|new-key) exec "$PY" -m ontagio "$1" ;;
+  restore|import-sqlite) exec "$PY" -m ontagio "$1" "$FILE" ${3:+"$3"} ;;
   test) shift; exec "$PY" tests/run_all.py "$@" ;;
   *) sed -n '2,8p' ../run.sh; exit 2 ;;
 esac

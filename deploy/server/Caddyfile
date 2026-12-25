@@ -42,7 +42,7 @@ ontagio.example {
 
 	# Only what the console needs. A new page or entrance of Ontagio must be added here.
 	@console {
-		path / /link /static/* /api/* /agent/ontagio_agent.py /healthz
+		path / /link /static/* /api/* /mcp /agent/ontagio_agent.py /healthz
 		not path /static/dev /static/dev/* /static/demo-mail.html
 	}
 	handle @console {

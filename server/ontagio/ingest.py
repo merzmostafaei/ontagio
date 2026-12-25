@@ -108,7 +108,7 @@ async def handle(con, agent, body):
         await con.execute("UPDATE agents SET snapshot=%s WHERE org_id=%s AND id=%s", (Jsonb(snap), org, agent["id"]))
     for e in good:
         cur = await con.execute("INSERT INTO events(org_id,agent_id,uid,ts,kind,service,src_ip,suspicious,data) VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s) "
-                                "ON CONFLICT (agent_id,uid) DO NOTHING",
+                                "ON CONFLICT (org_id,agent_id,uid) DO NOTHING",
                                 (org, agent["id"], e["uid"], e["ts"], e["kind"], e["service"], e["src_ip"], rules.KINDS[e["kind"]], Jsonb(e["data"])))
         if cur.rowcount:
             stored += 1

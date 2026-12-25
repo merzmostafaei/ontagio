@@ -26,7 +26,11 @@ WRONG_CODES = 5                 # the fifth mistake ends it
 SENDS = 4                       # messages per sign-in: the first and three more
 SEND_GAP = 30                   # seconds between two of them
 MAILS_PER_HOUR = 10             # per account
+RESETS_PER_HOUR = 3             # anybody can ask for these, so they do not use up the messages above
 FAILS = 10                      # wrong second factors per account in ten minutes, over all sign-ins
+FAILS_PER_DAY = 30              # and in a day; reaching it opens a ticket. Both need the right password first
+NET_LIMIT = 24                  # wrong passwords from one IPv6 /48 in ten minutes; one customer line often has a whole one
+ACCOUNT_LIMIT = 100             # wrong passwords per account in ten minutes, from all addresses together
 DEVICE_SECONDS = 30 * 86400
 SETUP_SECONDS = 24 * 3600
 _EMAIL = re.compile(r"[^@\s,;<>\"]{1,64}@[^@\s,;<>\"]{1,190}")
@@ -62,6 +66,7 @@ async def forget(con, user_id, keep=None):
     await con.execute("DELETE FROM devices WHERE user_id=%s", (user_id,))
     await con.execute("UPDATE challenges SET status='dead' WHERE user_id=%s AND status IN ('waiting','approved')", (user_id,))
     await con.execute("UPDATE mail_links SET used=now() WHERE user_id=%s AND used IS NULL", (user_id,))
+    await con.execute("UPDATE mcp_tokens SET revoked=now() WHERE user_id=%s AND revoked IS NULL", (user_id,))      # the keys of their AI
 
 
 async def reset_second_factor(con, keys, user):
@@ -72,7 +77,8 @@ async def reset_second_factor(con, keys, user):
     await audit(con, user["org_id"], "local", "second_factor.reset", f"user:{user['id']}")
 
 
-# An account that may be used. FOR UPDATE: everything about one person's sign-in happens one after the other.
+# An account that may be used. Its lock: everything about one person's sign-in happens one after the other. It must be
+# FOR NO KEY UPDATE: every log line refers to the person (KEY SHARE), and FOR UPDATE would make the two wait for each other.
 _ACTIVE = "SELECT u.* FROM users u JOIN orgs o ON o.id=u.org_id WHERE u.deactivated_at IS NULL AND o.deactivated_at IS NULL AND "
 
 
@@ -81,11 +87,12 @@ async def user_by_email(con, email):
 
 
 async def locked_user(con, user_id):
-    return await one(con, _ACTIVE + "u.id=%s FOR UPDATE OF u", (user_id,))
+    return await one(con, _ACTIVE + "u.id=%s FOR NO KEY UPDATE OF u", (user_id,))
 
 
 class SignIn:
-    """Order of the locks, always: the person's row, then sign-ins in progress, then the log."""
+    """Order of the locks, always: the person's row, then sign-ins in progress, links and devices, then 7004, then the log
+    (7003). After the log nothing else is locked; the references to a person and a company share their locks."""
     def __init__(self, db, keys, mailer, base_url, timezone="Europe/Madrid"):
         self.db, self.keys, self.mailer = db, keys, mailer
         self.base, self.zone = base_url.rstrip("/"), ZoneInfo(timezone)
@@ -97,9 +104,16 @@ class SignIn:
     @contextlib.asynccontextmanager
     async def work(self):
         """One transaction. Messages leave only after it is saved."""
-        async with self.db.door() as con:
-            con.outbox = letters = []
-            yield con
+        letters, guessed = [], []
+        try:
+            async with self.db.door() as con:
+                con.outbox, con.guessed = letters, guessed
+                yield con
+        except Refused as exc:
+            if exc.keep:                    # the counted failure is saved, and with it the reason for a ticket
+                for user in guessed:
+                    self.background(self._guessing(user))
+            raise
         for to, subject, text in letters:
             self.background(self.send(to, subject, text))
 
@@ -130,17 +144,34 @@ class SignIn:
         con.outbox.append((to, subject, text))
 
     async def mails_left(self, con, user):
-        return await authlog.recent(con, user["id"], "mail.sent", 3600) < MAILS_PER_HOUR
+        return await authlog.mails(con, user["id"], False) < MAILS_PER_HOUR
 
     async def check_fails(self, con, user):
-        if await authlog.recent(con, user["id"], "second.failed", 600) >= FAILS:
+        if await authlog.failures(con, user["id"], 600) >= FAILS or await authlog.failures(con, user["id"], 86400) >= FAILS_PER_DAY:
             raise Refused("too_many", 429)
 
-    async def password_ok(self, user, password, keys):
-        """For a signed-in user who confirms with the password, and for the first step."""
-        if any(self.throttle.blocked(k) for k in keys):
+    async def failed(self, con, user, ip, method):
+        """Writes down a wrong second factor. The caller refuses with keep=True."""
+        await self.note(con, user, "second.failed", ip, method=method)
+        if await authlog.failures(con, user["id"], 86400) >= FAILS_PER_DAY:
+            con.guessed.append(user)
+
+    async def _guessing(self, user):
+        """One ticket per person and day: somebody has the password and is trying codes."""
+        try:
+            org, key = user["org_id"], f"{user['id']}:{now():%Y-%m-%d}"
+            async with self.db.tenant(org) as con:
+                await lock_org(con, org)
+                if not await one(con, "SELECT 1 FROM tickets WHERE org_id=%s AND dedupe=%s", (org, f"second_factor_guessing:0:{key}")):
+                    await rules.raise_ticket(con, org, None, "second_factor_guessing", key, "high", now(), FAILS_PER_DAY, {"service": "ontagio", "user_id": user["id"]})
+        except Exception:
+            log.exception("no ticket for guessed codes")
+
+    async def password_ok(self, user, password, limits):
+        """For a signed-in user who confirms with the password, and for the first step. limits: {counter: most failures}"""
+        if any(self.throttle.blocked(k, most) for k, most in limits.items()):
             raise Refused("too_many", 429)
-        tries = [(k, self.throttle.attempt(k)) for k in keys]
+        tries = [(k, self.throttle.attempt(k)) for k in limits]
         if not await asyncio.to_thread(auth.check_password, str(password)[:500], user["pw"] if user else None):
             return False
         for t in tries:
@@ -152,24 +183,26 @@ class SignIn:
         email, lang = str(body.get("email", "")).strip().lower()[:254], "en" if body.get("lang") == "en" else "es"
         async with self.work() as con:
             seen = await user_by_email(con, email)
-        if not await self.password_ok(seen, body.get("password", ""), (f"mail:{email}", f"ip:{ip}")):
-            async with self.work() as con:
-                await self.note(con, seen, "login.failed", ip)
-                if seen:
-                    await audit(con, seen["org_id"], seen["id"], "login.failed", "session")
+            known = device_token and await one(con, "SELECT d.id FROM devices d JOIN users u ON u.id=d.user_id WHERE d.token=%s AND d.expires>now() AND u.email=%s AND u.deactivated_at IS NULL",
+                                               (auth.token_hash(device_token), email))
+        # A stranger's wrong tries must not lock out the owner: they count for the stranger's address, and only in great
+        # numbers for the account. A browser that this account already approved has a counter of its own.
+        limits = {f"device:{known['id']}": 8} if known else {f"ip:{auth.network(ip)}": 8, f"net:{auth.network(ip, 48)}": NET_LIMIT, f"account:{email}": ACCOUNT_LIMIT}
+        if not await self.password_ok(seen, body.get("password", ""), limits):
+            self.background(self._login_failed(seen, ip))           # afterwards, so that the time tells nothing
             raise Refused("bad_login", 401)
         browser, device = describe(ua)
         async with self.work() as con:
             u = await locked_user(con, seen["id"])
             if not u or u["pw"] != seen["pw"]:              # changed while the password was being checked
                 raise Refused("bad_login", 401)
-            await self.check_fails(con, u)
             staff = u["role"] in STAFF
             if not staff and device_token:
                 d = await one(con, "UPDATE devices SET last_used=now() WHERE user_id=%s AND token=%s AND expires>now() RETURNING id",
                               (u["id"], auth.token_hash(device_token)))
                 if d:
                     return {"session": await self.session(con, u, ip, "device", d["id"])}
+            await self.check_fails(con, u)                  # not for a remembered device: it has no code to guess
             method = "totp" if u["totp"] else "setup" if staff else "email"
             number, token = f"{secrets.randbelow(90) + 10}", secrets.token_urlsafe(32)
             if method == "email" and not await self.mails_left(con, u):
@@ -186,6 +219,15 @@ class SignIn:
                 await self.send_link(con, c, u)
                 out["number"] = number
             return out
+
+    async def _login_failed(self, user, ip):
+        try:
+            async with self.work() as con:
+                await self.note(con, user, "login.failed", ip)
+                if user:
+                    await audit(con, user["org_id"], user["id"], "login.failed", "session")
+        except Exception:
+            log.exception("a failed sign-in was not written down")
 
     async def session(self, con, u, ip, how, device_id=None):
         token = await auth.new_session(con, u, device_id)
@@ -256,7 +298,7 @@ class SignIn:
         """Counts it. The count is saved although the answer is no."""
         n = c["wrong"] + 1
         await con.execute("UPDATE challenges SET wrong=%s,status=%s WHERE id=%s", (n, "dead" if n >= limit else c["status"], c["id"]))
-        await self.note(con, u, "second.failed", ip, method=c["method"])
+        await self.failed(con, u, ip, c["method"])
         raise Refused("signin_expired" if n >= limit else "wrong_code", 401, keep=True)
 
     async def verify(self, pending, body, ip):
@@ -275,10 +317,13 @@ class SignIn:
                     await self.wrong(con, c, u, ip, WRONG_CODES)
                 return await self.finish(con, c, u, ip, how)
             if c["method"] == "enroll":
+                if u["totp"] or not u["setup"]:             # another browser used this setup code first
+                    raise Refused("signin_expired", 401)
                 step = totp.match(self.keys.open(c["secret"], u["id"]), code, 0)
                 if step is None:
                     await self.wrong(con, c, u, ip, WRONG_CODES)
                 await con.execute("UPDATE users SET totp=%s,totp_step=%s,setup='',setup_until=NULL WHERE id=%s", (c["secret"], step, u["id"]))
+                await con.execute("UPDATE challenges SET status='dead' WHERE user_id=%s AND id<>%s AND status IN ('waiting','approved')", (u["id"], c["id"]))
                 await self.note(con, u, "totp.on", ip)
                 return await self.finish(con, c, u, ip, "totp") | {"recovery": await self.new_recovery(con, u)}
             raise Refused("wrong_step")
@@ -322,6 +367,7 @@ class SignIn:
     # --- links from e-mails. Looking changes nothing; only a sent form does.
     async def find_link(self, con, token, ip):
         """(kind, row, person). The person's row is locked first, then the link's."""
+        ip = auth.network(ip)
         if self.links.blocked(ip):
             raise Refused("too_many", 429)
         kind, _, secret = str(token)[:200].partition(".")
@@ -397,9 +443,10 @@ class SignIn:
     async def forgot(self, body, ip):
         """Always the same answer at the same speed: the work happens afterwards. Staff accounts have no reset by e-mail:
         that is a local command."""
-        if self.throttle.blocked(f"forgot:{ip}"):
+        key = f"forgot:{auth.network(ip)}"
+        if self.throttle.blocked(key):
             raise Refused("too_many", 429)
-        self.throttle.attempt(f"forgot:{ip}")
+        self.throttle.attempt(key)
         self.background(self._forgot(str(body.get("email", "")).strip().lower()[:254], "en" if body.get("lang") == "en" else "es", ip))
         return {}
 
@@ -408,7 +455,7 @@ class SignIn:
             async with self.work() as con:
                 found = await user_by_email(con, email)
                 u = found and await locked_user(con, found["id"])
-                if u and u["role"] not in STAFF and await self.mails_left(con, u):
+                if u and u["role"] not in STAFF and await authlog.mails(con, u["id"], True) < RESETS_PER_HOUR:
                     await self.note(con, u, "password.reset_asked", ip)
                     await self.mail_link(con, "r", u, u["email"], "reset", lang)
         except Exception:
@@ -417,7 +464,10 @@ class SignIn:
     async def set_password(self, con, u, pw, ip, action, keep=None):
         await con.execute("UPDATE users SET pw=%s WHERE id=%s", (pw, u["id"]))
         await forget(con, u["id"], keep)
-        await self.note(con, u, action, ip)
+        # Wrong codes of whoever knew the old password no longer count. With an app not after a reset by e-mail, and only once a
+        # day after a change: a thief with the mailbox, or with an open session and the password, would get new guesses each time.
+        restart = not u["totp"] or action == "password.changed" and not await authlog.restarted(con, u["id"], 86400)
+        await self.note(con, u, action, ip, restart=restart)
         await audit(con, u["org_id"], u["id"], action, "account")
         await self.post(con, u, u["email"], "password_changed", u["lang"], time=self.clock())
 
@@ -425,7 +475,7 @@ class SignIn:
         """Checks the password of a signed-in person; the hash is what must still be there when the change is made."""
         async with self.work() as con:
             u = await one(con, _ACTIVE + "u.id=%s", (me["id"],))
-        if not await self.password_ok(u, body.get("password", ""), (f"confirm:{me['id']}",)):
+        if not await self.password_ok(u, body.get("password", ""), {f"confirm:{me['id']}": 8}):
             async with self.work() as con:
                 await self.note(con, me, "confirm.failed", ip)
             raise Refused("bad_password")
@@ -440,7 +490,7 @@ class SignIn:
     async def confirm_code(self, con, u, body, ip):
         await self.check_fails(con, u)
         if not await self.use_code(con, u, re.sub(r"\s", "", str(body.get("code", "")))[:40]):
-            await self.note(con, u, "second.failed", ip, method="confirm")
+            await self.failed(con, u, ip, "confirm")
             raise Refused("wrong_code", keep=True)
 
     async def confirm_email(self, con, row, u, ip):
@@ -488,7 +538,7 @@ class SignIn:
                 await self.check_fails(con, u)
                 step = totp.match(self.keys.open(u["totp_new"], u["id"]), re.sub(r"\s", "", str(body.get("code", ""))), 0)
                 if step is None:
-                    await self.note(con, u, "second.failed", ip, method="enroll")
+                    await self.failed(con, u, ip, "enroll")
                     raise Refused("wrong_code", keep=True)
                 await con.execute("UPDATE users SET totp=totp_new,totp_new='',totp_step=%s WHERE id=%s", (step, u["id"]))
                 await forget(con, u["id"], keep)            # those devices were approved with a weaker factor

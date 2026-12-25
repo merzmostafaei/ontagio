@@ -18,7 +18,11 @@ Plan and decisions: `docs/plan.md`. Original designs: `design/`.
 It needs the PostgreSQL package of the system (Ubuntu/Debian: `sudo apt install postgresql`), but not its running server: Ontagio
 makes a private cluster in `server/data/pg`, only on 127.0.0.1, on a free port from 5544 up. Its passwords are written to
 `config/ontagio.local.json` (not in git). **Keep `server/data/`, `server/data/server.key` and that settings file together.**
-Data of the first versions (SQLite): `./run.sh import-sqlite FILE`.
+If `server.key` is missing or is not the one of this data, Ontagio stops and asks for the right one; a restore changes nothing then.
+**Only if it is lost for good:** `./run.sh new-key` makes a new one. It removes everybody's authenticator app and recovery codes;
+then run `./run.sh reset-2fa` for each person of the staff. The old lines of the sign-in log can no longer be checked. To bring
+back a backup without its key: `./run.sh restore FILE --key-lost`, then `new-key`.
+Data of the first versions (SQLite): put its `server.key` into `server/data/`, then `./run.sh import-sqlite FILE`.
 
 Second step of the sign-in: without a mail account the messages are only saved, in `server/data/mail/` (demo: http://localhost:8090/demo/mail).
 Other local commands: `./run.sh add-staff`, `reset-2fa`, `reset-password`, `check-log`. Settings: `config/ontagio.example.json`.
