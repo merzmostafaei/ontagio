@@ -1,0 +1,37 @@
+"""The parts that can be worked on separately. Each is one module here and, if it has a page, one file in web/parts/.
+
+A module may define:
+  DEFAULTS             its settings, under its own name in the settings file
+  setup(app, ctx)      adds routes. /api/... is only reached by a signed-in person (request[USER]) and, for changes, only with
+                       our header; any other path must check who is asking by itself
+  async tick(ctx)      every 30 seconds
+  async state(ctx, con, user)   a dict for the page, S.<name>; con is the open transaction of that person's company
+"""
+import logging
+
+from . import alerts, billing, mcp, people, response, staff, triage
+
+log = logging.getLogger("ontagio")
+ALL = {"alerts": alerts, "triage": triage, "mcp": mcp, "response": response, "staff": staff, "billing": billing, "people": people}
+
+
+def defaults():
+    return {name: m.DEFAULTS for name, m in ALL.items()}
+
+
+def setup(app, ctx):
+    for m in ALL.values():
+        m.setup(app, ctx)
+
+
+async def tick(ctx):
+    for name, m in ALL.items():
+        if hasattr(m, "tick"):
+            try:
+                await m.tick(ctx)
+            except Exception:
+                log.exception("%s: tick failed", name)
+
+
+async def state(ctx, con, user):
+    return {name: await m.state(ctx, con, user) for name, m in ALL.items() if hasattr(m, "state")}

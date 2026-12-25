@@ -2,13 +2,15 @@
 import asyncio
 import re
 import time
+from datetime import timedelta
 
 import pytest
 from aiohttp.test_utils import TestClient, TestServer
 
-from ontagio import auth, authlog, db, keys, mail, signin, totp
-from ontagio.app import make_app
+from ontagio import auth, authlog, config, keys, mail, signin, totp
 from ontagio.__main__ import add_user
+from ontagio.app import make_app
+from ontagio.web_tools import Ctx
 
 PW = "a long password 1"
 H = {"X-Ontagio": "1", "User-Agent": "Mozilla/5.0 (X11; Linux x86_64) Chrome/140.0 Safari/537.36"}
@@ -16,13 +18,30 @@ H = {"X-Ontagio": "1", "User-Agent": "Mozilla/5.0 (X11; Linux x86_64) Chrome/140
 
 class World:
     """One server, its mailbox, and as many browsers as a test needs."""
-    def __init__(self):
-        self.con, self.keys, self.mailer = db.connect(":memory:"), keys.Keys(b"k" * 32), mail.MemoryMailer()
-        self.door = signin.SignIn(self.con, self.keys, self.mailer, "http://ontagio.test")
-        self.server, self.clients = TestServer(make_app(self.con, self.door, background=False)), []
-        add_user(self.con, "One", "a@one.test", "A", PW)
-        add_user(self.con, "Two", "b@two.test", "B", PW)
-        add_user(self.con, "Ontagio", "s@staff.test", "S", PW, "admin")
+    def __init__(self, db, root):
+        self.db, self.con, self.keys, self.mailer = db, root, keys.Keys(b"k" * 32), mail.MemoryMailer()
+        self.door = signin.SignIn(db, self.keys, self.mailer, "http://ontagio.test")
+        self.ctx = Ctx(db, self.keys, config.defaults(), self.mailer, self.door)
+        self.server, self.clients = TestServer(make_app(self.ctx, background=False)), []
+
+    async def people(self):
+        await add_user(self.db, "One", "a@one.test", "A", PW)
+        await add_user(self.db, "Two", "b@two.test", "B", PW)
+        await add_user(self.db, "Ontagio", "s@staff.test", "S", PW, "admin")
+        return self
+
+    async def staff(self):
+        async with self.db.door() as con:
+            return await signin.user_by_email(con, "s@staff.test")
+
+    async def setup_code(self):
+        u = await self.staff()
+        async with self.db.door() as con:
+            return await signin.setup_code(con, self.keys, u)
+
+    async def check_log(self):
+        async with self.db.door() as con:
+            return await authlog.check(con, self.keys)
 
     async def browser(self):
         c = TestClient(self.server)
@@ -35,7 +54,7 @@ class World:
         return r.status, await r.json()
 
     async def mails(self):
-        await asyncio.gather(*self.door.sending)
+        await self.door.drain()
         return self.mailer.box
 
     async def token(self):
@@ -60,24 +79,26 @@ class World:
 
     def later(self, seconds):
         """Moves everything that is stored into the past."""
-        self.con.execute("UPDATE challenges SET expires=expires-?,last_send=last_send-?", (seconds, seconds))
-        self.con.execute("UPDATE mail_links SET expires=expires-?", (seconds,))
-        self.con.execute("UPDATE devices SET expires=expires-?", (seconds,))
+        by = timedelta(seconds=seconds)
+        self.con.execute("UPDATE challenges SET expires=expires-%s,last_send=last_send-%s", (by, by))
+        self.con.execute("UPDATE mail_links SET expires=expires-%s", (by,))
+        self.con.execute("UPDATE devices SET expires=expires-%s", (by,))
 
     def dump(self):
-        return "\n".join(str(tuple(r)) for t in ("challenges", "mail_links", "devices", "sessions", "users", "recovery_codes", "auth_log", "audit")
+        return "\n".join(str(r) for t in ("challenges", "mail_links", "devices", "sessions", "users", "recovery_codes", "auth_log", "audit")
                          for r in self.con.execute(f"SELECT * FROM {t}"))
 
     def actions(self):
-        return [r["action"] for r in self.con.execute("SELECT action FROM auth_log ORDER BY id")]
+        return [r[0] for r in self.con.execute("SELECT action FROM auth_log ORDER BY id")]
 
 
 @pytest.fixture
-async def w():
-    world = World()
+async def w(db, root):
+    world = await World(db, root).people()
     yield world
     for c in world.clients:
         await c.close()
+    await world.door.drain()
 
 
 def other(number):
@@ -301,8 +322,7 @@ def app_code(secret, ahead=0):
 
 
 async def register_staff(w, c):
-    u = w.con.execute("SELECT * FROM users WHERE email='s@staff.test'").fetchone()
-    setup = signin.setup_code(w.con, w.keys, u["id"])
+    setup = await w.setup_code()
     assert (await w.start(c, "s@staff.test"))[1] == {"step": "setup"}
     assert await w.post(c, "login/setup", code="wrong") == (401, {"error": "wrong_code"})
     _, r = await w.post(c, "login/setup", code=setup.lower())
@@ -356,9 +376,8 @@ async def test_recovery_codes_work_once_and_are_hashed(w):
 
 async def test_setup_code_is_needed_and_expires(w):
     c = await w.browser()
-    u = w.con.execute("SELECT * FROM users WHERE email='s@staff.test'").fetchone()
-    code = signin.setup_code(w.con, w.keys, u["id"])
-    w.con.execute("UPDATE users SET setup_until=setup_until-?", (signin.SETUP_SECONDS + 1,))
+    code = await w.setup_code()
+    w.con.execute("UPDATE users SET setup_until=setup_until-%s", (timedelta(seconds=signin.SETUP_SECONDS + 1),))
     await w.start(c, "s@staff.test")
     assert (await w.post(c, "login/verify", code=code))[1] == {"error": "wrong_step"}
     assert (await w.post(c, "login/setup", code=code))[0] == 401
@@ -410,8 +429,9 @@ async def test_device_cookie_flags(w):
     r = await c.post("/api/login/status", json={}, headers=H)
     cookie = next(v for v in r.headers.getall("Set-Cookie") if v.startswith("ontagio_device="))
     assert "HttpOnly" in cookie and "SameSite=Strict" in cookie and "Max-Age=2592000" in cookie
+    w.con.execute("DELETE FROM sessions")
     w.con.execute("DELETE FROM devices")
-    safe = TestClient(TestServer(make_app(w.con, w.door, secure_cookie=True, background=False)))
+    safe = TestClient(TestServer(make_app(w.ctx, secure_cookie=True, background=False)))
     await safe.start_server()
     w.clients.append(safe)
     r = await safe.post("/api/login", json={"email": "a@one.test", "password": PW}, headers=H)
@@ -476,9 +496,9 @@ async def test_reset_does_not_remove_the_app(w):
 async def test_local_reset(w):
     c = await w.browser()
     secret, codes = await register_staff(w, c)
-    u = w.con.execute("SELECT * FROM users WHERE email='s@staff.test'").fetchone()
-    with db.transaction(w.con):
-        signin.reset_second_factor(w.con, w.keys, u)
+    u = await w.staff()
+    async with w.db.door() as con:
+        await signin.reset_second_factor(con, w.keys, u)
     assert not await w.inside(c) and (await w.start(c, "s@staff.test"))[1] == {"step": "setup"}
     assert (await w.post(c, "login/verify", code=codes[0]))[0] == 400
     assert w.actions().count("reset.local") == 1
@@ -491,35 +511,98 @@ async def test_the_log_cannot_be_changed(w):
         for sql in (f"UPDATE {table} SET action='x'", f"DELETE FROM {table}"):
             with pytest.raises(Exception, match="append only"):
                 w.con.execute(sql)
-    n, bad = authlog.check(w.con, w.keys)
+    n, bad = await w.check_log()
     assert n == len(w.actions()) and bad is None
-    w.con.execute("DROP TRIGGER auth_log_no_update")            # somebody with the database file
+    w.con.execute("SET session_replication_role=replica")       # somebody with the superuser's password
     w.con.execute("UPDATE auth_log SET ip='1.2.3.4' WHERE id=2")
-    assert authlog.check(w.con, w.keys)[1] == 2
+    assert (await w.check_log())[1] == 2
 
 
 async def test_address_behind_the_proxy(w):
-    app = make_app(w.con, w.door, secure_cookie=True, background=False)
+    app = make_app(w.ctx, secure_cookie=True, background=False)
     c = TestClient(TestServer(app))
     await c.start_server()
     w.clients.append(c)
     await c.post("/api/login", json={"email": "a@one.test", "password": "x"}, headers=H | {"X-Forwarded-For": "6.6.6.6, 203.0.113.7"})
-    assert w.con.execute("SELECT ip FROM auth_log ORDER BY id DESC").fetchone()[0] == "203.0.113.7"
+    assert w.con.execute("SELECT ip FROM auth_log ORDER BY id DESC LIMIT 1").fetchone()[0] == "203.0.113.7"
     plain = await w.browser()
     await plain.post("/api/login", json={"email": "a@one.test", "password": "x"}, headers=H | {"X-Forwarded-For": "6.6.6.6"})
-    assert w.con.execute("SELECT ip FROM auth_log ORDER BY id DESC").fetchone()[0] == "127.0.0.1"
+    assert w.con.execute("SELECT ip FROM auth_log ORDER BY id DESC LIMIT 1").fetchone()[0] == "127.0.0.1"
 
 
-def test_upgrade_from_the_first_version(tmp_path):
-    import sqlite3
-    old = sqlite3.connect(tmp_path / "x.db")
-    old.executescript(db.SCHEMA)
-    old.execute("INSERT INTO orgs(slug,name,created) VALUES('c','C',0)")
-    old.execute("INSERT INTO users(org_id,email,name,pw,created) VALUES(1,'c@c.test','c','x',0)")
-    old.execute("INSERT INTO sessions VALUES('t',1,9e9)")
-    old.commit()
-    old.close()
-    for _ in range(2):
-        con = db.connect(tmp_path / "x.db")
-        assert con.execute("SELECT role FROM users").fetchone()[0] == "customer" and not con.execute("SELECT 1 FROM sessions").fetchone()
-        con.close()
+# --- many at once: the limits hold when requests arrive together
+
+async def test_parallel_wrong_numbers(w):
+    c = await w.browser()
+    _, r = await w.start(c)
+    token = await w.token()
+    rs = await asyncio.gather(*(w.post(c, "link/answer", token=token, answer="yes", number=other(r["number"])) for _ in range(8)))
+    assert sorted(x[1]["error"] for x in rs) == ["link_dead"] * 6 + ["signin_expired", "wrong_code"]
+    assert w.actions().count("second.failed") == 2
+
+
+async def test_parallel_wrong_codes(w):
+    c = await w.browser()
+    await w.start(c)
+    w.later(31)
+    await w.post(c, "login/code")
+    rs = await asyncio.gather(*(w.post(c, "login/verify", code="x") for _ in range(12)))
+    assert sorted(x[1]["error"] for x in rs) == ["signin_expired"] * 8 + ["wrong_code"] * 4 and w.actions().count("second.failed") == 5
+
+
+async def test_parallel_wrong_passwords(w):
+    c = await w.browser()
+    rs = await asyncio.gather(*(w.start(c, password="wrong") for _ in range(20)))
+    assert sorted(x[0] for x in rs) == [401] * 8 + [429] * 12
+
+
+async def test_one_link_in_parallel_works_once(w):
+    c, x = await w.browser(), await w.browser()
+    _, r = await w.start(c)
+    token = await w.token()
+    rs = await asyncio.gather(*(w.post(x, "link/answer", token=token, answer="yes", number=r["number"]) for _ in range(6)))
+    assert sorted(s for s, _ in rs) == [200] + [400] * 5
+    rs = await asyncio.gather(*(w.post(c, "login/status") for _ in range(6)))
+    assert sorted(s for s, _ in rs) == [200] + [401] * 5 and w.con.execute("SELECT count(*) FROM sessions").fetchone()[0] == 1
+    await w.post(x, "forgot", email="a@one.test")
+    token = await w.token()
+    rs = await asyncio.gather(*(w.post(x, "link/answer", token=token, password=f"a brand new one {n}") for n in range(5)))
+    assert sorted(s for s, _ in rs) == [200] + [400] * 4
+
+
+async def test_one_app_code_in_parallel_works_once(w):
+    c = await w.browser()
+    secret, codes = await register_staff(w, c)
+    for code in (app_code(secret), codes[0]):
+        browsers = [await w.browser() for _ in range(4)]
+        for b in browsers:
+            await w.start(b, "s@staff.test")
+        rs = await asyncio.gather(*(w.post(b, "login/verify", code=code) for b in browsers))
+        assert sorted(s for s, _ in rs) == [200] + [401] * 3
+    assert (await w.check_log())[1] is None                     # the chain did not fork
+
+
+async def test_nobody_enters_a_deactivated_account_or_company(w):
+    c = await w.enter(await w.browser())
+    for sql in ("UPDATE users SET deactivated_at={} WHERE email='a@one.test'", "UPDATE orgs SET deactivated_at={} WHERE slug='one'"):
+        _, r = await w.start(await w.browser())
+        d = w.clients[-1]
+        token = await w.token()
+        w.con.execute(sql.format("now()"))
+        assert not await w.inside(c)
+        assert (await w.start(c))[1] == {"error": "bad_login"}
+        assert (await w.post(d, "login/status"))[0] == 401
+        assert (await w.post(d, "link/answer", token=token, answer="yes", number=r["number"]))[1] == {"error": "link_dead"}
+        sent = len(await w.mails())
+        await w.post(c, "forgot", email="a@one.test")
+        assert len(await w.mails()) == sent
+        w.con.execute(sql.format("NULL"))
+        assert await w.inside(c)
+
+
+async def test_no_mail_when_the_transaction_fails(w):
+    with pytest.raises(ZeroDivisionError):
+        async with w.door.work() as con:
+            await w.door.post(con, await w.staff(), "x@y.test", "code", "es", code="1", browser="", device="", time="")
+            raise ZeroDivisionError
+    assert await w.mails() == [] and "mail.sent" not in w.actions()

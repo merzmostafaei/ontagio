@@ -1,0 +1,92 @@
+"""Copies the data of the first versions, which used SQLite. The old file is only read; a copy of it is made first.
+
+People become numbers in the logs: names and e-mail addresses are not carried into them. Sessions, sign-ins in progress and
+e-mail links are not copied: everybody signs in again. The sign-in log gets a new chain, because its lines are written differently."""
+import json
+import sqlite3
+from datetime import datetime, timezone
+
+from psycopg import sql
+from psycopg.types.json import Jsonb
+
+from . import authlog, pg
+
+COPIED = ("orgs", "users", "devices", "recovery_codes", "agents", "events", "tickets", "incidents", "audit", "auth_log")
+
+
+def when(v):
+    return datetime.fromtimestamp(v, timezone.utc) if v else None
+
+
+def run(cluster, database, file, backups, keys, stamp, say=print):
+    backups.mkdir(parents=True, exist_ok=True, mode=0o700)
+    copy = backups / f"sqlite-{stamp}.db"
+    source = sqlite3.connect(f"{file.resolve().as_uri()}?mode=ro", uri=True)
+    with sqlite3.connect(copy) as target:
+        source.backup(target)
+    source.close()
+    copy.chmod(0o600)
+    say(f"Copy of the old file: {copy}")
+    old = sqlite3.connect(copy)
+    old.row_factory = sqlite3.Row
+    there = {r[0] for r in old.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+    data = {t: [dict(r) for r in old.execute(f"SELECT * FROM {t} ORDER BY rowid")] if t in there else [] for t in COPIED}
+    old.close()
+    with cluster.connect(database, pg.SUPER) as con, con.transaction():
+        for t in COPIED:
+            if con.execute(sql.SQL("SELECT EXISTS(SELECT 1 FROM {})").format(sql.Identifier(t))).fetchone()[0]:
+                raise SystemExit("The new database already has data. Nothing was changed.")
+        lost = _copy(con, data, keys)
+        wrong = {t: (len(data[t]), n) for t in COPIED if (n := con.execute(sql.SQL("SELECT count(*) FROM {}").format(sql.Identifier(t))).fetchone()[0]) != len(data[t])}
+        if wrong:
+            raise SystemExit(f"The row counts differ {wrong}. Nothing was changed.")
+    say("Copied, and the counts are equal: " + ", ".join(f"{t} {len(data[t])}" for t in COPIED))
+    if lost:
+        say(f"{lost} log lines were by an address that no longer belongs to a user; they are marked as 'unknown'. The old file still has them.")
+    return data
+
+
+def _copy(con, data, keys):
+    def put(table, row):
+        con.execute(sql.SQL("INSERT INTO {} ({}) OVERRIDING SYSTEM VALUE VALUES ({})").format(
+            sql.Identifier(table), sql.SQL(",").join(map(sql.Identifier, row)), sql.SQL(",").join(sql.Placeholder() * len(row))), list(row.values()))
+    people, org_of, lost = {u["email"]: u["id"] for u in data["users"]}, {u["id"]: u["org_id"] for u in data["users"]}, 0
+    for r in data["orgs"]:
+        put("orgs", r | {"created": when(r["created"]) or datetime.fromtimestamp(0, timezone.utc)})
+    for r in data["users"]:
+        put("users", r | {"created": when(r["created"]) or datetime.fromtimestamp(0, timezone.utc), "layout": Jsonb(json.loads(r["layout"])) if r["layout"] else None,
+                          "setup_until": when(r.get("setup_until"))})
+    for r in data["devices"]:
+        put("devices", r | {k: when(r[k]) for k in ("created", "last_used", "expires")} | {"org_id": org_of[r["user_id"]]})
+    for n, r in enumerate(data["recovery_codes"], 1):
+        put("recovery_codes", r | {"id": n, "org_id": org_of[r["user_id"]], "used": when(r["used"])})
+    for r in data["agents"]:
+        put("agents", r | {"created": when(r["created"]), "last_seen": when(r["last_seen"]), "revoked": when(r["revoked"]), "snapshot": Jsonb(json.loads(r["snapshot"]))})
+    for r in data["events"]:
+        put("events", r | {"ts": when(r["ts"]), "suspicious": bool(r["suspicious"]), "data": Jsonb(json.loads(r["data"]))})
+    for r in data["tickets"]:
+        d = json.loads(r["data"])
+        if "account" in d:
+            d["user_id"] = people.get(d.pop("account"))
+        put("tickets", r | {"agent_id": r["agent_id"] or None, "data": Jsonb(d), "closed_by": people.get(r["closed_by"]),
+                            **{k: when(r[k]) for k in ("first_ts", "last_ts", "closed_at")}})
+    for r in data["incidents"]:
+        new = r | {k: when(r[k]) for k in ("aware_at", "created", "approved_at", "notified_at")} | {"approved_by": people.get(r["approved_by"]), "fields": Jsonb(json.loads(r["fields"]))}
+        put("incidents", new)
+        con.execute("INSERT INTO incident_history(org_id,incident_id,user_id,action,status,fields,note) VALUES(%s,%s,NULL,'imported',%s,%s,%s)",
+                    (r["org_id"], r["id"], r["status"], new["fields"], r["dismiss_reason"]))
+    for r in data["audit"]:
+        person = people.get(r["actor"])
+        actor = "user" if person else {"rules": "rules", "local command": "local"}.get(r["actor"], "unknown")
+        lost += actor == "unknown"
+        target = r["target"] if "@" not in r["target"] else f"user:{people.get(r['target'], 'unknown')}"
+        details = {k: v for k, v in json.loads(r["details"]).items() if "@" not in str(v)}
+        put("audit", {"id": r["id"], "org_id": r["org_id"], "ts": when(r["ts"]), "actor": actor, "user_id": person, "action": r["action"], "target": target, "details": Jsonb(details)})
+    before = ""
+    for r in data["auth_log"]:
+        row = (when(r["ts"]), org_of.get(r["user_id"]), r["user_id"], r["action"], r["ip"], {k: v for k, v in json.loads(r["details"]).items() if "@" not in str(v)})
+        before = keys.chain(before, authlog.line(*row))
+        put("auth_log", {"id": r["id"], "ts": row[0], "org_id": row[1], "user_id": row[2], "action": row[3], "ip": row[4], "details": Jsonb(row[5]), "chain": before})
+    for t in (*COPIED, "incident_history"):
+        con.execute(sql.SQL("SELECT setval(pg_get_serial_sequence({}, 'id'), COALESCE(MAX(id),1), MAX(id) IS NOT NULL) FROM {}").format(sql.Literal(t), sql.Identifier(t)))
+    return lost

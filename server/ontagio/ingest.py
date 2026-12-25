@@ -3,8 +3,12 @@ import ipaddress
 import json
 import re
 import time
+from datetime import datetime, timezone
+
+from psycopg.types.json import Jsonb
 
 from . import rules
+from .db import lock_org, now
 
 MAX_BODY = 512 * 1024
 MAX_EVENTS = 500
@@ -16,7 +20,8 @@ class Bad(ValueError):
 
 
 def _text(v, limit):
-    return re.sub(r"[\x00-\x1f\x7f]", " ", str(v))[:limit]
+    # control characters, and halves of characters that no database can store
+    return re.sub(r"[\x00-\x1f\x7f\ud800-\udfff]", " ", str(v))[:limit]
 
 
 def _num(v, low, high):
@@ -52,7 +57,7 @@ def clean_event(e, now):
         if k in raw:
             data[k] = _text(raw[k], 80)
     ts = float(_num(e.get("ts"), now - 7 * 86400, now + 300))
-    return {"uid": str(e["uid"]), "ts": min(ts, now), "kind": e["kind"], "service": _text(e.get("service", ""), 60),
+    return {"uid": str(e["uid"]), "ts": datetime.fromtimestamp(min(ts, now), timezone.utc), "kind": e["kind"], "service": _text(e.get("service", ""), 60),
             "src_ip": ip, "data": data}
 
 
@@ -78,8 +83,7 @@ def _place(p):
     return {"label": _text(p["label"], 40), "lat": _num(p["lat"], -90, 90), "lon": _num(p["lon"], -180, 180)}
 
 
-def handle(con, agent, body):
-    now = time.time()
+async def handle(con, agent, body):
     try:
         msg = json.loads(body)
         if not isinstance(msg, dict):
@@ -90,22 +94,23 @@ def handle(con, agent, body):
         snap = clean_snapshot(msg["snapshot"]) if "snapshot" in msg else None
     except (KeyError, TypeError, AttributeError, RecursionError, ValueError) as exc:
         raise Bad(str(exc) or "bad message") from None
-    good, refused = [], 0
+    good, refused, org = [], 0, agent["org_id"]
     for e in events:
         try:
-            good.append(clean_event(e, now))
+            good.append(clean_event(e, time.time()))
         except (ValueError, TypeError):
             refused += 1
     good.sort(key=lambda e: e["ts"])
     stored = 0
-    con.execute("UPDATE agents SET last_seen=?,version=? WHERE id=?", (now, _text(msg.get("version", ""), 20), agent["id"]))
+    await lock_org(con, org)
+    await con.execute("UPDATE agents SET last_seen=%s,version=%s WHERE org_id=%s AND id=%s", (now(), _text(msg.get("version", ""), 20), org, agent["id"]))
     if snap is not None:
-        con.execute("UPDATE agents SET snapshot=? WHERE id=?", (json.dumps(snap, ensure_ascii=False), agent["id"]))
+        await con.execute("UPDATE agents SET snapshot=%s WHERE org_id=%s AND id=%s", (Jsonb(snap), org, agent["id"]))
     for e in good:
-        cur = con.execute("INSERT OR IGNORE INTO events(org_id,agent_id,uid,ts,kind,service,src_ip,suspicious,data) VALUES(?,?,?,?,?,?,?,?,?)",
-                          (agent["org_id"], agent["id"], e["uid"], e["ts"], e["kind"], e["service"], e["src_ip"],
-                           rules.KINDS[e["kind"]], json.dumps(e["data"], ensure_ascii=False)))
+        cur = await con.execute("INSERT INTO events(org_id,agent_id,uid,ts,kind,service,src_ip,suspicious,data) VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s) "
+                                "ON CONFLICT (agent_id,uid) DO NOTHING",
+                                (org, agent["id"], e["uid"], e["ts"], e["kind"], e["service"], e["src_ip"], rules.KINDS[e["kind"]], Jsonb(e["data"])))
         if cur.rowcount:
             stored += 1
-            rules.on_event(con, agent["org_id"], agent["id"], e)
+            await rules.on_event(con, org, agent["id"], e)
     return {"stored": stored, "duplicates": len(good) - stored, "refused": refused}

@@ -1,34 +1,44 @@
-"""python -m ontagio serve [--demo] | add-user | add-staff | reset-2fa | reset-password | check-log"""
+"""python -m ontagio serve [--demo] | stop | add-user | add-staff | reset-2fa | reset-password | check-log |
+backup | restore FILE | import-sqlite FILE"""
 import argparse
+import asyncio
 import getpass
 import ipaddress
+import json
 import logging
 import os
 import re
 import secrets
+import signal
 import sys
 import time
 from pathlib import Path
 
 from aiohttp import web
 
-from . import auth, authlog, config, db, keys as keyfile, mail, signin
+from . import auth, authlog, config, keys as keyfile, mail, pg, signin, sqlite_import
 from .app import make_app
+from .db import DB, one
 from .demo import seed
+from .web_tools import Ctx
 
 STAFF_ORG = "_ontagio"              # no company can get this short name
+COMMANDS = ("serve", "stop", "add-user", "add-staff", "reset-2fa", "reset-password", "check-log", "backup", "restore", "import-sqlite")
 
 
-def add_user(con, org, email, name, password, role="customer"):
-    slug = STAFF_ORG if role != "customer" else re.sub(r"[^a-z0-9]+", "-", org.lower()).strip("-")
+async def add_user(db, org, email, name, password, role="customer"):
+    slug = STAFF_ORG if role in signin.STAFF else re.sub(r"[^a-z0-9]+", "-", org.lower()).strip("-")
     if not slug or not name.strip():
         raise ValueError("the company and the name are needed")
     email, pw = signin.valid_email(email), auth.hash_password(password)
-    with db.transaction(con):
-        con.execute("INSERT OR IGNORE INTO orgs(slug,name,created) VALUES(?,?,?)", (slug, org, time.time()))
-        org_id = con.execute("SELECT id FROM orgs WHERE slug=?", (slug,)).fetchone()[0]
-        con.execute("INSERT INTO users(org_id,email,name,pw,created,role) VALUES(?,?,?,?,?,?)", (org_id, email, name, pw, time.time(), role))
-    return org_id
+    async with db.door() as con:
+        await con.execute("INSERT INTO orgs(slug,name) VALUES(%s,%s) ON CONFLICT (slug) DO NOTHING", (slug, org))
+        o = await one(con, "SELECT id,deactivated_at FROM orgs WHERE slug=%s", (slug,))
+        if o["deactivated_at"]:
+            raise ValueError("this company is deactivated")
+        if await one(con, "SELECT 1 FROM users WHERE email=%s AND deactivated_at IS NULL", (email,)):
+            raise ValueError("this e-mail already has an account")
+        return await one(con, "INSERT INTO users(org_id,email,name,pw,role) VALUES(%s,%s,%s,%s,%s) RETURNING *", (o["id"], email, name, pw, role))
 
 
 def ask_password():
@@ -38,77 +48,172 @@ def ask_password():
     return password
 
 
-def local_command(a, con, keys):
-    if a.command == "check-log":
-        n, bad = authlog.check(con, keys)
-        sys.exit(f"The sign-in log was changed at line {bad}." if bad else f"The sign-in log is intact ({n} lines).")
-    if a.command in ("add-user", "add-staff"):
-        staff = a.command == "add-staff"
-        org = "Ontagio" if staff else input("Company: ").strip()
-        email, name = input("E-mail: ").strip(), input("Name: ").strip()
-        role = input("Role (staff, operator or admin): ").strip() if staff else "customer"
-        if staff and role not in signin.STAFF:
-            sys.exit("Unknown role.")
+async def local_command(a, cluster, database, keys):
+    db = await DB(cluster, database).open()
+    try:
+        if a.command == "check-log":
+            async with db.door() as con:
+                n, bad = await authlog.check(con, keys)
+            if bad:
+                sys.exit(f"The sign-in log was changed at line {bad}.")
+            return print(f"The sign-in log is intact ({n} lines).")
+        if a.command in ("add-user", "add-staff"):
+            staff = a.command == "add-staff"
+            org = "Ontagio" if staff else input("Company: ").strip()
+            email, name = input("E-mail: ").strip(), input("Name: ").strip()
+            role = input("Role (staff, operator or admin): ").strip() if staff else "customer"
+            if staff and role not in signin.STAFF:
+                sys.exit("Unknown role.")
+            try:
+                await add_user(db, org, email, name, ask_password(), role)
+            except ValueError as exc:
+                sys.exit(f"Not created: {exc}")
+            print("Created.")
+        else:
+            email = input("E-mail: ").strip()
+        async with db.door() as con:
+            u = await signin.user_by_email(con, email.strip().lower())
+        if not u:
+            sys.exit("There is no such active user.")
+        if a.command == "reset-password":
+            pw = auth.hash_password(ask_password())
+            async with db.door() as con:
+                await signin.locked_user(con, u["id"])
+                await con.execute("UPDATE users SET pw=%s WHERE id=%s", (pw, u["id"]))
+                await signin.forget(con, u["id"])
+                await authlog.write(con, keys, u, "password.local")
+            print("Changed. The second step stays as it was.")
+        if a.command == "reset-2fa":
+            async with db.door() as con:
+                await signin.locked_user(con, u["id"])
+                await signin.reset_second_factor(con, keys, u)
+            print("Second step reset; all sessions and devices are signed out.")
+        if u["role"] in signin.STAFF and a.command != "reset-password":
+            async with db.door() as con:
+                code = await signin.setup_code(con, keys, u)
+            print(f"Setup code for the authenticator app, good for 24 hours and shown only now: {code}")
+    finally:
+        await db.close()
+
+
+# --- the process on record, so that `stop` stops this one and nothing else
+def born(pid):
+    """When the process began, in the kernel's own count. The same number later means the same process."""
+    try:
+        stat = Path(f"/proc/{pid}/stat").read_text().rpartition(")")[2].split()
+        return None if stat[0] == "Z" else stat[19]         # Z: it has ended, its parent has not noticed yet
+    except (OSError, IndexError):
+        return None
+
+
+def stop(folder):
+    for f in sorted(folder.glob("server-*.pid")):
         try:
-            add_user(con, org, email, name, ask_password(), role)
-        except Exception as exc:
-            sys.exit(f"Not created: {exc}")
-        print("Created.")
+            r = json.loads(f.read_text())
+        except ValueError:
+            r = {}
+        pid = r.get("pid")
+        if pid and r.get("born") and born(pid) == r["born"]:
+            os.kill(pid, signal.SIGTERM)
+            for _ in range(100):
+                if born(pid) != r["born"]:
+                    break
+                time.sleep(.1)
+            else:
+                os.kill(pid, signal.SIGKILL)
+                print(f"The server {pid} did not stop in 10 seconds and was ended.")
+            print(f"Stopped the server on port {r.get('port')}.")
+        f.unlink(missing_ok=True)
+
+
+def serve(a, cluster, database, folder):
+    if not ipaddress.ip_address(a.host).is_loopback:
+        sys.exit("Ontagio only listens on this machine. For the network, put an HTTPS proxy in front (--behind-https).")
+    if a.demo:
+        cluster.fresh_demo(database)
+        cfg, keys, mailer = config.defaults(), keyfile.Keys(secrets.token_bytes(32)), mail.MemoryMailer()
     else:
-        email = input("E-mail: ").strip().lower()
-    u = con.execute("SELECT * FROM users WHERE email=?", (email.lower(),)).fetchone()
-    if not u:
-        sys.exit("There is no such user.")
-    if a.command == "reset-password":
-        pw = auth.hash_password(ask_password())
-        with db.transaction(con):
-            con.execute("UPDATE users SET pw=? WHERE id=?", (pw, u["id"]))
-            signin.forget(con, u["id"])
-            authlog.write(con, keys, u["id"], "password.local")
-        print("Changed. The second step stays as it was.")
-    if a.command == "reset-2fa":
-        with db.transaction(con):
-            signin.reset_second_factor(con, keys, u)
-        print("Second step reset; all sessions and devices are signed out.")
-    if u["role"] in signin.STAFF and a.command != "reset-password":
-        print(f"Setup code for the authenticator app, good for 24 hours and shown only now: {signin.setup_code(con, keys, u['id'])}")
+        cluster.prepare(database)
+        with cluster.connect(database, pg.LOGIN) as con:
+            if not con.execute("SELECT 1 FROM users WHERE deactivated_at IS NULL").fetchone():
+                sys.exit("No user yet. Run: ./run.sh add-user")
+        cfg, keys, mailer = config.load(), keyfile.load(folder / "server.key"), mail.FileMailer(folder / "mail")
+        if a.behind_https and not cfg["base_url"].startswith("https://"):
+            sys.exit("config: base_url must be the https:// address that people open.")
+    here = f"http://localhost:{a.port}"
+    db = DB(cluster, database)
+    door = signin.SignIn(db, keys, mailer, cfg["base_url"] or here, cfg["timezone"])
+    app = make_app(Ctx(db, keys, cfg, mailer, door, a.demo), secure_cookie=a.behind_https)
+
+    async def life(app):
+        await db.open()
+        if a.demo:
+            password = secrets.token_urlsafe(12)
+            await seed(db, await add_user(db, "Demo S.L.", "demo@example.com", "Demo", password))
+            print(f"\nDEMO, invented data.  {here}   demo@example.com   {password}\nIts invented mailbox:  {here}/demo/mail\n", flush=True)
+        else:
+            print(f"{here}   No mail account yet: messages are saved in {folder / 'mail'}", flush=True)
+        yield
+        await door.drain()
+        await db.close()
+    app.cleanup_ctx.insert(0, life)
+    record = folder / f"server-{a.port}.pid"
+    record.write_text(json.dumps({"pid": os.getpid(), "born": born(os.getpid()), "port": a.port}))
+    try:
+        web.run_app(app, host=a.host, port=a.port, print=None, shutdown_timeout=5)
+    finally:
+        record.unlink(missing_ok=True)
 
 
 def main():
     p = argparse.ArgumentParser(prog="ontagio")
-    p.add_argument("command", choices=["serve", "add-user", "add-staff", "reset-2fa", "reset-password", "check-log"])
-    p.add_argument("--demo", action="store_true", help="invented data in memory, nothing is saved")
+    p.add_argument("command", choices=COMMANDS)
+    p.add_argument("file", nargs="?", type=Path)
+    p.add_argument("--demo", action="store_true", help="invented data, thrown away at the next start")
     p.add_argument("--host", default="127.0.0.1")
     p.add_argument("--port", type=int, default=8090)
     p.add_argument("--behind-https", action="store_true", help="a proxy on this machine serves HTTPS")
     a = p.parse_args()
+    if (a.command in ("restore", "import-sqlite")) != bool(a.file) or a.file and not a.file.is_file():
+        sys.exit(f"{a.command}: a file is needed" if a.command in ("restore", "import-sqlite") else "No file is expected here.")
     os.umask(0o077)
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
     logging.getLogger("aiohttp.access").setLevel(logging.WARNING)
-    if a.demo:
-        cfg, con, keys, mailer = config.merge(config.DEFAULTS, {}), db.connect(":memory:"), keyfile.Keys(secrets.token_bytes(32)), mail.MemoryMailer()
-        password = secrets.token_urlsafe(12)
-        seed(con, add_user(con, "Demo S.L.", "demo@example.com", "Demo", password))
-        print(f"\nDEMO, invented data.  http://localhost:{a.port}   demo@example.com   {password}"
-              f"\nIts invented mailbox:  http://localhost:{a.port}/demo/mail\n", flush=True)
-    else:
-        cfg = config.load()
-        folder = Path(os.environ.get("ONTAGIO_DATA", Path(__file__).resolve().parents[2] / "data"))
-        folder.mkdir(parents=True, exist_ok=True, mode=0o700)
-        con, keys = db.connect(folder / "ontagio.db"), keyfile.load(folder / "server.key")
-        mailer = mail.FileMailer(folder / "mail")
-    if a.command != "serve":
-        return local_command(a, con, keys)
-    if not ipaddress.ip_address(a.host).is_loopback:
-        sys.exit("Ontagio only listens on this machine. For the network, put an HTTPS proxy in front (--behind-https).")
-    if not a.demo and not con.execute("SELECT 1 FROM users").fetchone():
-        sys.exit("No user yet. Run: ./run.sh add-user")
-    if a.behind_https and not cfg["base_url"].startswith("https://"):
-        sys.exit("config: base_url must be the https:// address that people open.")
-    if not a.demo:
-        print(f"http://localhost:{a.port}   No mail account yet: messages are saved in {folder / 'mail'}", flush=True)
-    door = signin.SignIn(con, keys, mailer, cfg["base_url"] or f"http://localhost:{a.port}", cfg["timezone"])
-    web.run_app(make_app(con, door, demo=a.demo, secure_cookie=a.behind_https), host=a.host, port=a.port, print=None)
+    folder = Path(os.environ.get("ONTAGIO_DATA", Path(__file__).resolve().parents[1] / "data")).resolve()
+    database = os.environ.get("ONTAGIO_DB") or (pg.DEMO if a.demo else pg.REAL)
+    if a.demo != database.startswith(pg.DEMO):
+        sys.exit("ONTAGIO_DB: demo databases, and only those, begin with ontagio_demo.")
+    cluster = pg.Cluster(folder, fast=os.environ.get("ONTAGIO_PG_FAST") == "1")
+    if a.command == "stop":
+        stop(folder)
+        if (folder / "pg" / "PG_VERSION").exists():
+            print("The database is stopped." if cluster.stop_if_idle() else "The database stays on: another Ontagio program is using it.")
+        return
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))         # so that `finally` also runs when we are told to stop early
+    try:
+        cluster.start()
+        stamp = time.strftime("%Y%m%d_%H%M%S")
+        if a.command == "serve":
+            serve(a, cluster, database, folder)
+        elif a.command == "backup":
+            file = folder / "backups" / f"ontagio-{stamp}.dump"
+            cluster.backup(file, database)
+            print(f"Saved {file}\nKeep a copy on another machine. Keep {folder / 'server.key'} as well, in a DIFFERENT place: "
+                  "without it the authenticator apps stop working, and together with the backup it opens them.")
+        elif a.command == "restore":
+            before = cluster.restore(a.file, stamp, database)
+            print(f"Restored: {sum(cluster.counts(database).values())} rows." + (f" The data from before is kept in the database {before}." if before else ""))
+        else:
+            cluster.prepare(database)
+            keys = keyfile.load(folder / "server.key")
+            if a.command == "import-sqlite":
+                sqlite_import.run(cluster, database, a.file, folder / "backups", keys, stamp)
+            else:
+                asyncio.run(local_command(a, cluster, database, keys))
+    finally:
+        signal.signal(signal.SIGTERM, signal.SIG_IGN)
+        signal.signal(signal.SIGINT, signal.SIG_IGN)
+        cluster.stop_if_idle()
 
 
 if __name__ == "__main__":

@@ -30,6 +30,11 @@ def merge(base, given, where=""):
     return out
 
 
+def defaults():
+    from . import features              # here, because those modules may read settings themselves
+    return DEFAULTS | features.defaults()
+
+
 def where():
     return Path(os.environ.get("ONTAGIO_CONFIG") or ROOT / "config" / "ontagio.local.json")
 
@@ -49,10 +54,10 @@ def save_group(name, values):
 def load():
     path = where()
     if not path.exists():
-        return merge(DEFAULTS, {})
+        return defaults()
     if path.stat().st_mode & 0o077:
         raise SystemExit(f"{path} may hold passwords and others can read it. Run: chmod 600 {path}")
     try:
-        return merge(DEFAULTS, json.loads(path.read_text(encoding="utf-8")))
+        return merge(defaults(), json.loads(path.read_text(encoding="utf-8")))
     except ValueError as exc:
         raise SystemExit(f"{path} is not valid JSON: {exc}") from None

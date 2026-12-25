@@ -1,18 +1,20 @@
 """Tickets and breach cases (GDPR Art. 33). Every decision here is made by a signed-in person."""
-import json
-import time
+from datetime import datetime, timedelta, timezone
 
-from .db import audit, next_number
+from psycopg.types.json import Jsonb
+
+from .db import ago, audit, lock_org, next_number, now, one
 from .errors import Refused
-from .rules import close
+from .rules import close, mark
 
 AEPD_SECONDS = 72 * 3600
 FIELDS = ("nature", "data_types", "subjects", "records", "consequences", "measures")
 
 
-def ticket_action(con, user, number, body):
-    org, who = user["org_id"], user["email"]
-    t = con.execute("SELECT * FROM tickets WHERE org_id=? AND number=?", (org, number)).fetchone()
+async def ticket_action(con, user, number, body):
+    org, who = user["org_id"], user["id"]
+    await lock_org(con, org)
+    t = await one(con, "SELECT * FROM tickets WHERE org_id=%s AND number=%s", (org, number))
     if not t:
         raise LookupError
     if t["stage"] == "closed":
@@ -21,38 +23,57 @@ def ticket_action(con, user, number, body):
     if action == "escalate":
         if t["stage"] == "L3":
             raise Refused("already_l3")
-        con.execute("UPDATE tickets SET stage='L3' WHERE id=?", (t["id"],))
-        audit(con, org, who, "ticket.escalate", f"ticket:{number}")
+        await con.execute("UPDATE tickets SET stage='L3' WHERE id=%s", (t["id"],))
+        await audit(con, org, who, "ticket.escalate", f"ticket:{number}")
     elif action == "risk":
-        con.execute("UPDATE tickets SET verdict='risk' WHERE id=? AND verdict=''", (t["id"],))
-        audit(con, org, who, "ticket.risk", f"ticket:{number}")
+        await con.execute("UPDATE tickets SET verdict='risk' WHERE id=%s AND verdict=''", (t["id"],))
+        await audit(con, org, who, "ticket.risk", f"ticket:{number}")
     elif action in ("resolved", "false_positive"):
-        if con.execute("SELECT 1 FROM incidents WHERE ticket_id=? AND status IN ('open','approved')", (t["id"],)).fetchone():
+        if await one(con, "SELECT 1 FROM incidents WHERE org_id=%s AND ticket_id=%s AND status IN ('open','approved')", (org, t["id"])):
             raise Refused("open_incident")
-        close(con, org, t["id"], number, who, "breach" if t["verdict"] == "breach" else action)
+        await close(con, org, t["id"], number, who, "breach" if t["verdict"] == "breach" else action)
     elif action == "breach":
-        if con.execute("SELECT 1 FROM incidents WHERE ticket_id=?", (t["id"],)).fetchone():
+        if await one(con, "SELECT 1 FROM incidents WHERE org_id=%s AND ticket_id=%s", (org, t["id"])):
             raise Refused("already_breach")
-        aware, now = body.get("aware_at"), time.time()
-        if isinstance(aware, bool) or not isinstance(aware, (int, float)) or not now - 366 * 86400 <= aware <= now + 60:
-            raise Refused("bad_aware_at")
-        n = next_number(con, "incidents", org)
-        con.execute("UPDATE tickets SET stage='L3',verdict='breach' WHERE id=?", (t["id"],))
-        con.execute("INSERT INTO incidents(org_id,ticket_id,number,status,aware_at,created) VALUES(?,?,?,'open',?,?)",
-                    (org, t["id"], n, float(aware), now))
-        audit(con, org, who, "incident.open", f"incident:{n}", ticket=number, aware_at=aware)
+        aware = _moment(body.get("aware_at"))
+        n = await next_number(con, "incidents", org)
+        await con.execute("UPDATE tickets SET stage='L3',verdict='breach' WHERE id=%s", (t["id"],))
+        i = await one(con, "INSERT INTO incidents(org_id,ticket_id,number,status,aware_at) VALUES(%s,%s,%s,'open',%s) RETURNING *", (org, t["id"], n, aware))
+        await _history(con, i, who, "open")
+        await audit(con, org, who, "incident.open", f"incident:{n}", ticket=number, aware_at=aware.isoformat())
+        mark(con)
         return {"incident": n}
     else:
         raise Refused("unknown_action")
+    mark(con)
     return {}
 
 
-def incident_action(con, user, number, body):
-    org, who, now = user["org_id"], user["email"], time.time()
-    i = con.execute("SELECT * FROM incidents WHERE org_id=? AND number=?", (org, number)).fetchone()
+def _moment(v):
+    if isinstance(v, bool) or not isinstance(v, (int, float)):
+        raise Refused("bad_aware_at")
+    try:
+        t = datetime.fromtimestamp(v, timezone.utc)
+    except (ValueError, OverflowError, OSError):
+        raise Refused("bad_aware_at") from None
+    if not ago(366 * 86400) <= t <= ago(-60):
+        raise Refused("bad_aware_at")
+    return t
+
+
+async def _history(con, incident, who, action, note=""):
+    """Every step of a case is kept word for word; the database refuses to change it later."""
+    await con.execute("INSERT INTO incident_history(org_id,incident_id,ts,user_id,action,status,fields,note) VALUES(%s,%s,clock_timestamp(),%s,%s,%s,%s,%s)",
+                      (incident["org_id"], incident["id"], who, action, incident["status"], Jsonb(incident["fields"]), note))
+
+
+async def incident_action(con, user, number, body):
+    org, who = user["org_id"], user["id"]
+    await lock_org(con, org)
+    i = await one(con, "SELECT * FROM incidents WHERE org_id=%s AND number=%s", (org, number))
     if not i:
         raise LookupError
-    action = body.get("action")
+    action, note = body.get("action"), ""
     if i["status"] not in ("open", "approved"):
         raise Refused("incident_finished")
     if action == "save":
@@ -61,31 +82,33 @@ def incident_action(con, user, number, body):
             raise Refused("bad_fields")
         fields = {k: str(given.get(k, "")).strip()[:4000] for k in FIELDS}
         # A changed draft must be approved again.
-        con.execute("UPDATE incidents SET fields=?,status='open',approved_by='',approved_at=NULL WHERE id=?",
-                    (json.dumps(fields, ensure_ascii=False), i["id"]))
+        change, args = "fields=%s,status='open',approved_by=NULL,approved_at=NULL", (Jsonb(fields),)
     elif action == "approve":
         if i["status"] == "approved":
             raise Refused("already_approved")
-        con.execute("UPDATE incidents SET status='approved',approved_by=?,approved_at=? WHERE id=?", (who, now, i["id"]))
+        change, args = "status='approved',approved_by=%s,approved_at=%s", (who, now())
     elif action == "notified":
         if i["status"] != "approved":
             raise Refused("not_approved")
-        con.execute("UPDATE incidents SET status='notified',notified_at=? WHERE id=?", (now, i["id"]))
+        change, args = "status='notified',notified_at=%s", (now(),)
     elif action == "dismiss":
-        reason = str(body.get("reason", "")).strip()[:4000]
-        if len(reason) < 10:
+        note = str(body.get("reason", "")).strip()[:4000]
+        if len(note) < 10:
             raise Refused("reason_needed")      # Art. 33(5): the decision not to notify must be documented
-        con.execute("UPDATE incidents SET status='dismissed',dismiss_reason=? WHERE id=?", (reason, i["id"]))
-        con.execute("UPDATE tickets SET verdict='risk' WHERE id=?", (i["ticket_id"],))
+        change, args = "status='dismissed',dismiss_reason=%s", (note,)
+        await con.execute("UPDATE tickets SET verdict='risk' WHERE org_id=%s AND id=%s", (org, i["ticket_id"]))
     else:
         raise Refused("unknown_action")
-    audit(con, org, who, f"incident.{action}", f"incident:{number}")
+    i = await one(con, f"UPDATE incidents SET {change} WHERE org_id=%s AND id=%s RETURNING *", (*args, org, i["id"]))
+    await _history(con, i, who, action, note)
+    await audit(con, org, who, f"incident.{action}", f"incident:{number}")
+    mark(con)
     return {}
 
 
-def incident_view(row, dpo):
-    fields = {k: "" for k in FIELDS} | json.loads(row["fields"])
+def incident_view(row, dpo, history):
+    fields = {k: "" for k in FIELDS} | row["fields"]
     return {k: row[k] for k in ("number", "status", "aware_at", "created", "approved_by", "approved_at", "notified_at",
-                                "dismiss_reason", "rule", "ticket")} | {
-        "fields": fields, "deadline": row["aware_at"] + AEPD_SECONDS, "data": json.loads(row["data"]),
+                                "dismiss_reason", "rule", "ticket", "data")} | {
+        "fields": fields, "deadline": row["aware_at"] + timedelta(seconds=AEPD_SECONDS), "history": history,
         "missing": [k for k in FIELDS if not fields[k]] + ([] if dpo else ["dpo"])}

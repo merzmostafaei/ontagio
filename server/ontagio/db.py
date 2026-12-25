@@ -2,7 +2,9 @@
 
 The company is set for one transaction only (set_config(..., true)), so nothing is left on a connection that goes back to
 the pool, and without it Row-Level Security shows no rows at all."""
+import asyncio
 import contextlib
+import logging
 from datetime import datetime, timedelta, timezone
 
 from psycopg.rows import dict_row
@@ -11,6 +13,8 @@ from psycopg_pool import AsyncConnectionPool
 
 from . import pg
 from .errors import Refused
+
+log = logging.getLogger("ontagio")
 
 
 def now():
@@ -23,6 +27,7 @@ def ago(seconds):
 
 class DB:
     def __init__(self, cluster, database):
+        self.on_ticket, self._running = [], set()          # async functions(org_id), called after tickets changed and were saved
         def pool(role, size):
             return AsyncConnectionPool(kwargs=cluster.args(database, role) | {"autocommit": True, "row_factory": dict_row, "options": "-c timezone=UTC"},
                                        min_size=1, max_size=size, open=False, timeout=15, check=AsyncConnectionPool.check_connection)
@@ -34,6 +39,7 @@ class DB:
         return self
 
     async def close(self):
+        await self.settle()
         await self.app.close()
         await self.login.close()
 
@@ -41,6 +47,7 @@ class DB:
     async def _transaction(self, pool, org_id=None):
         kept = None
         async with pool.connection() as con:
+            con.tickets_changed = False
             async with con.transaction():
                 if org_id is not None:
                     await con.execute("SELECT set_config('app.org_id', %s, true)", (str(int(org_id)),))
@@ -50,8 +57,27 @@ class DB:
                     if not exc.keep:
                         raise
                     kept = exc          # a counted wrong try must be saved although the answer is no
+            changed = con.tickets_changed
+        if changed:
+            for f in self.on_ticket:
+                self._background(f, org_id)
         if kept:
             raise kept
+
+    def _background(self, f, org_id):
+        async def go():
+            try:
+                await f(org_id)
+            except Exception:
+                log.exception("%s failed after a ticket change", f.__qualname__)
+        task = asyncio.create_task(go())
+        self._running.add(task)
+        task.add_done_callback(self._running.discard)
+
+    async def settle(self):
+        """Waits for the work that follows a ticket change."""
+        while self._running:
+            await asyncio.gather(*self._running)
 
     def tenant(self, org_id):
         return self._transaction(self.app, org_id)

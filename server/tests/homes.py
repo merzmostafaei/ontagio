@@ -1,0 +1,60 @@
+"""One installation of Ontagio for a test: a data folder, a settings file and a PostgreSQL cluster of its own."""
+import os
+import shutil
+import socket
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+import pytest
+
+from ontagio import pg
+
+SERVER = Path(__file__).resolve().parents[1]
+
+
+def free_port():
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
+
+
+class Home:
+    """A data folder and a settings file, as one installation has them."""
+    def __init__(self, folder):
+        self.folder = folder
+        self.env = {**os.environ, "ONTAGIO_DATA": str(folder), "ONTAGIO_CONFIG": str(folder / "settings.local.json"), "ONTAGIO_PG_FAST": "1"}
+        self.env.pop("ONTAGIO_DB", None)
+
+    def start(self, *args):
+        return subprocess.Popen([sys.executable, "-m", "ontagio", *map(str, args)], cwd=SERVER, env=self.env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                text=True, start_new_session=True)
+
+    def run(self, *args, ok=True):
+        p = self.start(*args)
+        try:
+            out = p.communicate(timeout=40)[0]
+        finally:
+            if p.poll() is None:
+                p.kill()
+        assert (p.returncode == 0) == ok, out
+        return out
+
+    def postmaster(self):
+        f = self.folder / "pg" / "postmaster.pid"
+        return int(f.read_text().split()[0]) if f.exists() else None
+
+    def cluster(self, monkeypatch):
+        monkeypatch.setenv("ONTAGIO_CONFIG", self.env["ONTAGIO_CONFIG"])
+        return pg.Cluster(self.folder, fast=True)
+
+
+@pytest.fixture(scope="module")
+def home():
+    h = Home(Path(tempfile.mkdtemp(prefix="ontagio-test-", dir="/dev/shm" if os.path.isdir("/dev/shm") else None)))
+    yield h
+    h.run("stop")
+    left = h.postmaster()
+    shutil.rmtree(h.folder)
+    assert left is None

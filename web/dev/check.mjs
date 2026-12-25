@@ -1,8 +1,10 @@
 // Opens the console in Chrome: demo mode first, then a real server with the real agent and an invented Lab log.
 //   node web/dev/check.mjs        pictures go to web/dev/shots/. One part only: check.mjs board/cases/real
+// Three servers share one throw-away PostgreSQL cluster. CHECK_PORT: first of the three ports (18091).
+// Whatever happens, everything that it starts is stopped and its folder removed; after LIMIT seconds it gives up.
 import {spawn, spawnSync} from 'node:child_process';
 import {createHmac} from 'node:crypto';
-import {appendFileSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
+import {appendFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {fileURLToPath} from 'node:url';
@@ -10,11 +12,26 @@ import {chromium} from 'playwright-core';
 
 const root = fileURLToPath(new URL('../..', import.meta.url)), shots = join(root, 'web/dev/shots'), py = join(root, '.venv/bin/python');
 mkdirSync(shots, {recursive: true});
-const tmp = mkdtempSync(join(tmpdir(), 'ontagio-check-')), kids = [];
+const tmp = mkdtempSync(join(existsSync('/dev/shm') ? '/dev/shm' : tmpdir(), 'ontagio-check-')), kids = [], browsers = [], LIMIT = 140;
+const BOARD = +(process.env.CHECK_PORT || 18091), REAL = BOARD + 1, CASES = BOARD + 2;
+const own = {ONTAGIO_DATA: join(tmp, 'data'), ONTAGIO_CONFIG: join(tmp, 'settings.local.json'), ONTAGIO_PG_FAST: '1'};
+const ended = k => k.exitCode !== null || k.signalCode !== null;
+let ending;
+function finish(code) {             // once: browsers, programs (10 seconds each before force), the database, the folder
+  return ending ||= (async () => {
+    await Promise.all(browsers.map(b => b.close().catch(() => 0)));
+    await Promise.all(kids.map(async k => { if (ended(k)) return; k.kill(); for (let i = 0; i < 100 && !ended(k); i++) await new Promise(r => setTimeout(r, 100)); if (!ended(k)) k.kill('SIGKILL'); }));
+    const last = spawnSync(py, ['-m', 'ontagio', 'stop'], {cwd: join(root, 'server'), env: {...process.env, ...own}, timeout: 40000, encoding: 'utf8'});
+    if (existsSync(join(tmp, 'data/pg/postmaster.pid'))) { console.log('FAIL the database did not stop: ' + last.stdout + last.stderr); code = 1; } else rmSync(tmp, {recursive: true});
+    process.exit(code);
+  })();
+}
+for (const s of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.on(s, () => finish(130));
+setTimeout(() => { console.log(`FAIL not finished after ${LIMIT} seconds`); finish(1); }, LIMIT * 1000).unref();
 let failed = 0;
 const t0 = Date.now(), check = (n, ok, d = '') => { if (!ok) failed++; console.log(`${ok ? "ok  " : "FAIL"} ${((Date.now() - t0) / 1000).toFixed(1).padStart(5)} ${n}${ok ? "" : " " + d}`); };
 function start(args, env = {}, cwd = join(root, 'server')) {
-  const k = spawn(py, args, {cwd, env: {...process.env, ...env}}); k.out = '';
+  const k = spawn(py, args, {cwd, env: {...process.env, ...own, ...env}}); k.out = '';
   k.stdout.on('data', d => { k.out += d; }); k.stderr.on('data', d => { k.out += d; }); kids.push(k); return k;
 }
 const until = async (n, fn, ms = 12000) => { const end = Date.now() + ms; let v; while (Date.now() < end) { v = await fn().catch(() => 0); if (v) { check(n, true); return v; } await new Promise(r => setTimeout(r, 150)); } check(n, false, 'timeout'); };
@@ -48,14 +65,14 @@ function totp(secret) {
 const wide = {width: 1440, height: 900};
 // The parts are independent; each has its own server and browser.
 async function demoServer(port) {
-  const d = start(['-m', 'ontagio', 'serve', '--demo', '--port', String(port)]);
-  await until(`demo starts (${port})`, async () => (await fetch(`http://localhost:${port}/healthz`)).ok);
+  const d = start(['-m', 'ontagio', 'serve', '--demo', '--port', String(port)], {ONTAGIO_DB: `ontagio_demo_${port}`});
+  await until(`demo starts (${port})`, async () => (await fetch(`http://localhost:${port}/healthz`)).ok, 30000);
   const pw = /demo@example\.com\s+(\S+)/.exec(d.out)[1], mails = async () => { await new Promise(r => setTimeout(r, 300)); return (await (await fetch(`http://localhost:${port}/demo/mail.json`)).json())[0].text; };
   return {pw, mails};
 }
 async function board(browser) {
-  const {pw, mails} = await demoServer(18091);
-  const p = await open(browser, 18091, wide);
+  const {pw, mails} = await demoServer(BOARD);
+  const p = await open(browser, BOARD, wide);
   await p.screenshot({path: join(shots, 'login.png')});
   await p.fill('#email', 'demo@example.com'); await p.fill('#password', 'wrong'); await p.click('#loginForm button.btn');
   await until('wrong password is refused', async () => (await p.textContent('#toast')).includes('incorrectos'));
@@ -88,12 +105,13 @@ async function board(browser) {
   await p.context().close();
 }
 async function cases(browser) {
-  const {pw, mails} = await demoServer(18093); let p = await open(browser, 18093, wide, false), dl; await login(p, 'demo@example.com', pw, mails);
+  const {pw, mails} = await demoServer(CASES); let p = await open(browser, CASES, wide, false), dl; await login(p, 'demo@example.com', pw, mails);
   for (const s of ['agentes', 'vpn', 'incidentes', 'tickets', 'guia', 'ajustes', 'planes']) { await p.click(`[data-sec=${s}]`); await p.waitForTimeout(80); await p.screenshot({path: join(shots, s + '.png')}); }
   await p.click('[data-sec=incidentes]'); await p.click('.card [data-case="1"]');
   await p.fill('#f_measures', 'Clave cambiada <b>x</b>'); await p.click('#caseForm button.btn:not([type=button])');
   await until('the draft is saved', async () => (await p.textContent('#toast')).includes('Guardado') && await p.inputValue('#f_measures') === 'Clave cambiada <b>x</b>');
   await p.click('[data-cact=approve]'); await until('a person approves', async () => p.isVisible('[data-cact=notified]'));
+  check('the case history names the person', /borrador guardado[^]*demo@example.com/.test(await p.textContent('#history')));
   await p.screenshot({path: join(shots, 'case.png')});
   dl = p.waitForEvent('download'); await p.click('[data-cact=pdf]');
   const file = readFileSync(await (await dl).path()); writeFileSync(join(shots, 'case.pdf'), file);
@@ -110,7 +128,7 @@ async function cases(browser) {
   await p.click('[data-act=close]'); await p.click('[data-sec=incidentes]'); await p.click('#lang [data-l=en]');
   check('English', (await p.textContent('#nav')).includes('Settings') && (await p.textContent('#content')).includes('Open cases'));
   await p.context().close();
-  p = await open(browser, 18093, {width: 390, height: 800}, false); await first(p, 'demo@example.com', pw); await p.waitForSelector('#codeForm');
+  p = await open(browser, CASES, {width: 390, height: 800}, false); await first(p, 'demo@example.com', pw); await p.waitForSelector('#codeForm');
   check('with the app on, no e-mail step', !(await p.isVisible('#number')));
   await p.fill('#code', spare[0]); await p.click('#codeForm button.btn'); await p.waitForSelector('#app:not([hidden])'); await p.waitForTimeout(900);
   await p.screenshot({path: join(shots, 'phone.png')});
@@ -118,19 +136,32 @@ async function cases(browser) {
   await p.context().close();
 }
 async function real(browser) {
-  const env = {ONTAGIO_DATA: join(tmp, 'data')}, mail = 'check@ontagio.local', pass = 'only for this check';
-  const made = spawnSync(py, ['-c', `import sys; sys.argv=['x','serve','--port','1']\nfrom pathlib import Path\nfrom ontagio import db,auth\nimport os,time\nf=Path(os.environ['ONTAGIO_DATA']); f.mkdir()\nc=db.connect(f/'ontagio.db')\nc.execute("INSERT INTO orgs(slug,name,created) VALUES('c','Check',0)")\nc.execute("INSERT INTO users(org_id,email,name,pw,created) VALUES(1,?,'c',?,0)",('${mail}',auth.hash_password('${pass}')))`], {cwd: join(root, 'server'), env: {...process.env, ...env}});
-  if (made.status) throw Error(String(made.stderr));
-  start(['-m', 'ontagio', 'serve', '--port', '18092'], env);
-  await until('the real server starts', async () => (await fetch('http://localhost:18092/healthz')).ok);
-  const box = join(tmp, 'data/mail'), p = await open(browser, 18092, wide); await login(p, mail, pass, async () => { await new Promise(r => setTimeout(r, 400)); return readFileSync(join(box, readdirSync(box).sort().at(-1)), 'utf8'); });
+  const mail = 'check@ontagio.local', pass = 'only for this check', env = {ONTAGIO_DB: 'ontagio_check'};
+  const maker = start(['-c', `import asyncio, os
+from pathlib import Path
+from ontagio import pg
+from ontagio.db import DB
+from ontagio.__main__ import add_user
+c = pg.Cluster(Path(os.environ['ONTAGIO_DATA']), fast=True).start()
+c.prepare('ontagio_check')
+async def go():
+    db = await DB(c, 'ontagio_check').open()
+    await add_user(db, 'Check', '${mail}', 'Check', '${pass}')
+    await db.close()
+asyncio.run(go())
+c.stop_if_idle()`], env);
+  while (!ended(maker)) await new Promise(r => setTimeout(r, 50));
+  if (maker.exitCode) throw Error(maker.out);
+  start(['-m', 'ontagio', 'serve', '--port', String(REAL)], env);
+  await until('the real server starts', async () => (await fetch(`http://localhost:${REAL}/healthz`)).ok, 30000);
+  const box = join(tmp, 'data/mail'), p = await open(browser, REAL, wide); await login(p, mail, pass, async () => { await new Promise(r => setTimeout(r, 400)); return readFileSync(join(box, readdirSync(box).sort().at(-1)), 'utf8'); });
   check('no demo mark, no invented numbers', !(await p.isVisible('#demo')) && (await p.textContent('[data-w=stats]')).includes('sin agentes'));
   await p.screenshot({path: join(shots, 'real-empty.png')});
   await p.click('[data-sec=agentes]'); await p.click('[data-act=newagent]');
   await p.fill('#aName', 'laptop'); await p.fill('#aPlat', 'Ximeron Lab'); await p.click('#agentForm .btn'); await p.waitForSelector('#cfg');
   const cfg = JSON.parse(await p.textContent('#cfg')), lab = join(tmp, 'lab.log');
   writeFileSync(lab, '');
-  Object.assign(cfg, {every_seconds: 5, logs: [{file: lab, parser: 'lab', service: 'lab'}], services: [{name: 'console', url: 'http://localhost:18092/healthz'}], location: {label: 'ES', lat: 40.4, lon: -3.7}, destinations: [{label: 'Google', lat: 37.4, lon: -122.1}]});
+  Object.assign(cfg, {every_seconds: 5, logs: [{file: lab, parser: 'lab', service: 'lab'}], services: [{name: 'console', url: `http://localhost:${REAL}/healthz`}], location: {label: 'ES', lat: 40.4, lon: -3.7}, destinations: [{label: 'Google', lat: 37.4, lon: -122.1}]});
   writeFileSync(join(tmp, 'agent.json'), JSON.stringify(cfg));
   const agent = start([join(root, 'agent/ontagio_agent.py'), join(tmp, 'agent.json')], {}, tmp);
   await p.click('[data-act=close]');
@@ -145,9 +176,8 @@ async function real(browser) {
   check('no private text from the log', !st.includes('SECRET') && JSON.parse(st).agents[0].snapshot.ports.length > 0);
   check('the agent has no complaints', agent.out === '', agent.out);
 }
-const guard = async f => { const b = await chrome(f !== cases); try { await f(b); } catch (e) { check(f.name, false, e.stack); } await b.close(); };
+const guard = async f => { const b = await chrome(f !== cases); browsers.push(b); try { await f(b); } catch (e) { check(f.name, false, e.stack); } await b.close(); };
 const parts = {board, cases, real}, only = process.argv[2];
 await Promise.all(Object.entries(parts).filter(([k]) => !only || k === only).map(async ([k, f]) => { const t = Date.now(); await guard(f); console.log(`     ${k}: ${((Date.now() - t) / 1000).toFixed(1)} s`); }));
-kids.forEach(k => k.kill()); rmSync(tmp, {recursive: true});
 check('no page errors and no outside requests', !problems.length, problems.slice(0, 6).join(' | '));
-process.exit(failed ? 1 : 0);
+await finish(failed ? 1 : 0);

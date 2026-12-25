@@ -1,53 +1,61 @@
 """HTTP: the console's API, the agents' entrance and the static page."""
 import asyncio
+import ipaddress
 import json
 import logging
 import secrets
-import sqlite3
 import time
 from pathlib import Path
 
 from aiohttp import web
+from psycopg.types.json import Jsonb
 
-from . import auth, cases, ingest, rules, signin
-from .db import audit, transaction
+from . import auth, cases, features, ingest, rules, signin
+from .db import ago, audit, lock_org, one, rows
+from .web_tools import IP, USER, Ctx, answer, body_of
 
 log = logging.getLogger("ontagio")
 WEB = Path(__file__).resolve().parents[2] / "web"
 AGENT = Path(__file__).resolve().parents[2] / "agent" / "ontagio_agent.py"
-CON = web.AppKey("con", sqlite3.Connection)
-USER = web.RequestKey("user", sqlite3.Row)
-IP = web.RequestKey("ip", str)
 PROXY = web.AppKey("proxy", bool)
-DOOR = web.AppKey("door", signin.SignIn)
+CTX = web.AppKey("ctx", Ctx)
 COOKIE, PENDING, DEVICE = "ontagio_session", "ontagio_pending", "ontagio_device"
 OPEN = ("/api/login", "/api/link/", "/api/forgot")          # without a session
 CSP = ("default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data:; "
        "connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
 
 
+def address(request):
+    """Behind the HTTPS proxy every request comes from this machine; the proxy adds the real address at the end."""
+    if request.app[PROXY]:
+        try:
+            return str(ipaddress.ip_address(request.headers.get("X-Forwarded-For", "").rsplit(",", 1)[-1].strip()))
+        except ValueError:
+            pass
+    return request.remote or ""
+
+
 @web.middleware
 async def guard(request, handler):
-    # Behind the HTTPS proxy every request comes from this machine; the proxy adds the real address at the end.
-    forwarded = request.headers.get("X-Forwarded-For", "") if request.app[PROXY] else ""
-    request[IP] = forwarded.rsplit(",", 1)[-1].strip()[:45] or request.remote or ""
+    request[IP] = address(request)
     if request.path.startswith("/api/"):
         # The cookie is SameSite=Strict; the custom header is a second lock against other sites.
         if request.method != "GET" and request.headers.get("X-Ontagio") != "1":
-            return web.json_response({"error": "bad_origin"}, status=403)
+            return answer({"error": "bad_origin"}, status=403)
         if not request.path.startswith(OPEN):
-            user = auth.session_user(request.app[CON], request.cookies.get(COOKIE))
+            async with request.app[CTX].db.door() as con:
+                user = await auth.session_user(con, request.cookies.get(COOKIE))
             if not user:
-                return web.json_response({"error": "signed_out"}, status=401)
+                return answer({"error": "signed_out"}, status=401)
             request[USER] = user
     try:
         response = await handler(request)
     except cases.Refused as exc:
-        response = web.json_response({"error": str(exc)}, status=exc.status)
+        response = answer({"error": str(exc)}, status=exc.status)
     except ingest.Bad as exc:
-        response = web.json_response({"error": str(exc)}, status=400)
+        response = answer({"error": str(exc)}, status=400)
     except LookupError:
-        response = web.json_response({"error": "not_found"}, status=404)
+        response = answer({"error": "not_found"}, status=404)
     except web.HTTPException as exc:
         response = exc
     response.headers.update({"Content-Security-Policy": CSP, "X-Content-Type-Options": "nosniff",
@@ -57,19 +65,10 @@ async def guard(request, handler):
     return response
 
 
-async def body_of(request):
-    try:
-        data = await request.json()
-    except ValueError:
-        data = None
-    if not isinstance(data, dict):
-        raise ingest.Bad("bad_body")
-    return data
-
-
-def make_app(con, door, *, demo=False, secure_cookie=False, retention_days=30, background=True):
+def make_app(ctx, *, secure_cookie=False, retention_days=30, background=True):
     app = web.Application(middlewares=[guard], client_max_size=ingest.MAX_BODY)
-    app[CON], app[PROXY], app[DOOR] = con, secure_cookie, door
+    app[CTX], app[PROXY] = ctx, secure_cookie
+    db, door, demo = ctx.db, ctx.door, ctx.demo
     routes = web.RouteTableDef()
 
     def cookies(r, out):
@@ -81,71 +80,70 @@ def make_app(con, door, *, demo=False, secure_cookie=False, retention_days=30, b
             r.del_cookie(PENDING, path="/")
         return r
 
-    def answer(out):
-        return cookies(web.json_response({k: v for k, v in out.items() if k not in ("session", "pending", "device")} | ({"signed_in": True} if "session" in out else {})), out)
+    def signed(out):
+        return cookies(answer({k: v for k, v in out.items() if k not in ("session", "pending", "device")} | ({"signed_in": True} if "session" in out else {})), out)
 
     @routes.post("/api/login")
     async def login(request):
-        return answer(await door.login(await body_of(request), request[IP], request.headers.get("User-Agent"), request.cookies.get(DEVICE)))
+        return signed(await door.login(await body_of(request), request[IP], request.headers.get("User-Agent"), request.cookies.get(DEVICE)))
 
     @routes.post("/api/login/{step:status|link|code|verify|setup}")
     async def second(request):
         b, pending, ip, step = await body_of(request), request.cookies.get(PENDING), request[IP], request.match_info["step"]
         if step == "status":
-            return answer(door.status(pending, ip))
+            return signed(await door.status(pending, ip))
         if step in ("link", "code"):
-            return answer(door.resend(pending, "code" if step == "code" else "email"))
-        return answer(door.verify(pending, b, ip) if step == "verify" else door.setup(pending, b, ip))
+            return signed(await door.resend(pending, "code" if step == "code" else "email"))
+        return signed(await door.verify(pending, b, ip) if step == "verify" else await door.setup(pending, b, ip))
 
     @routes.post("/api/link/view")
     async def link_view(request):
-        return web.json_response(door.view_link((await body_of(request)).get("token", ""), request[IP]))
+        return answer(await door.view_link((await body_of(request)).get("token", ""), request[IP]))
 
     @routes.post("/api/link/answer")
     async def link_answer(request):
-        return web.json_response(await door.answer_link(await body_of(request), request[IP]))
+        return answer(await door.answer_link(await body_of(request), request[IP]))
 
     @routes.post("/api/forgot")
     async def forgot(request):
-        return web.json_response(door.forgot(await body_of(request), request[IP]))
+        return answer(await door.forgot(await body_of(request), request[IP]))
 
     @routes.post("/api/account/{action:[a-z-]{1,20}}")
     async def account(request):
-        out = await door.account(request[USER], request.match_info["action"], await body_of(request), request[IP], auth.token_hash(request.cookies[COOKIE]))
-        return web.json_response(out)
+        return answer(await door.account(request[USER], request.match_info["action"], await body_of(request), request[IP], auth.token_hash(request.cookies[COOKIE])))
 
     @routes.get("/api/devices")
     async def devices(request):
-        return web.json_response(door.devices(request[USER], auth.token_hash(request.cookies[COOKIE])))
+        return answer(await door.devices(request[USER], auth.token_hash(request.cookies[COOKIE])))
 
     @routes.post("/api/devices/{n:[0-9]{1,9}}/remove")
     async def device_remove(request):
-        return web.json_response(door.remove_device(request[USER], int(request.match_info["n"]), request[IP]))
+        return answer(await door.remove_device(request[USER], int(request.match_info["n"]), request[IP]))
 
     @routes.post("/api/logout")
     async def logout(request):
-        con.execute("DELETE FROM sessions WHERE token=?", (auth.token_hash(request.cookies[COOKIE]),))
-        r = web.json_response({})
+        async with db.door() as con:
+            await con.execute("DELETE FROM sessions WHERE token=%s", (auth.token_hash(request.cookies[COOKIE]),))
+        r = answer({})
         r.del_cookie(COOKIE, path="/")
         return r
 
     @routes.get("/api/state")
     async def state(request):
-        return web.json_response(overview(con, request[USER], demo))
+        async with db.tenant(request[USER]["org_id"]) as con:
+            return answer(await overview(ctx, con, request[USER]))
 
     @routes.post("/api/tickets/{n:[0-9]{1,9}}")
     async def ticket(request):
-        b = await body_of(request)
-        with transaction(con):
-            out = cases.ticket_action(con, request[USER], int(request.match_info["n"]), b)
-        return web.json_response(out)
+        b, u = await body_of(request), request[USER]
+        async with db.tenant(u["org_id"]) as con:
+            return answer(await cases.ticket_action(con, u, int(request.match_info["n"]), b))
 
     @routes.post("/api/incidents/{n:[0-9]{1,9}}")
     async def incident(request):
-        b = await body_of(request)
-        with transaction(con):
-            out = cases.incident_action(con, request[USER], int(request.match_info["n"]), b)
-        return web.json_response(out)
+        b, u = await body_of(request), request[USER]
+        async with db.tenant(u["org_id"]) as con:
+            return answer(await cases.incident_action(con, u, int(request.match_info["n"]), b))
 
     @routes.post("/api/agents")
     async def add_agent(request):
@@ -154,25 +152,24 @@ def make_app(con, door, *, demo=False, secure_cookie=False, retention_days=30, b
         if not name or not platform:
             raise cases.Refused("name_needed")
         token = "ont_" + secrets.token_urlsafe(32)
-        with transaction(con):
-            n = con.execute("INSERT INTO agents(org_id,name,platform,token,created) VALUES(?,?,?,?,?)",
-                            (u["org_id"], name, platform, auth.token_hash(token), time.time())).lastrowid
-            audit(con, u["org_id"], u["email"], "agent.add", f"agent:{n}", name=name)
-        return web.json_response({"id": n, "token": token})
+        async with db.tenant(u["org_id"]) as con:
+            n = (await one(con, "INSERT INTO agents(org_id,name,platform,token) VALUES(%s,%s,%s,%s) RETURNING id",
+                           (u["org_id"], name, platform, auth.token_hash(token))))["id"]
+            await audit(con, u["org_id"], u["id"], "agent.add", f"agent:{n}", name=name)
+        return answer({"id": n, "token": token})
 
     @routes.post("/api/agents/{n:[0-9]{1,9}}/revoke")
     async def revoke(request):
         u, n = request[USER], int(request.match_info["n"])
-        with transaction(con):
-            if not con.execute("UPDATE agents SET revoked=? WHERE id=? AND org_id=? AND revoked IS NULL",
-                               (time.time(), n, u["org_id"])).rowcount:
+        async with db.tenant(u["org_id"]) as con:
+            await lock_org(con, u["org_id"])
+            if not (await con.execute("UPDATE agents SET revoked=now() WHERE id=%s AND org_id=%s AND revoked IS NULL", (n, u["org_id"]))).rowcount:
                 raise LookupError
-            audit(con, u["org_id"], u["email"], "agent.revoke", f"agent:{n}")
-            t = con.execute("SELECT id,number FROM tickets WHERE org_id=? AND dedupe=? AND stage<>'closed'",
-                            (u["org_id"], f"agent_silent:{n}:agent")).fetchone()
+            await audit(con, u["org_id"], u["id"], "agent.revoke", f"agent:{n}")
+            t = await one(con, "SELECT id,number FROM tickets WHERE org_id=%s AND dedupe=%s AND stage<>'closed'", (u["org_id"], f"agent_silent:{n}:agent"))
             if t:
-                rules.close(con, u["org_id"], t["id"], t["number"], u["email"], "resolved")
-        return web.json_response({})
+                await rules.close(con, u["org_id"], t["id"], t["number"], u["id"], "resolved")
+        return answer({})
 
     @routes.post("/api/settings")
     async def settings(request):
@@ -180,35 +177,37 @@ def make_app(con, door, *, demo=False, secure_cookie=False, retention_days=30, b
         name = str(b.get("org", "")).strip()[:100]
         if not name:
             raise cases.Refused("name_needed")
-        with transaction(con):
-            con.execute("UPDATE orgs SET name=?,dpo=? WHERE id=?", (name, str(b.get("dpo", "")).strip()[:200], u["org_id"]))
-            audit(con, u["org_id"], u["email"], "settings.save", "org")
-        return web.json_response({})
+        async with db.tenant(u["org_id"]) as con:
+            await con.execute("UPDATE orgs SET name=%s,dpo=%s WHERE id=%s", (name, str(b.get("dpo", "")).strip()[:200], u["org_id"]))
+            await audit(con, u["org_id"], u["id"], "settings.save", "org")
+        return answer({})
 
     @routes.post("/api/layout")
     async def layout(request):
-        b = await body_of(request)
-        text = json.dumps(b.get("layout"), ensure_ascii=False)
-        if len(text) > 20000:
+        b, u = await body_of(request), request[USER]
+        if len(json.dumps(b.get("layout"))) > 20000:
             raise cases.Refused("too_big")
-        con.execute("UPDATE users SET layout=? WHERE id=?", (text, request[USER]["id"]))
-        return web.json_response({})
+        async with db.tenant(u["org_id"]) as con:
+            await con.execute("UPDATE users SET layout=%s WHERE org_id=%s AND id=%s", (Jsonb(b.get("layout")), u["org_id"], u["id"]))
+        return answer({})
 
     @routes.post("/ingest")
     async def take(request):
         token = request.headers.get("Authorization", "").removeprefix("Bearer ")
-        agent = con.execute("SELECT * FROM agents WHERE token=? AND revoked IS NULL", (auth.token_hash(token),)).fetchone()
+        async with db.door() as con:
+            agent = await one(con, "SELECT a.id,a.org_id FROM agents a JOIN orgs o ON o.id=a.org_id WHERE a.token=%s AND a.revoked IS NULL AND o.deactivated_at IS NULL",
+                              (auth.token_hash(token),))
         if not agent:
-            return web.json_response({"error": "unknown_agent"}, status=401)
+            return answer({"error": "unknown_agent"}, status=401)
         raw = await request.read()
-        with transaction(con):
-            out = ingest.handle(con, agent, raw)
-        return web.json_response(out)
+        async with db.tenant(agent["org_id"]) as con:
+            return answer(await ingest.handle(con, agent, raw))
 
     @routes.get("/healthz")
     async def health(request):
-        con.execute("SELECT 1")
-        return web.json_response({"ok": True})
+        async with db.door() as con:
+            await con.execute("SELECT 1")
+        return answer({"ok": True})
 
     @routes.get("/")
     async def index(request):
@@ -225,62 +224,84 @@ def make_app(con, door, *, demo=False, secure_cookie=False, retention_days=30, b
 
         @routes.get("/demo/mail.json")
         async def demo_mail_list(request):
-            return web.json_response(door.mailer.box[::-1])
+            return answer(ctx.mailer.box[::-1])
 
     @routes.get("/agent/ontagio_agent.py")
     async def agent_file(request):
         return web.FileResponse(AGENT, headers={"Content-Disposition": "attachment"})
 
     app.add_routes(routes)
+    features.setup(app, ctx)
     app.router.add_static("/static", WEB)
 
     async def ticker(app):
         async def loop():
             while True:
                 try:
-                    with transaction(con):
-                        rules.tick(con, retention_days)
+                    await tick(ctx, retention_days)
                 except Exception:
                     log.exception("tick failed")
                 await asyncio.sleep(30)
         task = asyncio.create_task(loop())
         yield
         task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
     if background:
         app.cleanup_ctx.append(ticker)
     return app
 
 
-def overview(con, user, demo):
-    org, now = user["org_id"], time.time()
-    day = now - 86400
-    agents = []
-    for a in con.execute("SELECT * FROM agents WHERE org_id=? AND revoked IS NULL ORDER BY id", (org,)):
-        status = "waiting" if a["last_seen"] is None else "silent" if now - a["last_seen"] > rules.SILENT_AFTER else "active"
-        flows = {r["service"]: {"events": r["n"], "suspicious": r["s"]} for r in con.execute(
-            "SELECT service,COUNT(*) n,SUM(suspicious) s FROM events WHERE agent_id=? AND ts>? GROUP BY service", (a["id"], day))}
-        agents.append({"id": a["id"], "name": a["name"], "platform": a["platform"], "last_seen": a["last_seen"], "status": status,
-                       "version": a["version"], "snapshot": json.loads(a["snapshot"]), "flows": flows})
-    tickets = [dict(t) | {"data": json.loads(t["data"])} for t in con.execute(
-        "SELECT t.number,t.rule,t.severity,t.stage,t.verdict,t.count,t.first_ts,t.last_ts,t.data,t.closed_by,t.closed_at,t.agent_id,"
-        "COALESCE(a.name,'Ontagio') agent,i.number incident FROM tickets t LEFT JOIN agents a ON a.id=t.agent_id LEFT JOIN incidents i ON i.ticket_id=t.id "
-        "WHERE t.org_id=? ORDER BY t.stage='closed',t.last_ts DESC LIMIT 200", (org,))]
-    incidents = [cases.incident_view(r, user["dpo"]) for r in con.execute(
-        "SELECT i.*,t.rule,t.data,t.number ticket FROM incidents i JOIN tickets t ON t.id=i.ticket_id WHERE i.org_id=? ORDER BY i.number DESC", (org,))]
+async def tick(ctx, retention_days=30):
+    async with ctx.db.door() as con:
+        await auth.clean(con)
+        orgs = [r["id"] for r in await rows(con, "SELECT id FROM orgs WHERE deactivated_at IS NULL")]
+    for org in orgs:
+        async with ctx.db.tenant(org) as con:
+            await rules.tick(con, org, retention_days)
+    await features.tick(ctx)
+
+
+# How a person is shown: the e-mail, or "Ontagio" for somebody of the staff, whom this company's transaction cannot see.
+def who(column, table):
+    return f"(CASE WHEN {column} IS NULL THEN NULL ELSE COALESCE((SELECT w.email FROM users w WHERE w.id={column}),'Ontagio') END) AS {table}"
+
+
+async def overview(ctx, con, user):
+    org, day = user["org_id"], ago(86400)
+    agents, flows = [], {}
+    for r in await rows(con, "SELECT agent_id,service,COUNT(*) AS n,SUM(suspicious::int) AS s FROM events WHERE org_id=%s AND ts>%s GROUP BY agent_id,service", (org, day)):
+        flows.setdefault(r["agent_id"], {})[r["service"]] = {"events": r["n"], "suspicious": r["s"]}
+    for a in await rows(con, "SELECT * FROM agents WHERE org_id=%s AND revoked IS NULL ORDER BY id", (org,)):
+        status = "waiting" if a["last_seen"] is None else "silent" if a["last_seen"] < ago(rules.SILENT_AFTER) else "active"
+        agents.append({k: a[k] for k in ("id", "name", "platform", "last_seen", "version", "snapshot")} | {"status": status, "flows": flows.get(a["id"], {})})
+    tickets = await rows(con, "SELECT t.number,t.rule,t.severity,t.stage,t.verdict,t.count,t.first_ts,t.last_ts,t.data,t.closed_at,t.agent_id,"
+                         f"COALESCE(a.name,'Ontagio') AS agent,i.number AS incident,{who('t.closed_by', 'closer')},"
+                         "(SELECT l.actor FROM audit l WHERE l.org_id=t.org_id AND l.action='ticket.close' AND l.target='ticket:'||t.number ORDER BY l.id DESC LIMIT 1) AS closing_part "
+                         "FROM tickets t LEFT JOIN agents a ON a.org_id=t.org_id AND a.id=t.agent_id LEFT JOIN incidents i ON i.org_id=t.org_id AND i.ticket_id=t.id "
+                         "WHERE t.org_id=%s ORDER BY t.stage='closed',t.last_ts DESC LIMIT 200", (org,))
+    for t in tickets:
+        closer, part = t.pop("closer"), t.pop("closing_part")
+        t["closed_by"] = "" if t["stage"] != "closed" else closer or (part if part and part != "user" else "rules")
+    history = {}
+    for h in await rows(con, f"SELECT h.incident_id,h.ts,h.action,h.status,h.note,{who('h.user_id', 'by')} FROM incident_history h WHERE h.org_id=%s ORDER BY h.id", (org,)):
+        history.setdefault(h.pop("incident_id"), []).append(h)
+    incidents = [cases.incident_view(r | {"approved_by": r["approver"]}, user["dpo"], history.get(r["id"], [])) for r in await rows(
+        con, f"SELECT i.*,t.rule,t.data,t.number AS ticket,{who('i.approved_by', 'approver')} FROM incidents i JOIN tickets t ON t.org_id=i.org_id AND t.id=i.ticket_id "
+        "WHERE i.org_id=%s ORDER BY i.number DESC", (org,))]
     hours = [{"n": 0, "s": 0} for _ in range(24)]
-    for r in con.execute("SELECT CAST((?-ts)/3600 AS INT) h,COUNT(*) n,SUM(suspicious) s FROM events WHERE org_id=? AND ts>? GROUP BY h", (now, org, day)):
+    for r in await rows(con, "SELECT floor(extract(epoch FROM now()-ts)/3600)::int AS h,COUNT(*) AS n,SUM(suspicious::int) AS s FROM events WHERE org_id=%s AND ts>%s GROUP BY h", (org, day)):
         if 0 <= r["h"] < 24:
             hours[23 - r["h"]] = {"n": r["n"], "s": r["s"]}
-    sources = con.execute("SELECT COUNT(DISTINCT src_ip) FROM events WHERE org_id=? AND ts>? AND suspicious=1 AND src_ip<>''", (org, day)).fetchone()[0]
-    events = [dict(e) | {"data": json.loads(e["data"])} for e in con.execute(
-        "SELECT e.ts,e.kind,e.service,e.src_ip,e.suspicious,e.data,a.name agent FROM events e JOIN agents a ON a.id=e.agent_id "
-        "WHERE e.org_id=? ORDER BY e.ts DESC,e.id DESC LIMIT 60", (org,))]
-    severities = [r["severity"] for r in con.execute("SELECT severity FROM tickets WHERE org_id=? AND stage<>'closed' AND rule<>'agent_silent'", (org,))]
+    sources = (await one(con, "SELECT COUNT(DISTINCT src_ip) AS n FROM events WHERE org_id=%s AND ts>%s AND suspicious AND src_ip<>''", (org, day)))["n"]
+    events = await rows(con, "SELECT e.ts,e.kind,e.service,e.src_ip,e.suspicious,e.data,a.name AS agent FROM events e JOIN agents a ON a.org_id=e.org_id AND a.id=e.agent_id "
+                        "WHERE e.org_id=%s ORDER BY e.ts DESC,e.id DESC LIMIT 60", (org,))
+    severities = [r["severity"] for r in await rows(con, "SELECT severity FROM tickets WHERE org_id=%s AND stage<>'closed' AND rule<>'agent_silent'", (org,))]
     seen = [a for a in agents if a["status"] != "waiting"]
-    log_rows = [dict(r) for r in con.execute("SELECT ts,actor,action,target FROM audit WHERE org_id=? ORDER BY id DESC LIMIT 30", (org,))]
-    return {"now": now, "demo": demo, "user": {"email": user["email"], "name": user["name"], "role": user["role"], "totp": bool(user["has_totp"])},
-            "org": {"name": user["org"], "plan": user["plan"], "dpo": user["dpo"]},
-            "layout": json.loads(user["layout"]) if user["layout"] else None,
+    log_rows = await rows(con, f"SELECT l.ts,l.action,l.target,l.actor,{who('l.user_id', 'person')} FROM audit l WHERE l.org_id=%s ORDER BY l.id DESC LIMIT 30", (org,))
+    for r in log_rows:
+        r["actor"] = r.pop("person") or r["actor"]
+    return {"now": time.time(), "demo": ctx.demo, "user": {"id": user["id"], "email": user["email"], "name": user["name"], "role": user["role"], "totp": bool(user["has_totp"])},
+            "org": {"name": user["org"], "plan": user["plan"], "dpo": user["dpo"]}, "layout": user["layout"],
             "agents": agents, "tickets": tickets, "incidents": incidents, "hours": hours, "events": events, "audit": log_rows,
             "score": rules.score(severities, sum(a["status"] == "silent" for a in agents), len(seen)),
-            "suspicious": sum(h["s"] for h in hours), "sources": sources}
+            "suspicious": sum(h["s"] for h in hours), "sources": sources} | await features.state(ctx, con, user)

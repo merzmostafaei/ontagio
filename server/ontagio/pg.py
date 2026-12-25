@@ -5,11 +5,14 @@ import fcntl
 import glob
 import hashlib
 import os
+import random
+import re
 import secrets
 import shutil
 import socket
 import subprocess
 import tempfile
+import time
 from pathlib import Path
 
 import psycopg
@@ -23,12 +26,32 @@ REAL, DEMO = "ontagio", "ontagio_demo"
 PORTS = range(5544, 5600)
 
 
+def free(port):
+    """Nobody answers there, and we may take it."""
+    with socket.socket() as s:
+        s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        try:
+            s.bind(("127.0.0.1", port))
+            return True
+        except OSError:
+            return False
+
+
+def free_port():
+    ports = list(PORTS)
+    random.shuffle(ports)               # two clusters made at the same moment should not choose the same one
+    for port in ports:
+        if free(port):
+            return port
+    raise SystemExit("no free port for PostgreSQL")
+
+
 class Cluster:
     def __init__(self, folder, fast=False):
         """fast: for the tests only; does not wait for the disk."""
         self.folder, self.data, self.log = Path(folder), Path(folder) / "pg", Path(folder) / "pg.log"
         self.fast = fast
-        self.set = config.load()["database"]
+        self.set, self.keeper = config.load()["database"], None
 
     # --- programs
     def program(self, name):
@@ -43,7 +66,7 @@ class Cluster:
         """The password goes through the environment, never on the command line, where other users could see it."""
         env = {**os.environ, "PGPASSWORD": self.set["super_password"], "LC_ALL": "C"}
         done = subprocess.run([self.program(name), *map(str, args)], env=env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                              stderr=subprocess.PIPE, text=True, **more)
+                              stderr=subprocess.PIPE, text=True, start_new_session=True, **more)
         if done.returncode:
             raise SystemExit(f"{name} failed: {done.stderr.strip()[-800:] or 'see ' + str(self.log)}")
 
@@ -59,52 +82,76 @@ class Cluster:
         return subprocess.run([self.program("pg_ctl"), "status", "-D", self.data], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0
 
     def start(self):
+        """Starts it if nobody else did. The keeper connection tells other Ontagio programs that it is in use."""
         with self.lock():
+            self.set = config.load()["database"]
             if not (self.data / "PG_VERSION").exists():
                 self.create()
+            if not self.set["super_password"]:
+                raise SystemExit(f"{config.where()} has no database passwords, but {self.data} exists. Put that settings file back.")
             if not self.running():
+                self.settle_port()
                 # -l and DEVNULL: the server must not keep our terminal open
                 self.run("pg_ctl", "start", "-w", "-t", 60, "-D", self.data, "-l", self.log)
+            with self.connect("postgres", SUPER) as con:
+                there = {r[0] for r in con.execute("SELECT rolname FROM pg_roles")}
+                for role, key in ((OWNER, "owner_password"), (LOGIN, "login_password"), (APP, "app_password")):
+                    if role not in there:
+                        con.execute(sql.SQL("CREATE ROLE {} LOGIN NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE NOREPLICATION NOINHERIT PASSWORD {}").format(
+                            sql.Identifier(role), sql.Literal(self.set[key])))
+            self.keeper = self.connect("postgres", APP)
         return self
 
+    def settle_port(self):
+        """Another program may have taken our port while we were off."""
+        if free(self.set["port"]):
+            return
+        self.set = self.set | {"port": free_port()}
+        conf = self.data / "postgresql.conf"
+        conf.write_text(re.sub(r"(?m)^port = \d+$", f"port = {self.set['port']}", conf.read_text(encoding="utf-8")), encoding="utf-8")
+        config.save_group("database", self.set)
+
     def create(self):
-        if self.data.exists() and any(self.data.iterdir()):
-            raise SystemExit(f"{self.data} is not empty and is not a PostgreSQL cluster. Nothing was changed.")
-        for port in PORTS:
-            with socket.socket() as s:
-                if s.connect_ex(("127.0.0.1", port)):
-                    break
-        else:
-            raise SystemExit("no free port for PostgreSQL")
+        """In pg.new first; it gets its name when it is complete and its passwords are saved."""
+        new = self.folder / "pg.new"
+        if self.data.exists() or new.exists():
+            raise SystemExit(f"{self.data if self.data.exists() else new} is there but is not a finished PostgreSQL cluster. Nothing was changed.")
+        if self.set["super_password"]:
+            raise SystemExit(f"{config.where()} already holds the passwords of another database than {self.data}. Nothing was changed.")
+        port = free_port()
         self.set = {"port": port} | {k: secrets.token_urlsafe(24) for k in ("super_password", "owner_password", "login_password", "app_password")}
         with tempfile.NamedTemporaryFile("w", dir=self.folder) as f:                # mode 0600, gone afterwards
             f.write(self.set["super_password"])
             f.flush()
-            self.run("initdb", "-D", self.data, "-U", SUPER, "--pwfile", f.name, "--auth=scram-sha-256", "-E", "UTF8", "--locale=C.UTF-8", "-k",
+            self.run("initdb", "-D", new, "-U", SUPER, "--pwfile", f.name, "--auth=scram-sha-256", "-E", "UTF8", "--locale=C.UTF-8", "-k",
                      *(["--no-sync"] if self.fast else []))
-        with open(self.data / "postgresql.conf", "a", encoding="utf-8") as f:
+        with open(new / "postgresql.conf", "a", encoding="utf-8") as f:
             f.write(f"\n# Ontagio\nlisten_addresses = '127.0.0.1'\nport = {port}\nunix_socket_directories = ''\nmax_connections = 40\n"
                     "shared_buffers = 64MB\ntimezone = 'UTC'\nlog_timezone = 'UTC'\npassword_encryption = scram-sha-256\n"
                     # e-mail addresses and other values stay out of the log file
                     "log_error_verbosity = terse\nlog_min_error_statement = panic\n" +
                     ("fsync = off\nsynchronous_commit = off\nfull_page_writes = off\n" if self.fast else ""))
-        (self.data / "pg_hba.conf").write_text("# Ontagio: this machine only, always with a password\nhost all all 127.0.0.1/32 scram-sha-256\n")
+        (new / "pg_hba.conf").write_text("# Ontagio: this machine only, always with a password\nhost all all 127.0.0.1/32 scram-sha-256\n")
         config.save_group("database", self.set)
-        self.run("pg_ctl", "start", "-w", "-t", 60, "-D", self.data, "-l", self.log)
-        with self.connect("postgres", SUPER) as con:
-            for role, key in ((OWNER, "owner_password"), (LOGIN, "login_password"), (APP, "app_password")):
-                con.execute(sql.SQL("CREATE ROLE {} LOGIN NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE NOREPLICATION NOINHERIT PASSWORD {}").format(
-                    sql.Identifier(role), sql.Literal(self.set[key])))
+        new.rename(self.data)
 
     def stop_if_idle(self):
         """Stops it cleanly, unless another Ontagio program is still connected."""
+        if self.keeper:
+            self.keeper.close()
         with self.lock():
             if not self.running():
-                return
+                return True
             with self.connect("postgres", SUPER) as con:
-                others = con.execute("SELECT count(*) FROM pg_stat_activity WHERE backend_type='client backend' AND pid<>pg_backend_pid()").fetchone()[0]
-            if not others:
-                self.run("pg_ctl", "stop", "-w", "-m", "fast", "-D", self.data)
+                for _ in range(20):             # our own connections need a moment to disappear
+                    others = con.execute("SELECT count(*) FROM pg_stat_activity WHERE backend_type='client backend' AND pid<>pg_backend_pid()").fetchone()[0]
+                    if not others:
+                        break
+                    time.sleep(.05)
+            if others:
+                return False
+            self.run("pg_ctl", "stop", "-w", "-t", 30, "-m", "fast", "-D", self.data)
+            return True
 
     # --- databases
     def args(self, database, role):
@@ -166,9 +213,14 @@ class Cluster:
             raise SystemExit("Stop Ontagio first.")
         new, before = f"{database}_new_{stamp}", f"{database}_before_{stamp}"
         self.create_database(new)
-        self.run("pg_restore", "-h", "127.0.0.1", "-p", self.set["port"], "-U", SUPER, "-d", new, "--exit-on-error", "--single-transaction", file)
-        with self.connect(new, OWNER) as con:
-            migrate(con)
+        try:
+            self.run("pg_restore", "-h", "127.0.0.1", "-p", self.set["port"], "-U", SUPER, "-d", new, "--exit-on-error", "--single-transaction", file)
+            with self.connect(new, OWNER) as con:
+                migrate(con)
+        except BaseException:
+            with self.connect("postgres", SUPER) as con:            # only the half-filled one that we made a moment ago
+                con.execute(sql.SQL("DROP DATABASE {}").format(sql.Identifier(new)))
+            raise
         rename = sql.SQL("ALTER DATABASE {} RENAME TO {}")
         with self.connect("postgres", SUPER) as con, con.transaction():
             if self.exists(database):
