@@ -3,11 +3,11 @@
 People become numbers in the logs: names and e-mail addresses are not carried into them. Sessions, sign-ins in progress and
 e-mail links are not copied: everybody signs in again. The sign-in log gets a new chain, because its lines are written
 differently; before that the old chain is checked, or an old change would look genuine afterwards."""
+import contextlib
 import json
 import sqlite3
 from datetime import datetime, timezone
 
-from cryptography.exceptions import InvalidTag
 from psycopg import sql
 from psycopg.types.json import Jsonb
 
@@ -22,7 +22,11 @@ def when(v):
 
 
 def _open(file):
-    con = sqlite3.connect(f"{file.resolve().as_uri()}?mode=ro", uri=True)
+    """Only for reading. `immutable` keeps SQLite from putting -shm and -wal files beside it; it would also hide what is
+    still in such a file, so not if there is one."""
+    file = file.resolve()
+    whole = not any(file.with_name(file.name + end).exists() for end in ("-wal", "-journal"))
+    con = sqlite3.connect(f"{file.as_uri()}?mode=ro{'&immutable=1' if whole else ''}", uri=True)
     con.row_factory = sqlite3.Row
     return con
 
@@ -38,9 +42,8 @@ def _sealed(data):
 
 def needs_key(file):
     """Whether something in the old file was written with server.key."""
-    old = _open(file)
-    data = _read(old)
-    old.close()
+    with contextlib.closing(_open(file)) as old:
+        data = _read(old)
     return bool(data["auth_log"] or data["recovery_codes"] or _sealed(data))
 
 
@@ -56,20 +59,25 @@ def _first_wrong(data, keys):
 def run(cluster, database, file, backups, keys, stamp, accept_broken_log=False, say=print):
     backups.mkdir(parents=True, exist_ok=True, mode=0o700)
     copy = backups / f"sqlite-{stamp}.db"
-    source = _open(file)
-    with sqlite3.connect(copy) as target:
-        source.backup(target)
-    source.close()
-    copy.chmod(0o600)
+    copy.touch(mode=0o600, exist_ok=False)                  # ours from here on, so it may be removed again
+    try:
+        with contextlib.closing(_open(file)) as source, contextlib.closing(sqlite3.connect(copy)) as target:
+            source.backup(target)
+        data = _import(cluster, database, copy, keys, accept_broken_log, say)
+    except BaseException:
+        for end in ("", "-wal", "-shm", "-journal"):
+            copy.with_name(copy.name + end).unlink(missing_ok=True)
+        raise
     say(f"Copy of the old file: {copy}")
-    old = _open(copy)
-    data = _read(old)
-    old.close()
+    return data
+
+
+def _import(cluster, database, copy, keys, accept_broken_log, say):
+    with contextlib.closing(_open(copy)) as old:
+        data = _read(old)
     for user, secret in _sealed(data):
-        try:
-            keys.open(secret, user)
-        except (InvalidTag, ValueError):
-            raise SystemExit(f"server.key does not fit this file: the authenticator app of user {user} cannot be read. Put the server.key of the old data back. Nothing was changed.") from None
+        if not keys.opens(secret, user):
+            raise SystemExit(f"server.key does not fit this file: the authenticator app of user {user} cannot be read. Put the server.key of the old data back. Nothing was changed.")
     wrong_line = _first_wrong(data, keys)
     if wrong_line and not accept_broken_log:
         raise SystemExit(f"The old sign-in log does not fit from line {wrong_line} on: it was changed, or server.key is not the one of this data. "

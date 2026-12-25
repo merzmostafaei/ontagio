@@ -792,3 +792,60 @@ async def test_guessed_codes_meet_a_daily_limit_and_make_one_ticket(w):
     assert (await w.start(x))[1]["step"] == "email"                             # the local command clears it
     await w.door._guessing(u)
     assert len(w.con.execute(tickets).fetchall()) == 1                          # once a day
+
+
+async def wrong_codes(w, n, email="a@one.test"):
+    async with w.db.door() as con:
+        u = await signin.user_by_email(con, email)
+        for _ in range(n):
+            await authlog.write(con, w.keys, u, "second.failed", method="totp")
+
+
+async def with_app(w):
+    c = await w.enter(await w.browser())
+    _, r = await w.post(c, "account/totp-start", password=PW)
+    await w.post(c, "account/totp-confirm", password=PW, code=app_code(r["secret"], -1))
+    return c
+
+
+async def by_mail(w, new):
+    x = await w.browser()
+    await w.post(x, "forgot", email="a@one.test")
+    assert (await w.post(x, "link/answer", token=await w.token(), password=new))[0] == 200
+
+
+@pytest.mark.parametrize("app", [False, True])
+async def test_a_new_password_starts_the_count_of_wrong_codes_again(w, app):
+    c = await (with_app(w) if app else w.enter(await w.browser()))
+    new = await w.browser()
+    await wrong_codes(w, signin.FAILS_PER_DAY)
+    assert (await w.start(new))[0] == 429
+    assert (await w.post(c, "account/password", password=PW, new="a brand new one"))[0] == 200
+    assert (await w.start(new, password="a brand new one"))[0] == 200
+    # the old password is worth nothing, before and after new failures
+    assert (await w.start(new))[0] == 401
+    await wrong_codes(w, signin.FAILS_PER_DAY)
+    assert (await w.start(new))[0] == 401 and (await w.start(new, password="a brand new one"))[0] == 429
+    # with an app a second change on the same day gives no new guesses: a stolen session could go on for ever
+    assert (await w.post(c, "account/password", password="a brand new one", new="yet another one"))[0] == 200
+    assert (await w.start(new, password="yet another one"))[0] == (429 if app else 200)
+    async with w.db.door() as con:
+        await authlog.write(con, w.keys, await signin.user_by_email(con, "a@one.test"), "password.local")
+    assert (await w.start(new, password="yet another one"))[0] == 200
+
+
+@pytest.mark.parametrize("app", [False, True])
+async def test_a_reset_by_mail_starts_the_count_again_only_without_an_app(w, app):
+    if app:
+        await with_app(w)
+    await wrong_codes(w, signin.FAILS_PER_DAY)
+    for new in ("a brand new one", "yet another one"):
+        await by_mail(w, new)
+        assert (await w.start(await w.browser(), password=new))[0] == (429 if app else 200)
+
+
+async def test_one_ipv6_line_with_many_networks(w):
+    for n in range(3):
+        assert [await from_address(w, f"2001:db8:7:{n}::1") for _ in range(8)] == ["bad_login"] * 8
+    assert await from_address(w, "2001:db8:7:9::1") == "too_many"
+    assert await from_address(w, "2001:db8:8:9::1") == "bad_login" and await from_address(w, "10.0.0.1") == "bad_login"

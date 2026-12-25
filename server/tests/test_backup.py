@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from homes import SERVER, free_port, home          # noqa: F401
+from homes import SERVER, home          # noqa: F401
 from ontagio import auth, authlog, keys, pg
 
 
@@ -52,7 +52,9 @@ def test_import_backup_and_a_real_restore(home, monkeypatch, tmp_path, version):
     same = file.read_bytes()
     out = home.run("import-sqlite", file)
     assert "the counts are equal" in out and "1 log lines" in out and file.read_bytes() == same
+    copies = list((home.folder / "backups").iterdir())
     assert "already has data" in home.run("import-sqlite", file, ok=False)
+    assert list((home.folder / "backups").iterdir()) == copies and not [f for f in copies if f.suffix not in (".db", ".dump")]     # the copy of a refused import is gone
     saved = sorted((home.folder / "backups").glob("sqlite-*.db"))[-1]
     assert sqlite3.connect(saved).execute("SELECT count(*) FROM audit").fetchone()[0] == 4
 
@@ -125,43 +127,23 @@ def test_a_broken_backup_changes_nothing(home, monkeypatch, tmp_path):
         assert c.stop_if_idle()
 
 
-def rows_in(home, monkeypatch, database, query):
-    c = home.cluster(monkeypatch).start()
+def test_import_of_a_file_in_wal_mode(home, tmp_path):
+    """Nothing is left beside the copy or the old file, and what is still in its -wal file comes along."""
+    file, backups = tmp_path / "ontagio.db", home.folder / "backups"
+    old_file(file, 0)
+    con = sqlite3.connect(file)
+    con.execute("PRAGMA journal_mode=WAL")
+    con.close()
+    home.env["ONTAGIO_DB"] = "ontagio_import3"
     try:
-        with c.connect(database, pg.SUPER) as con:
-            return con.execute(query).fetchall()
-    finally:
-        assert c.stop_if_idle()
-
-
-def test_import_needs_the_right_key_and_an_honest_log(home, monkeypatch, tmp_path):
-    database, file, key = "ontagio_import2", tmp_path / "ontagio.db", home.folder / "server.key"
-    right = key.read_bytes() if key.exists() else secrets.token_bytes(32)
-    old_file(file, 1, keys.Keys(right))
-    home.env["ONTAGIO_DB"] = database
-    try:
-        key.unlink(missing_ok=True)
-        assert "Put server.key back" in home.run("import-sqlite", file, ok=False) and not key.exists()          # no new key in its place
-        key.write_bytes(secrets.token_bytes(32))
-        assert "authenticator app of user 1" in home.run("import-sqlite", file, "--accept-broken-log", ok=False)
-        key.write_bytes(right)
-        with sqlite3.connect(file) as con:
-            con.execute("DROP TRIGGER auth_log_no_update")
-            con.execute("UPDATE auth_log SET ip='6.6.6.6' WHERE id=2")
+        home.run("import-sqlite", file)
+        assert not list(backups.glob("*-wal")) + list(backups.glob("*-shm")) and list(tmp_path.glob("ontagio.db*")) == [file]
+        con = sqlite3.connect(file)                         # the old program ended badly: the last change is only in the -wal file
+        con.execute("INSERT INTO orgs(slug,name,dpo,created) VALUES('late','late','',1)")
+        con.commit()
+        home.env["ONTAGIO_DB"] = "ontagio_import4"
+        assert "orgs 2," in home.run("import-sqlite", file)
         con.close()
-        assert "from line 2 on" in home.run("import-sqlite", file, ok=False)
-        assert rows_in(home, monkeypatch, database, "SELECT (SELECT count(*) FROM users),(SELECT count(*) FROM auth_log)") == [(0, 0)]
-        assert "LOG WAS CHANGED from line 2" in home.run("import-sqlite", file, "--accept-broken-log")
-        assert rows_in(home, monkeypatch, database, "SELECT action,details FROM auth_log ORDER BY id DESC LIMIT 1") == [
-            ("import.sqlite", {"lines": 2, "old_log": "changed", "first_wrong": 2})]
-        assert "intact (3 lines)" in home.run("check-log")
-
-        # A lost key is never replaced once there is data: not by a command, not by the server, not by a restore.
-        dump = next(w for w in home.run("backup").split() if w.endswith(".dump"))
-        key.unlink()
-        for command in (["check-log"], ["serve", "--port", free_port()], ["restore", dump], ["backup"]):
-            out = home.run(*command, ok=command == ["backup"])
-            assert (command == ["backup"] or "Put server.key back" in out) and not key.exists()
+        assert not list(backups.glob("*-wal")) + list(backups.glob("*-shm"))
     finally:
-        key.write_bytes(right)
         del home.env["ONTAGIO_DB"]

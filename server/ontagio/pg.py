@@ -208,8 +208,8 @@ class Cluster:
         self.run("pg_restore", "--list", part)          # a file that cannot be read is no backup
         part.rename(file)
 
-    def restore(self, file, stamp, database=REAL):
-        """Into a new database first; only if that works do the names change. The one before is kept."""
+    def restore(self, file, stamp, database=REAL, check=lambda con: None):
+        """Into a new database first; only if that works, and `check` accepts it, do the names change. The one before is kept."""
         if self.exists(database) and self.users_of(database):
             raise SystemExit("Stop Ontagio first.")
         new, before = f"{database}_new_{stamp}", f"{database}_before_{stamp}"
@@ -218,6 +218,8 @@ class Cluster:
             self.run("pg_restore", "-h", "127.0.0.1", "-p", self.set["port"], "-U", SUPER, "-d", new, "--exit-on-error", "--single-transaction", file)
             with self.connect(new, OWNER) as con:
                 migrate(con)
+            with self.connect(new, SUPER) as con:
+                check(con)
         except BaseException:
             with self.connect("postgres", SUPER) as con:            # only the half-filled one that we made a moment ago
                 con.execute(sql.SQL("DROP DATABASE {}").format(sql.Identifier(new)))

@@ -61,7 +61,7 @@ async def clean(db):
             await con.execute(f"DELETE FROM {table} WHERE {key} IN (SELECT {key} FROM {table} x WHERE {old} FOR UPDATE SKIP LOCKED)")
 
 
-def network(ip):
+def network(ip, bits=64):
     """What counts as one address. With IPv6 one home or server has a whole /64."""
     try:
         a = ipaddress.ip_address(ip)
@@ -69,7 +69,7 @@ def network(ip):
         return ip
     if a.version == 6 and a.ipv4_mapped:
         return str(a.ipv4_mapped)
-    return str(a) if a.version == 4 else str(ipaddress.ip_network((a, 64), strict=False))
+    return str(a) if a.version == 4 else str(ipaddress.ip_network((a, bits), strict=False))
 
 
 class Throttle:

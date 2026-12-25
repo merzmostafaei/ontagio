@@ -29,6 +29,7 @@ MAILS_PER_HOUR = 10             # per account
 RESETS_PER_HOUR = 3             # anybody can ask for these, so they do not use up the messages above
 FAILS = 10                      # wrong second factors per account in ten minutes, over all sign-ins
 FAILS_PER_DAY = 30              # and in a day; reaching it opens a ticket. Both need the right password first
+NET_LIMIT = 24                  # wrong passwords from one IPv6 /48 in ten minutes; one customer line often has a whole one
 ACCOUNT_LIMIT = 100             # wrong passwords per account in ten minutes, from all addresses together
 DEVICE_SECONDS = 30 * 86400
 SETUP_SECONDS = 24 * 3600
@@ -185,7 +186,7 @@ class SignIn:
                                                (auth.token_hash(device_token), email))
         # A stranger's wrong tries must not lock out the owner: they count for the stranger's address, and only in great
         # numbers for the account. A browser that this account already approved has a counter of its own.
-        limits = {f"device:{known['id']}": 8} if known else {f"ip:{auth.network(ip)}": 8, f"account:{email}": ACCOUNT_LIMIT}
+        limits = {f"device:{known['id']}": 8} if known else {f"ip:{auth.network(ip)}": 8, f"net:{auth.network(ip, 48)}": NET_LIMIT, f"account:{email}": ACCOUNT_LIMIT}
         if not await self.password_ok(seen, body.get("password", ""), limits):
             self.background(self._login_failed(seen, ip))           # afterwards, so that the time tells nothing
             raise Refused("bad_login", 401)
@@ -462,7 +463,10 @@ class SignIn:
     async def set_password(self, con, u, pw, ip, action, keep=None):
         await con.execute("UPDATE users SET pw=%s WHERE id=%s", (pw, u["id"]))
         await forget(con, u["id"], keep)
-        await self.note(con, u, action, ip)
+        # Wrong codes of whoever knew the old password no longer count. With an app not after a reset by e-mail, and only once a
+        # day after a change: a thief with the mailbox, or with an open session and the password, would get new guesses each time.
+        restart = not u["totp"] or action == "password.changed" and not await authlog.restarted(con, u["id"], 86400)
+        await self.note(con, u, action, ip, restart=restart)
         await audit(con, u["org_id"], u["id"], action, "account")
         await self.post(con, u, u["email"], "password_changed", u["lang"], time=self.clock())
 
