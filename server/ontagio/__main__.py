@@ -1,5 +1,5 @@
 """python -m ontagio serve [--demo] | stop | add-user | add-staff | reset-2fa | reset-password | check-log |
-backup | restore FILE [--key-lost] | new-key | import-sqlite FILE"""
+backup | restore FILE [--key-lost] | new-key | import-sqlite FILE | alert-operator WORD"""
 import argparse
 import asyncio
 import getpass
@@ -16,14 +16,14 @@ from pathlib import Path
 
 from aiohttp import web
 
-from . import auth, authlog, config, keys as keyfile, mail, pg, signin, sqlite_import
+from . import alerts, auth, authlog, config, keys as keyfile, mail, pg, signin, sqlite_import
 from .app import make_app
 from .db import DB, one, rows
 from .demo import seed
 from .web_tools import Ctx
 
 STAFF_ORG = "_ontagio"              # no company can get this short name
-COMMANDS = ("serve", "stop", "add-user", "add-staff", "reset-2fa", "reset-password", "check-log", "backup", "restore", "new-key", "import-sqlite")
+COMMANDS = ("serve", "stop", "add-user", "add-staff", "reset-2fa", "reset-password", "check-log", "backup", "restore", "new-key", "import-sqlite", "alert-operator")
 
 
 async def add_user(db, org, email, name, password, role="customer"):
@@ -174,7 +174,8 @@ def serve(a, cluster, database, folder):
         with cluster.connect(database, pg.LOGIN) as con:
             if not con.execute("SELECT 1 FROM users WHERE deactivated_at IS NULL").fetchone():
                 sys.exit("No user yet. Run: ./run.sh add-user")
-        cfg, keys, mailer = config.load(), server_key(cluster, database, folder), mail.FileMailer(folder / "mail")
+        cfg, keys = config.load(), server_key(cluster, database, folder)
+        mailer = mail.choose(cfg["mail"], folder / "mail")
         if a.behind_https and not cfg["base_url"].startswith("https://"):
             sys.exit("config: base_url must be the https:// address that people open.")
     here = f"http://localhost:{a.port}"
@@ -189,9 +190,11 @@ def serve(a, cluster, database, folder):
             await seed(db, await add_user(db, "Demo S.L.", "demo@example.com", "Demo", password))
             print(f"\nDEMO, invented data.  {here}   demo@example.com   {password}\nIts invented mailbox:  {here}/demo/mail\n", flush=True)
         else:
-            print(f"{here}   No mail account yet: messages are saved in {folder / 'mail'}", flush=True)
+            print(f"{here}   " + (f"E-mail goes out through {cfg['mail']['host']}." if mailer.real else
+                                 f"No mail account yet: messages are NOT sent, only saved in {folder / 'mail'}"), flush=True)
         yield
         await door.drain()
+        await asyncio.to_thread(mailer.close)
         await db.close()
     app.cleanup_ctx.insert(0, life)
     record = folder / f"server-{a.port}.pid"
@@ -213,12 +216,14 @@ def main():
     p.add_argument("--accept-broken-log", action="store_true", help="import-sqlite: also if the old sign-in log was changed; the new log says so")
     p.add_argument("--key-lost", action="store_true", help="restore: also without the right server.key; new-key must follow")
     a = p.parse_args()
+    folder = Path(os.environ.get("ONTAGIO_DATA", Path(__file__).resolve().parents[1] / "data")).resolve()
+    if a.command == "alert-operator":           # before anything that needs the database
+        return alerts.tell_operator(str(a.file or ""), folder)
     if (a.command in ("restore", "import-sqlite")) != bool(a.file) or a.file and not a.file.is_file():
         sys.exit(f"{a.command}: a file is needed" if a.command in ("restore", "import-sqlite") else "No file is expected here.")
     os.umask(0o077)
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
     logging.getLogger("aiohttp.access").setLevel(logging.WARNING)
-    folder = Path(os.environ.get("ONTAGIO_DATA", Path(__file__).resolve().parents[1] / "data")).resolve()
     database = os.environ.get("ONTAGIO_DB") or (pg.DEMO if a.demo else pg.REAL)
     if a.demo != database.startswith(pg.DEMO):
         sys.exit("ONTAGIO_DB: demo databases, and only those, begin with ontagio_demo.")

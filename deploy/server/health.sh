@@ -22,6 +22,8 @@ say "no answer, $FAILED of $LIMIT"
 if [ "$FAILED" -ge "$LIMIT" ]; then
     forget
     say "restarting"
+    # A message that cannot leave must never stop the restart.
+    systemctl start --no-block ontagio-alert@console_restarted.service 9<&- || say "no message to the operator"
     systemctl restart ontagio 9<&-
     exit 0
 fi

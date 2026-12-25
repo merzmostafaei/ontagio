@@ -5,6 +5,7 @@
 # ./run.sh add-user   create a company and its user
 # ./run.sh add-staff | reset-2fa | reset-password | check-log   other local commands
 # ./run.sh backup | restore FILE | import-sqlite FILE | new-key (only if server.key is lost for good)
+# ./run.sh alert-operator backup_failed   e-mail to the operator in the settings
 # ./run.sh test       automatic tests
 # The database (PostgreSQL, only for Ontagio) starts by itself and stops with the last program that uses it.
 set -e
@@ -18,6 +19,7 @@ case "${1:-serve}" in
   demo) exec "$PY" -m ontagio serve --demo ;;
   stop|add-user|add-staff|reset-2fa|reset-password|check-log|backup|new-key) exec "$PY" -m ontagio "$1" ;;
   restore|import-sqlite) exec "$PY" -m ontagio "$1" "$FILE" ${3:+"$3"} ;;
+  alert-operator) exec "$PY" -m ontagio "$1" "${2:-}" ;;
   test) shift; exec "$PY" tests/run_all.py "$@" ;;
-  *) sed -n '2,8p' ../run.sh; exit 2 ;;
+  *) sed -n '2,9p' ../run.sh; exit 2 ;;
 esac

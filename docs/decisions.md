@@ -52,6 +52,37 @@ the mailbox controls the account. The authenticator app closes this.
 Order of the locks: person (`FOR NO KEY UPDATE`), then sign-ins, links and devices, then 7004 (e-mail change), then 7003 (sign-in log), last.
 Never `FOR UPDATE` on `users` or `orgs`: every record refers to them. The company lock 7002 is never taken together with these.
 
+## S4: alerts and the mail account
+
+| # | Decision | Why | To change it |
+|---|---|---|---|
+| S4.1 | Everything is off: no mail account, no bot, no operator address, and each company switches its own alerts on | Nothing may leave before the owner has contracts and accounts | `docs/alerts.md` |
+| S4.2 | E-mail alerts go to every active account of the company, and to no other address. A company cannot add addresses or choose people | An address typed by hand could be wrong or belong to somebody outside | `address_to()` in `alerts.py` |
+| S4.3 | One Telegram chat per company, private chats only, no groups | In a group, people who left the company or were never in it could read along | `heard()` |
+| S4.4 | The code to link a chat holds the number of the company and 16 random characters; 10 minutes, once, 5 per hour and company; 5 wrong ones silence a chat for 10 minutes. Wrong codes get no answer | The bot finds the company without a right to look into others; strangers learn nothing | `CODE`, `link_code()` |
+| S4.5 | Ontagio asks Telegram for new messages only for 10 minutes after a code was made or after a start. It looks for a code and keeps nothing else | It should not read what strangers write to the bot; and no public entrance is needed. Price: linking takes up to 30 seconds | `listen_until` |
+| S4.6 | The number of the chat is stored encrypted with `server.key` and deleted when the chat is unlinked | It is personal data. After `new-key` it cannot be read any more: the chat is unlinked by itself and must be linked again | `seal` in `heard()`, `take()` |
+| S4.7 | Titles name no product or service: "many failed sign-in attempts", not "SIP brute force on Asterisk" | The title would tell an outsider what runs there | `TITLES` |
+| S4.8 | 20 alerts per company and hour: at most 14 tickets, one "N more", the rest kept free for the 72 h clock. Each goes to every receiver | A flood of tickets must not hide a deadline | `PER_HOUR`, `FOR_CASES` |
+| S4.9 | What exists when alerts are switched on, or when lower severities are chosen, is not sent | Nobody wants a hundred old alerts at once | `start_from_here()` |
+| S4.10 | After a pause only the latest reminder of a case is sent, not all that were missed | Three messages with the same time left help nobody | `mark_of()` |
+| S4.11 | At least once: a message is marked after it is sent. If the program ends exactly between the two, it comes twice. After 7 failed tries (about 17 hours) it is given up and the page says so | Twice is better than never | `take()`, `GAPS` |
+| S4.12 | Sign-in messages are tried again for up to 8 minutes and only in memory; after a restart the person asks for a new one | Their link lives 10 minutes | `GAPS`, `USEFUL` in `mail.py` |
+| S4.13 | Mail only with TLS 1.2 or newer and a checked certificate; no setting switches this off | A sign-in link in clear text is an open door | `SmtpMailer` |
+| S4.14 | Logs and the page show a fixed word for an error, never the answer of the other side | It may repeat an address, and the address of Telegram's API holds the token | `Failed` |
+| S4.15 | The operator hears of two things: a failed backup and a restart by the health check, each at most once an hour | A command without free text cannot leak anything | `OPERATOR` |
+| S4.16 | Rows about alerts are never deleted | They prevent a second alert for the same ticket; they hold no address or text | a later clean-up job |
+
+**Legal note** (to be checked by the data protection officer, this is not legal advice). The mail provider is a processor: contract (Art. 28
+GDPR), in the EU. **Telegram is an outside company outside the EU and gives no such contract for bots.** Each company decides
+for itself to link a chat, and the page says so beforehand. Telegram learns the chat and its owner, the time, a ticket number,
+a severity, a general title and the hours left: that this company has a possible breach is itself confidential. Companies that must
+not share that should use e-mail only. The privacy notice and the contract with each client should name both ways. An alert
+is a help and not a guarantee: the 72 hours of Art. 33 run whether it arrives or not.
+
+Known limits: nothing was sent to a real provider or to the real Telegram. A backup that never starts raises no alert. After an old
+backup is restored, alerts that were waiting in it may be sent again.
+
 ## S8: WireGuard (templates only)
 
 | # | Decision | Why | To change it |

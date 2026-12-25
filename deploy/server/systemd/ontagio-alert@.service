@@ -1,0 +1,22 @@
+# ontagio-alert@WORD: an e-mail to the person who runs this server. WORD is one of a fixed list (alerts.py). Off without an address in the settings.
+[Unit]
+Description=Ontagio message to the operator (%i)
+After=network-online.target
+
+[Service]
+Type=oneshot
+User=ontagio
+Group=ontagio
+WorkingDirectory=/opt/ontagio/current/server
+Environment=ONTAGIO_DATA=/var/lib/ontagio ONTAGIO_CONFIG=/etc/ontagio/ontagio.local.json PYTHONDONTWRITEBYTECODE=1
+ExecStart=/opt/ontagio/current/.venv/bin/python -m ontagio alert-operator %i
+TimeoutStartSec=15min
+UMask=0077
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+ProtectSystem=strict
+ReadWritePaths=/var/lib/ontagio
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+RestrictSUIDSGID=yes

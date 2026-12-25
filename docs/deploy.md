@@ -16,7 +16,7 @@ You decide or buy:
 | Server | Hetzner Cloud **CX23** (2 vCPU, 4 GB, 40 GB), **Ubuntu 24.04 LTS**, in Nuremberg, Falkenstein or Helsinki |
 | Domain | Any registrar. One name for the console, for example `console.your-domain.es` |
 | Your fixed address | SSH is open only to it. Without a fixed address, use the Hetzner web console or your provider's range |
-| Mail account (SMTP) | Customers confirm a new device by e-mail. **The present program only saves messages as files on the server; it cannot send them yet.** Until it can, only people with an authenticator app can sign in without your help |
+| Mail account (SMTP) | Customers confirm a new device by e-mail. How to choose it and what to fill in: `docs/alerts.md`. Without it messages are only saved as files on the server, and only people with an authenticator app can sign in without your help |
 | Uptime monitor | Something outside the server that opens `/healthz`. In the EU if possible |
 | Password manager | For the server key, the backup key and the recovery codes |
 
@@ -168,8 +168,8 @@ systemctl restart caddy
 ```
 
 Open `https://console.your-domain.es`, sign in as staff, scan the picture with an authenticator app and type the setup code. Put
-the recovery codes in the password manager. A customer's first sign-in is confirmed by e-mail; while the program cannot send
-mail, the message is in `/var/lib/ontagio/mail/` and only root can read it. Do not send it on by an insecure way.
+the recovery codes in the password manager. A customer's first sign-in is confirmed by e-mail; without a mail account
+in the settings, the message is in `/var/lib/ontagio/mail/` and only root can read it. Do not send it on by an insecure way.
 
 ## 7. Firewall on the server
 
@@ -292,7 +292,8 @@ cannot open it. The script then says so and does nothing. You choose:
 - On the server: a check every minute; five failures in a row restart Ontagio. A crash is restarted after 10 seconds.
 - **The server cannot tell you that it is dead.** Let the uptime monitor open `https://NAME/healthz` and look for `"ok": true`.
 - Once a week: `systemctl --failed`, `df -h /`, `ls -l /var/lib/ontagio/backups/daily | tail -3`,
-  `journalctl -u ontagio-health --since -7d | grep -c restarting`. No message is sent when a backup fails.
+  `journalctl -u ontagio-health --since -7d | grep -c restarting`. With a mail account and `alerts.operator_email` in the settings (`docs/alerts.md`), a failed backup and a restart by the check
+  send you an e-mail; try it with `ontagio alert-operator backup_failed`. A backup that never starts sends nothing, so look anyway.
 - Caddy renews the certificate by itself; let the monitor check its end date.
 
 ## 15. When it fails

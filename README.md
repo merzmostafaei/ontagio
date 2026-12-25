@@ -41,9 +41,9 @@ never log lines, user names or session ids.
 ## Works now
 
 Two-step sign-in (e-mail approval with a number, code, or authenticator app), remembered devices, several companies kept apart, agents, ten detection rules, tickets L1/L2/L3, breach cases with the 72 h clock,
-AEPD draft with approval and PDF, the dashboard with saved layout, ES/EN, activity log.
+alerts by e-mail and Telegram (off until you give them an account: `docs/alerts.md`), AEPD draft with approval and PDF, the dashboard with saved layout, ES/EN, activity log.
 
 ## Not built yet
 
-Alerts by e-mail or Telegram, AI triage, MCP, VPN, Wazuh, staff console, sign-up and payment, response console.
+AI triage, MCP, VPN, Wazuh, staff console, sign-up and payment, response console.
 Not ready for the internet: it has had no outside security review, and the AEPD draft needs a review by a data protection officer.
