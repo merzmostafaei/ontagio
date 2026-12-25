@@ -189,7 +189,32 @@ async def test_the_lock_never_comes(w):         # noqa: F811
     assert w.n("users", "email LIKE 'z%%@one.test'") == 0            # "nothing was done" is true
     await people.tick(w.ctx)
     assert w.n("users", "email='old@1' AND deactivated_at IS NULL") == 0
-    assert w.db.companies.used == w.db.leaving.used == w.db.locking.used == {} and not w.db.inside
+    assert w.db.companies.used == w.db.asking.used == w.db.leaving.used == w.db.locking.used == {} and not w.db.inside
+
+
+async def test_nobody_fills_the_place_for_deactivations(w):         # noqa: F811
+    """Ana asks again and again to deactivate somebody who does not exist, so that Marta cannot deactivate her."""
+    marta, ana, vera = await w.person(MARTA), await w.person("ana@one.test"), w.id["vera@one.test"]
+    assert (await w.post(marta, f"people/{vera}/deactivate", password=PW))[0] == 200
+    w.con.execute(LOCK, (1,))
+    order, a, m = [], w.id["ana@one.test"], w.id[MARTA]
+    try:
+        t = time.monotonic()
+        for n, answer in ((999999, (404, ANY)), (w.id["b@two.test"], (404, ANY)), (vera, (400, {"error": "already_deactivated"}))):         # nobody, another company's, already gone
+            assert await asyncio.gather(*(w.post(ana, f"people/{n}/deactivate", password=PW) for _ in range(20))) == [answer] * 20
+        assert time.monotonic() - t < 5 and not w.db.asking.used             # none of them asked for the lock
+
+        async def ask(who):
+            async with w.db.company_door(1, True, who):
+                order.append(who)
+        jobs = [asyncio.create_task(ask(who)) for who in [a] * 20 + [m] + list(range(1000, 1010))]
+        await asyncio.sleep(.3)
+        assert w.db.leaving.used[1, True][1] == 12 and w.db.locking.used[None][1] == 1          # one of each person; and one company is one in the common line
+    finally:
+        w.con.execute(FREE, (1,))
+    await asyncio.gather(*jobs)
+    assert order[:2] == [a, m] and order.count(a) == 20          # only one of Ana's twenty was before Marta
+    assert w.db.asking.used == w.db.leaving.used == w.db.locking.used == {}
 
 
 async def test_a_busy_company_does_not_stop_the_round(w, monkeypatch):          # noqa: F811

@@ -234,14 +234,14 @@ def make_app(ctx, *, secure_cookie=False, letters=None):
     @routes.post(f"/api/admin/companies/{N}/assign/{U}")
     async def assign(request):
         me, _, _ = await proven(request, org=number(request))
-        async with door.work(company=number(request)) as con:
+        async with door.work(company=number(request), who=me["id"]) as con:
             await people.assign(con, number(request), number(request, "u"), me["id"])
         return answer({})
 
     @routes.post(f"/api/admin/companies/{N}/unassign/{U}")
     async def unassign(request):
         me, _, _ = await proven(request, org=number(request))
-        async with door.work(company=number(request)) as con:
+        async with door.work(company=number(request), who=me["id"]) as con:
             await people.unassign(con, number(request), number(request, "u"), me["id"])
         return answer({})
 
@@ -253,14 +253,14 @@ def make_app(ctx, *, secure_cookie=False, letters=None):
         if not o:
             raise LookupError
         me, typed, org = await proven(request, people.deactivate_sentence(o["slug"]), number(request), ending=True)
-        async with door.work(company=org, ending=True) as con:
+        async with door.work(company=org, ending=True, who=me["id"]) as con:
             return answer(await people.deactivate_org(con, door.keys, number(request), me["id"], typed))
 
     @routes.post(f"/api/admin/users/{N}/deactivate")
     async def end_person(request):
         n = number(request)
         me, _, org = await proven(request, people.end_sentence(n), ending=True)
-        async with door.work(company=org, ending=True) as con:
+        async with door.work(company=org, ending=True, who=me["id"]) as con:
             await people.deactivate_user(con, door.keys, n, me["id"])
         return answer({})
 
@@ -268,7 +268,7 @@ def make_app(ctx, *, secure_cookie=False, letters=None):
     async def erase_person(request):
         n = number(request)
         me, typed, org = await proven(request, people.erase_sentence(n))
-        async with door.work(company=org) as con:
+        async with door.work(company=org, who=me["id"]) as con:
             email = (await one(con, "SELECT email FROM users WHERE id=%s", (n,)))["email"]
             await people.erase_user(con, door.keys, n, me["id"], typed)
         return answer({"letters": await people.drop_letters(db, letters, email) if letters else 0})

@@ -119,11 +119,11 @@ class SignIn:
 
     # --- helpers
     @contextlib.asynccontextmanager
-    async def work(self, company=None, ending=False):
-        """One transaction. Messages leave only after it is saved. company: also takes the lock of that company (db.company_door; there also ending)."""
+    async def work(self, company=None, ending=False, who=None):
+        """One transaction. Messages leave only after it is saved. company: also takes the lock of that company (db.company_door; there also ending, who)."""
         letters, guessed = [], []
         try:
-            async with self.db.company_door(company, ending) if company else self.db.door() as con:
+            async with self.db.company_door(company, ending, who) if company else self.db.door() as con:
                 con.outbox, con.guessed = letters, guessed
                 yield con
         except Refused as exc:
