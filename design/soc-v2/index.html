@@ -1,0 +1,664 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ontagio — SOC</title>
+<meta name="claude:search" content="Full Ontagio product app design: a dark SOC console for security and GDPR/AEPD compliance for products built with AI. Sections: a 3D dashboard (Landing globe with country map and worldwide network; Panel BloodHound internal network graph), agent downloads, VPN connection with automatic key renewal, incidents/AEPD 72h, an AI guide with a copy-ready prompt, an operator/support multi-client console, an admin panel, and plans/sign-up. Spanish UI.">
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<link href="https://cdn.jsdelivr.net/npm/gridstack@10.3.1/dist/gridstack.min.css" rel="stylesheet">
+<script src="https://cdn.jsdelivr.net/npm/gridstack@10.3.1/dist/gridstack-all.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+<style>
+:root{--bg:#06090e;--panel:#0b1218;--panel2:#0e161d;--bd:rgba(255,255,255,.07);--bdt:rgba(53,224,192,.18);
+ --ink:#e9f1f4;--muted:#8a97a3;--faint:#55626d;--teal:#35e0c0;--cyan:#4fd0ff;--alert:#f7913a;--red:#f7615a;--glass:rgba(12,19,26,.72)}
+*{box-sizing:border-box}html,body{margin:0;height:100%}
+body{background:var(--bg);color:var(--ink);font-family:'Space Grotesk',system-ui,sans-serif;font-size:13px}
+.mono{font-family:'JetBrains Mono',monospace}button{font-family:inherit;color:inherit;cursor:pointer}
+a{color:var(--cyan)}
+.app{height:100vh;display:grid;grid-template-columns:212px 1fr}
+@media(max-width:760px){.app{grid-template-columns:1fr}.side{position:fixed;inset:0 auto 0 0;transform:translateX(-100%);transition:.2s;z-index:60;width:212px}.side.open{transform:none}.burger{display:grid!important}}
+/* sidebar */
+.side{background:var(--panel2);border-right:1px solid var(--bd);display:flex;flex-direction:column;padding:14px 12px;overflow:auto}
+.logo{display:flex;align-items:center;gap:9px;font-weight:600;font-size:16px;padding:4px 8px 14px}
+.logo .m{width:26px;height:26px;border-radius:7px;display:grid;place-items:center;background:linear-gradient(135deg,var(--teal),var(--cyan));color:#04141a;font-weight:700}
+.nav{display:flex;flex-direction:column;gap:2px}
+.nav button{display:flex;align-items:center;gap:10px;border:none;background:transparent;color:var(--muted);text-align:left;padding:9px 11px;border-radius:9px;font-size:13px;font-weight:500;transition:.12s}
+.nav button:hover{background:rgba(255,255,255,.04);color:var(--ink)}
+.nav button.on{background:rgba(53,224,192,.12);color:var(--teal)}
+.nav .ic{width:16px;text-align:center;opacity:.9}
+.nav .grp{font-size:10px;text-transform:uppercase;letter-spacing:.12em;color:var(--faint);padding:14px 11px 5px}
+.side .foot{margin-top:auto;display:flex;align-items:center;gap:9px;padding:10px 8px 2px;border-top:1px solid var(--bd);color:var(--muted)}
+.ava{width:30px;height:30px;border-radius:50%;background:#182028;border:1px solid var(--bd);display:grid;place-items:center;font-size:12px;font-weight:600}
+/* main */
+.main{display:flex;flex-direction:column;min-width:0;min-height:0}
+.topbar{display:flex;align-items:center;gap:12px;padding:13px 20px;border-bottom:1px solid var(--bd);background:var(--panel2)}
+.topbar h1{font-size:16px;font-weight:600;margin:0}.topbar .sub{font-size:11px;color:var(--muted)}
+.burger{display:none;width:34px;height:34px;border:1px solid var(--bd);border-radius:8px;background:var(--panel);place-items:center;font-size:16px}
+.content{flex:1;overflow:auto;padding:20px;min-height:0}
+.sec{display:none}.sec.on{display:block}
+.sec.full{height:100%;display:none}.sec.full.on{display:flex;flex-direction:column}
+/* cards */
+.card{background:var(--panel);border:1px solid var(--bd);border-radius:12px;padding:16px}
+.card h3{margin:0 0 4px;font-size:14px}.card .cap{color:var(--muted);font-size:12px;margin:0 0 12px}
+.grid{display:grid;gap:14px}.g2{grid-template-columns:1fr 1fr}.g3{grid-template-columns:repeat(3,1fr)}.g4{grid-template-columns:repeat(4,1fr)}
+@media(max-width:900px){.g3,.g4{grid-template-columns:1fr 1fr}}@media(max-width:620px){.g2,.g3,.g4{grid-template-columns:1fr}}
+.stat .l{font-size:10.5px;text-transform:uppercase;letter-spacing:.07em;color:var(--muted)}.stat .n{font-size:24px;font-weight:600;margin-top:5px}.stat .d{font-size:11px;margin-top:2px}.up{color:var(--teal)}.dn{color:var(--alert)}
+.btn{display:inline-flex;align-items:center;gap:8px;border:none;border-radius:9px;padding:10px 16px;font-weight:600;font-size:12.5px;background:linear-gradient(135deg,var(--teal),var(--cyan));color:#04141a}
+.btn.ghost{background:transparent;border:1px solid var(--bd);color:var(--ink)}.btn.ghost:hover{border-color:var(--bdt)}
+.btn.sm{padding:7px 12px;font-size:12px}
+.pill2{display:inline-flex;align-items:center;gap:6px;font-size:11px;padding:3px 9px;border-radius:999px;border:1px solid var(--bd)}
+.ok{color:var(--teal)}.warn{color:var(--alert)}.badge-ok{color:var(--teal);border-color:rgba(53,224,192,.3);background:rgba(53,224,192,.08)}.badge-warn{color:var(--alert);border-color:rgba(247,145,58,.3);background:rgba(247,145,58,.08)}
+table{width:100%;border-collapse:collapse;font-size:12.5px}th{text-align:left;color:var(--muted);font-weight:500;font-size:10.5px;text-transform:uppercase;letter-spacing:.06em;padding:8px 10px;border-bottom:1px solid var(--bd)}
+td{padding:10px;border-bottom:1px solid var(--bd)}tr:last-child td{border-bottom:none}
+.code{position:relative;background:#05080c;border:1px solid var(--bd);border-radius:10px;padding:12px 14px;font-family:'JetBrains Mono',monospace;font-size:12px;color:#bfe9df;white-space:pre-wrap;word-break:break-word;line-height:1.6}
+.code .cp{position:absolute;top:8px;right:8px;border:1px solid var(--bd);background:var(--panel);border-radius:7px;padding:4px 9px;font-size:11px;color:var(--muted)}
+.tabs{display:inline-flex;gap:3px;padding:3px;border:1px solid var(--bd);border-radius:9px;background:var(--panel2);margin-bottom:12px}
+.tabs button{border:none;background:transparent;color:var(--muted);padding:6px 12px;border-radius:7px;font-size:12px;font-weight:600}.tabs button.on{background:rgba(53,224,192,.12);color:var(--teal)}
+.field{margin-bottom:12px}.field label{display:block;font-size:11.5px;color:var(--muted);margin-bottom:5px}
+.field input,.field select{width:100%;background:#05080c;border:1px solid var(--bd);border-radius:9px;padding:10px 12px;color:var(--ink);font-family:inherit;font-size:13px;outline:none}
+.field input:focus{border-color:var(--bdt)}
+.step{display:flex;gap:13px;padding:13px 0;border-bottom:1px solid var(--bd)}.step:last-child{border-bottom:none}
+.step .num{width:26px;height:26px;border-radius:50%;background:rgba(53,224,192,.12);color:var(--teal);display:grid;place-items:center;font-weight:600;font-size:12px;flex:none}
+.step .t{font-weight:600;margin-bottom:3px}.step .s{color:var(--muted);font-size:12px}
+.price{border:1px solid var(--bd);border-radius:14px;padding:18px;display:flex;flex-direction:column}
+.price.hot{border-color:var(--bdt);box-shadow:0 0 0 1px var(--bdt)}
+.price .pn{font-size:13px;color:var(--muted)}.price .pp{font-size:30px;font-weight:700;margin:6px 0}.price .pp small{font-size:13px;color:var(--muted);font-weight:400}
+.price ul{list-style:none;padding:0;margin:12px 0 16px;font-size:12.5px;color:var(--muted)}.price li{padding:4px 0;display:flex;gap:8px}.price li::before{content:"✓";color:var(--teal)}
+.hl{color:var(--ink)}
+/* dashboard 3D */
+.dashwrap{flex:1;display:grid;grid-template-columns:230px 1fr 270px;gap:12px;min-height:0;padding:0 20px 18px}
+@media(max-width:1000px){.dashwrap{grid-template-columns:1fr}.dcol{display:none}.pstage{height:60vh;min-height:320px}}
+.dcol{display:flex;flex-direction:column;gap:12px;min-height:0;overflow:auto}
+.dashbar{display:flex;align-items:center;gap:8px;padding:10px 20px}
+.seg{display:inline-flex;gap:3px;padding:3px;border:1px solid var(--bd);border-radius:9px;background:var(--panel)}
+.seg button{border:none;background:transparent;padding:6px 13px;border-radius:7px;font-size:12px;font-weight:600;color:var(--muted)}.seg button.on{background:rgba(53,224,192,.14);color:var(--teal)}
+.pstage{position:relative;border:1px solid var(--bdt);border-radius:14px;overflow:hidden;background:radial-gradient(80% 80% at 50% 42%,#0a1a1e,#06090e 78%);min-height:0}
+#holder{position:absolute;inset:0}#holder canvas{position:absolute;inset:0;width:100%;height:100%;display:block;cursor:grab}#holder canvas:active{cursor:grabbing}
+#labels{position:absolute;inset:0;pointer-events:none}
+.lab{position:absolute;transform:translate(-50%,-50%);font-family:'JetBrains Mono',monospace;font-size:10px;color:#c9d9dc;background:rgba(6,12,16,.65);border:1px solid var(--bd);border-radius:6px;padding:1px 6px;white-space:nowrap}
+.stageHead{position:absolute;top:12px;left:0;right:0;text-align:center;z-index:4;pointer-events:none}.stageHead h2{margin:0 0 6px;font-size:14px}
+.pill{display:inline-flex;align-items:center;gap:7px;font-family:'JetBrains Mono',monospace;font-size:10.5px;text-transform:uppercase;letter-spacing:.1em;color:var(--teal);border:1px solid rgba(53,224,192,.3);background:rgba(53,224,192,.08);border-radius:999px;padding:5px 12px}
+.pill .d{width:6px;height:6px;border-radius:50%;background:var(--teal)}
+.hint{position:absolute;bottom:10px;left:0;right:0;text-align:center;font-size:10.5px;color:var(--faint);z-index:3;pointer-events:none}
+#zoomc{position:absolute;right:14px;bottom:52px;display:flex;flex-direction:column;gap:6px;z-index:5}
+.zb{width:36px;height:36px;border-radius:10px;border:1px solid var(--bdt);background:var(--glass);color:var(--teal);font-size:19px;font-weight:600;display:grid;place-items:center}
+.cd{font-size:26px;font-weight:600;color:var(--alert);text-align:center}.frow{display:flex;justify-content:space-between;font-size:11.5px;padding:4px 0;color:var(--muted)}.frow b{color:var(--ink);font-weight:500}.pend{color:var(--alert);font-weight:600}
+.note{font-size:11px;background:rgba(53,224,192,.07);border:1px solid var(--bdt);border-radius:9px;padding:10px 12px;line-height:1.5;color:var(--muted)}
+.note.amber{background:rgba(247,145,58,.08);border-color:rgba(247,145,58,.25);color:#e8bd86}
+#toast{position:fixed;bottom:22px;left:50%;transform:translateX(-50%) translateY(20px);opacity:0;transition:.25s;background:#12141c;border:1px solid var(--bd);color:var(--ink);font-size:12.5px;padding:10px 16px;border-radius:10px;z-index:90;pointer-events:none}
+#sec-panel.on{display:block;flex:1;min-height:0;overflow:auto}
+.dashtools{display:flex;align-items:center;gap:12px;padding:12px 18px 4px;position:relative}
+.gsbox{padding:2px 8px 20px}
+.grid-stack{background:transparent}
+.grid-stack-item>.grid-stack-item-content .ui-resizable-handle,.grid-stack-item .ui-resizable-handle{opacity:0;transition:opacity .15s}
+.grid-stack-item:hover .ui-resizable-handle{opacity:.9}
+.ui-resizable-se{width:14px;height:14px;right:3px;bottom:3px}
+.grid-stack-item-content{inset:0;overflow:visible}
+.widget{position:absolute;inset:0;display:flex;flex-direction:column;background:var(--panel);border:1px solid var(--bd);border-radius:12px;overflow:hidden}
+.widget.map{border-color:var(--bdt)}
+.whead{display:flex;align-items:center;gap:8px;padding:8px 11px;border-bottom:1px solid var(--bd);font-size:11px;text-transform:uppercase;letter-spacing:.06em;color:var(--muted);flex:none}
+.whead .grip{cursor:move;color:var(--faint)}
+.whead .x{margin-left:8px;cursor:pointer;color:var(--faint);font-size:15px;line-height:1}.whead .x:hover{color:var(--alert)}
+.whead .seg button{padding:4px 9px;font-size:11px}
+.wbody{flex:1;min-height:0;overflow:auto;padding:12px}
+.wbody.flush{padding:0;overflow:hidden;position:relative}
+.addmenu{position:absolute;top:46px;left:18px;background:var(--panel);border:1px solid var(--bd);border-radius:10px;padding:6px;display:none;z-index:40;min-width:190px;box-shadow:0 10px 30px rgba(0,0,0,.4)}
+.addmenu.open{display:block}.addmenu button{display:block;width:100%;text-align:left;border:none;background:transparent;color:var(--ink);padding:8px 10px;border-radius:7px;font-size:12.5px}.addmenu button:hover{background:rgba(255,255,255,.05)}
+.whead .mx{cursor:pointer;color:var(--faint);font-size:13px;line-height:1}.whead .mx:hover{color:var(--teal)}
+.widget.max{position:fixed;inset:64px 16px 16px 16px;z-index:80;box-shadow:0 24px 70px rgba(0,0,0,.6)}
+.whead .ex{cursor:pointer;color:var(--faint);font-size:12px}.whead .ex:hover{color:var(--cyan)}
+.expmodal{position:fixed;inset:0;background:rgba(0,0,0,.5);display:none;align-items:center;justify-content:center;z-index:100;padding:20px}
+.expmodal.open{display:flex}
+.expbox{background:var(--panel);border:1px solid var(--bd);border-radius:14px;padding:16px;width:min(560px,100%);max-height:80vh;overflow:auto}
+.exphead{display:flex;align-items:center;margin-bottom:10px}
+#expArea{width:100%;height:190px;background:#05080c;border:1px solid var(--bd);border-radius:9px;color:#bfe9df;font-family:'JetBrains Mono',monospace;font-size:12px;padding:10px}
+.tree{font-size:12.5px;line-height:1.95}.tree ul{list-style:none;margin:0;padding-left:15px}
+.tnode{display:flex;align-items:center;gap:7px}.tnode .tw{width:12px;color:var(--faint);cursor:pointer;user-select:none}
+.tnode .dot2{width:7px;height:7px;border-radius:50%}.d-ok{background:var(--teal)}.d-warn{background:var(--alert)}
+.tree li.col>ul{display:none}
+.sshb{margin-left:auto;cursor:pointer;color:var(--cyan);font-size:12px;opacity:.65}.sshb:hover{opacity:1}
+#termOut{height:240px;overflow:auto;white-space:pre-wrap}#termIn::placeholder{color:var(--faint)}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important}}
+</style>
+</head>
+<body>
+<div class="app">
+  <!-- SIDEBAR -->
+  <aside class="side" id="side">
+    <div class="logo"><span class="m">O</span>Ontagio</div>
+    <div class="nav" id="nav">
+      <div class="grp">Cliente</div>
+      <button data-sec="panel" class="on"><span class="ic">◎</span>Dashboard</button>
+      <button data-sec="agentes"><span class="ic">⤓</span>Agentes</button>
+      <button data-sec="vpn"><span class="ic">⇄</span>Conexión VPN</button>
+      <button data-sec="incidentes"><span class="ic">⚠</span>Incidentes · AEPD</button>
+      <button data-sec="tickets"><span class="ic">▤</span>Tickets</button>
+      <button data-sec="guia"><span class="ic">✦</span>Guía & IA</button>
+      <button data-sec="ajustes"><span class="ic">⚙</span>Ajustes</button>
+      <div class="grp">Ontagio</div>
+      <button data-sec="operador"><span class="ic">🛡</span>Operador · soporte</button>
+      <button data-sec="planes"><span class="ic">◆</span>Planes & alta</button>
+    </div>
+    <div class="foot"><span class="ava">X</span><div><div style="font-size:12px">Ximeron S.L.</div><div style="font-size:10.5px;color:var(--faint)">Plan AEPD</div></div></div>
+  </aside>
+
+  <main class="main">
+    <div class="topbar">
+      <button class="burger" id="burger">☰</button>
+      <div><h1 id="secTitle">Dashboard</h1><div class="sub" id="secSub">Tu red, vigilada en tiempo real</div></div>
+      <div style="margin-left:auto" class="pill2 badge-ok">● Operativo</div>
+    </div>
+
+    <!-- ============ PANEL (dashboard 3D) ============ -->
+    <section class="sec on" id="sec-panel">
+      <div class="dashtools">
+        <button class="btn ghost sm" id="addbtn">＋ Añadir widget</button>
+        <div class="seg" id="presetSeg" style="margin-left:2px"><button data-preset="triage">Triage</button><button data-preset="incidente">Incidente</button><button data-preset="ejecutiva">Ejecutiva</button></div>
+        <button class="btn ghost sm" id="expBtn">⇩ Exportar panel</button>
+        <button class="btn ghost sm" id="floatBtn">Modo: Mosaico</button>
+        <span style="font-size:11px;color:var(--faint);margin-left:auto">⠿ mover · ⤢ pantalla · ⇩ exportar · × quitar · se guarda solo</span>
+        <div class="addmenu" id="addmenu"></div>
+      </div>
+      <div class="gsbox"><div class="grid-stack">
+        <div class="grid-stack-item" gs-id="map" gs-x="0" gs-y="0" gs-w="8" gs-h="6" data-title="Red / mapa"><div class="grid-stack-item-content"><div class="widget map">
+          <div class="whead"><span class="grip">⠿</span>Red / mapa<span class="mx" data-mx style="margin-left:8px">⤢</span>
+            <div class="seg" id="viewSeg" style="margin-left:10px"><button data-v="landing" class="on">Mundo</button><button data-v="graph">Red interna</button></div>
+            <div class="seg" id="stateSeg" style="margin-left:auto"><button data-s="normal" class="on">Estado</button><button data-s="incident">Incidente</button></div>
+          </div>
+          <div class="wbody flush">
+            <div id="holder"><canvas id="c"></canvas><div id="labels"></div></div>
+            <div class="stageHead"><h2 id="stage-title">Tu red, vigilada</h2><div class="pill" id="stage-pill"><span class="d"></span><span id="stage-pt">Red protegida · 0 amenazas</span></div></div>
+            <div id="zoomc"><button class="zb" id="zin">+</button><button class="zb" id="zout">−</button></div>
+            <div class="hint">arrastra para girar · +/− o dos dedos para zoom</div>
+          </div>
+        </div></div></div>
+
+        <div class="grid-stack-item" gs-id="stats" gs-x="8" gs-y="0" gs-w="4" gs-h="2" data-title="Métricas"><div class="grid-stack-item-content"><div class="widget">
+          <div class="whead"><span class="grip">⠿</span>Métricas<span class="ex" data-ex>⇩</span><span class="mx" data-mx>⤢</span><span class="x" data-rm>×</span></div>
+          <div class="wbody"><div class="grid g2" style="gap:10px">
+            <div class="card stat" style="padding:11px"><div class="l">Security Score</div><div class="n">98%</div><div class="d up">▲ 2,1%</div></div>
+            <div class="card stat" style="padding:11px"><div class="l">Amenazas bloq.</div><div class="n mono">14.872</div><div class="d up">▲ 31%</div></div>
+            <div class="card stat" style="padding:11px"><div class="l">Nodos</div><div class="n mono">21</div><div class="d">2 plataformas</div></div>
+            <div class="card stat" style="padding:11px"><div class="l">Incidentes</div><div class="n mono" id="inc-n">0</div><div class="d" id="inc-d">sin incidentes</div></div>
+          </div></div>
+        </div></div></div>
+
+        <div class="grid-stack-item" gs-id="threat" gs-x="8" gs-y="2" gs-w="4" gs-h="4" data-title="Amenazas / AEPD"><div class="grid-stack-item-content"><div class="widget">
+          <div class="whead"><span class="grip">⠿</span>Amenazas / AEPD<span class="ex" data-ex>⇩</span><span class="mx" data-mx>⤢</span><span class="x" data-rm>×</span></div>
+          <div class="wbody">
+            <div id="radarCard"><div class="l" style="font-size:10.5px;text-transform:uppercase;letter-spacing:.07em;color:var(--muted)">Radar de amenazas</div><div style="text-align:center;margin-top:10px"><div class="mono" style="font-size:28px;font-weight:600">983</div><div style="font-size:10px;color:var(--muted)">fuentes activas</div></div><p class="cap" style="margin-top:12px">Cada rama del mapa = flujo de logs vigilado en tiempo real.</p></div>
+            <div id="incCard" style="display:none"><div class="l warn" style="font-size:10.5px;text-transform:uppercase;letter-spacing:.07em">Brecha · AEPD</div><div class="cd mono" id="cd">72:00:00</div><div style="text-align:center;font-size:10px;color:var(--faint);text-transform:uppercase;letter-spacing:.1em">para notificar</div><div class="frow" style="margin-top:8px"><span>Ruta</span><b>Admin→API→Transcrip.</b></div><div class="frow"><span>Nº interesados</span><span class="pend">PENDIENTE</span></div><button class="btn sm" style="width:100%;margin-top:10px">Revisar y aprobar</button></div>
+          </div>
+        </div></div></div>
+
+        <div class="grid-stack-item" gs-id="analytics" gs-x="0" gs-y="6" gs-w="5" gs-h="3" data-title="Análisis de datos"><div class="grid-stack-item-content"><div class="widget">
+          <div class="whead"><span class="grip">⠿</span>Análisis de datos<span class="ex" data-ex>⇩</span><span class="mx" data-mx>⤢</span><span class="x" data-rm>×</span></div>
+          <div class="wbody flush" style="padding:12px"><svg id="spark2" viewBox="0 0 320 90" preserveAspectRatio="none" style="width:100%;height:100%"></svg></div>
+        </div></div></div>
+
+        <div class="grid-stack-item" gs-id="ai" gs-x="5" gs-y="6" gs-w="4" gs-h="3" data-title="Detección IA"><div class="grid-stack-item-content"><div class="widget">
+          <div class="whead"><span class="grip">⠿</span>Detección IA<span class="ex" data-ex>⇩</span><span class="mx" data-mx>⤢</span><span class="x" data-rm>×</span></div>
+          <div class="wbody">
+            <div class="grid g2" style="gap:8px;margin-bottom:10px"><div class="card" style="padding:9px"><div class="n mono" style="font-size:18px;color:var(--alert)">89</div><div class="l" style="font-size:10px;color:var(--muted)">Riesgo alto</div></div><div class="card" style="padding:9px"><div class="n mono" style="font-size:18px">215</div><div class="l" style="font-size:10px;color:var(--muted)">Medio</div></div></div>
+            <div style="font-size:11px;color:var(--muted);margin-bottom:6px">Confianza IA</div>
+            <div style="font-size:11px;margin-bottom:7px">Malware 97%<div style="height:4px;background:#182028;border-radius:3px;margin-top:3px"><div style="height:100%;width:97%;background:linear-gradient(90deg,var(--teal),var(--cyan));border-radius:3px"></div></div></div>
+            <div style="font-size:11px">Anomalías 94%<div style="height:4px;background:#182028;border-radius:3px;margin-top:3px"><div style="height:100%;width:94%;background:linear-gradient(90deg,var(--teal),var(--cyan));border-radius:3px"></div></div></div>
+          </div>
+        </div></div></div>
+
+        <div class="grid-stack-item" gs-id="tk" gs-x="9" gs-y="6" gs-w="3" gs-h="3" data-title="Tickets"><div class="grid-stack-item-content"><div class="widget">
+          <div class="whead"><span class="grip">⠿</span>Tickets<span class="ex" data-ex>⇩</span><span class="mx" data-mx>⤢</span><span class="x" data-rm>×</span></div>
+          <div class="wbody" style="font-size:12px">
+            <div class="frow"><span>SIP brute force</span><span class="pill2 badge-ok">L2·IA</span></div>
+            <div class="frow"><span>Transcripciones</span><span class="pill2 badge-warn">L3</span></div>
+            <div class="frow"><span>Port scan</span><span class="pill2 badge-ok">L1·IA</span></div>
+            <div class="frow"><span>Pico tráfico</span><span style="color:var(--faint)">cerrado</span></div>
+          </div>
+        </div></div></div>
+
+        <div class="grid-stack-item" gs-id="tree" gs-x="0" gs-y="9" gs-w="5" gs-h="4" data-title="Árbol de activos"><div class="grid-stack-item-content"><div class="widget">
+          <div class="whead"><span class="grip">⠿</span>Árbol de activos · drive / red / procesos<span class="ex" data-ex>⇩</span><span class="mx" data-mx>⤢</span><span class="x" data-rm>×</span></div>
+          <div class="wbody"><div class="tree" id="treeBody"></div></div>
+        </div></div></div>
+
+        <div class="grid-stack-item" gs-id="find" gs-x="5" gs-y="9" gs-w="7" gs-h="4" data-title="Informe · hallazgos"><div class="grid-stack-item-content"><div class="widget">
+          <div class="whead"><span class="grip">⠿</span>Informe · hallazgos (caso #0001)<span class="ex" data-ex>⇩</span><span class="mx" data-mx>⤢</span><span class="x" data-rm>×</span></div>
+          <div class="wbody">
+            <div class="frow"><span>Red · conexión saliente</span><b class="mono" style="color:var(--alert)">185.220.x:443 (desconocido)</b></div>
+            <div class="frow"><span>URL / destino</span><b class="mono">hxxps://exfil-node[.]xyz</b></div>
+            <div class="frow"><span>Drive · archivos tocados</span><b>/transcripts · lectura masiva</b></div>
+            <div class="frow"><span>CPU</span><b>pico 94% durante la exfiltración</b></div>
+            <div class="frow"><span>Procesos</span><b class="mono">api → curl (hijo inusual)</b></div>
+            <div class="frow"><span>Cuenta</span><b>svc-api · credencial comprometida</b></div>
+            <div class="frow"><span>Veredicto IA</span><b style="color:var(--alert)">Brecha de datos personales · riesgo alto</b></div>
+          </div>
+        </div></div></div>
+      </div></div>
+    </section>
+
+    <div class="content">
+    <!-- ============ AGENTES ============ -->
+    <section class="sec" id="sec-agentes">
+      <div class="grid g3" style="margin-bottom:14px">
+        <div class="card stat"><div class="l">Agentes conectados</div><div class="n mono">6 / 6</div><div class="d up">todos activos</div></div>
+        <div class="card stat"><div class="l">Última señal</div><div class="n">hace 4 s</div><div class="d">heartbeat OK</div></div>
+        <div class="card stat"><div class="l">Versión</div><div class="n mono">v4.9</div><div class="d">actualización automática</div></div>
+      </div>
+      <div class="card" style="margin-bottom:14px">
+        <h3>Instala el agente en tu servidor</h3>
+        <p class="cap">El agente (Wazuh) recoge los logs de tu producto y los envía por el túnel seguro. Elige tu entorno:</p>
+        <div class="tabs" id="agtabs"><button data-a="linux" class="on">Linux</button><button data-a="docker">Docker</button><button data-a="win">Windows</button></div>
+        <div class="code" id="agcode"><button class="cp" data-copy="agcode">Copiar</button>curl -s https://get.ontagio.io/agent.sh | sudo bash -s -- --token=XMR-7F3A-...  --tenant=ximeron</div>
+        <div style="margin-top:12px;display:flex;gap:10px;flex-wrap:wrap">
+          <button class="btn" data-dl="agente">⤓ Descargar instalador</button>
+          <button class="btn ghost" data-dl="config">⤓ Descargar ontagio-agent.conf</button>
+        </div>
+        <p class="cap" style="margin-top:12px">Pega este archivo de configuración en tu app / servidor, o deja que el instalador lo coloque solo.</p>
+      </div>
+      <div class="card">
+        <h3>Agentes</h3>
+        <table><thead><tr><th>Host</th><th>Plataforma</th><th>Estado</th><th>Última señal</th></tr></thead><tbody>
+          <tr><td class="mono">app-prod-de</td><td>Hetzner · DE</td><td><span class="pill2 badge-ok">● activo</span></td><td>hace 3 s</td></tr>
+          <tr><td class="mono">app2-ie</td><td>AWS · IE</td><td><span class="pill2 badge-ok">● activo</span></td><td>hace 5 s</td></tr>
+          <tr><td class="mono">asterisk-01</td><td>Hetzner · DE</td><td><span class="pill2 badge-ok">● activo</span></td><td>hace 2 s</td></tr>
+          <tr><td class="mono">db-01</td><td>Hetzner · DE</td><td><span class="pill2 badge-ok">● activo</span></td><td>hace 8 s</td></tr>
+        </tbody></table>
+      </div>
+    </section>
+
+    <!-- ============ VPN ============ -->
+    <section class="sec" id="sec-vpn">
+      <div class="note" style="margin-bottom:14px">Cada forwarder entra al servidor central de logs por un <b>túnel WireGuard</b>. <b class="hl">Tu panel NO necesita VPN</b>: se abre por HTTPS normal con 2FA. La VPN es solo para el túnel de logs del agente.</div>
+      <div class="grid g2" style="margin-bottom:14px">
+        <div class="card">
+          <h3>Renovación automática <span class="pill2 badge-ok" style="margin-left:6px">● activa</span></h3>
+          <p class="cap">Tus claves VPN caducan cada 30 días, pero <b class="hl">se renuevan solas</b>. No tienes que descargar ni pegar nada nuevo: el agente rota las claves automáticamente antes de que expiren.</p>
+          <div class="frow"><span>Última rotación</span><b>hace 6 días</b></div>
+          <div class="frow"><span>Próxima rotación</span><b>en 24 días (automática)</b></div>
+        </div>
+        <div class="card">
+          <h3>Primera conexión</h3>
+          <p class="cap">Solo la primera vez descargas la config. Después, todo es automático.</p>
+          <button class="btn" data-dl="vpn">⤓ Descargar ontagio-wg.conf</button>
+          <div class="code" style="margin-top:12px"><button class="cp" data-copy="wgcode">Copiar</button><span id="wgcode">sudo wg-quick up ontagio-wg</span></div>
+        </div>
+      </div>
+      <div class="card">
+        <h3>Estado de los túneles</h3>
+        <table><thead><tr><th>Forwarder</th><th>Túnel</th><th>Claves</th><th>Último handshake</th></tr></thead><tbody>
+          <tr><td class="mono">app-prod-de</td><td><span class="pill2 badge-ok">● conectado</span></td><td>rotación auto</td><td>hace 12 s</td></tr>
+          <tr><td class="mono">app2-ie</td><td><span class="pill2 badge-ok">● conectado</span></td><td>rotación auto</td><td>hace 20 s</td></tr>
+        </tbody></table>
+      </div>
+    </section>
+
+    <!-- ============ INCIDENTES ============ -->
+    <section class="sec" id="sec-incidentes">
+      <div class="grid g3" style="margin-bottom:14px">
+        <div class="card stat"><div class="l">Casos abiertos</div><div class="n mono">1</div><div class="d dn">1 con plazo AEPD</div></div>
+        <div class="card stat"><div class="l">Plazo más próximo</div><div class="n mono warn">71:12:40</div><div class="d">AEPD · art. 33</div></div>
+        <div class="card stat"><div class="l">Notificados (año)</div><div class="n mono">0</div><div class="d">sin sanciones</div></div>
+      </div>
+      <div class="card" style="border-color:rgba(247,145,58,.35);margin-bottom:14px">
+        <h3 class="warn">Caso #0001 — Posible brecha de datos personales</h3>
+        <p class="cap">Acceso no autorizado a transcripciones · ruta Admin → API → Transcripciones · detectado hoy.</p>
+        <div class="grid g2">
+          <div>
+            <div class="frow"><span>Hora de conocimiento</span><b>confirmada por humano</b></div>
+            <div class="frow"><span>Datos afectados</span><b>Transcripciones de voz</b></div>
+            <div class="frow"><span>Nº de interesados</span><span class="pend">PENDIENTE</span></div>
+            <div class="frow"><span>Contacto DPO</span><span class="pend">PENDIENTE</span></div>
+          </div>
+          <div>
+            <div class="note amber">Borrador de notificación AEPD (art. 33) generado por IA. <b>Requiere revisión y aprobación humana. No se envía automáticamente.</b></div>
+            <div style="display:flex;gap:10px;margin-top:12px"><button class="btn sm">Revisar borrador</button><button class="btn ghost sm" data-dl="aepd">⤓ Exportar PDF</button></div>
+          </div>
+        </div>
+      </div>
+      <div class="card"><h3>Historial</h3><table><thead><tr><th>Caso</th><th>Tipo</th><th>Estado</th><th>Fecha</th></tr></thead><tbody>
+        <tr><td class="mono">#0001</td><td>Brecha datos personales</td><td><span class="pill2 badge-warn">● en plazo</span></td><td>hoy</td></tr>
+        <tr><td class="mono">—</td><td colspan="3" style="color:var(--faint)">Sin casos anteriores</td></tr>
+      </tbody></table></div>
+    </section>
+
+    <!-- ============ GUIA & IA ============ -->
+    <section class="sec" id="sec-guia">
+      <div class="card" style="margin-bottom:14px">
+        <h3>Cómo empezar en 4 pasos</h3>
+        <div class="step"><div class="num">1</div><div><div class="t">Descarga el agente</div><div class="s">Desde la sección <b class="hl">Agentes</b>, copia el comando o descarga el instalador para tu servidor.</div></div></div>
+        <div class="step"><div class="num">2</div><div><div class="t">Instálalo / pégalo en tu app</div><div class="s">Ejecuta el instalador, o coloca <span class="mono">ontagio-agent.conf</span> en tu servidor. La VPN se configura sola.</div></div></div>
+        <div class="step"><div class="num">3</div><div><div class="t">Conéctalo</div><div class="s">La primera vez, descarga la config VPN (sección <b class="hl">Conexión VPN</b>). Después se renueva automáticamente.</div></div></div>
+        <div class="step"><div class="num">4</div><div><div class="t">Conecta tu IA (o usa la de Ontagio)</div><div class="s">Conecta tu propia IA por MCP, o deja que Ontagio use la suya. Luego pregunta en lenguaje natural.</div></div></div>
+      </div>
+      <div class="card">
+        <h3>Conecta tu IA — prompt de ejemplo</h3>
+        <p class="cap">Añade Ontagio como servidor MCP en tu IA (Claude, ChatGPT…) y pega este prompt para empezar:</p>
+        <div class="code"><button class="cp" data-copy="aiprompt">Copiar</button><span id="aiprompt">Conéctate a mi SOC de Ontagio (MCP). Resume el estado de mis plataformas, lista las amenazas activas y, si hay una brecha de datos personales, prepárame el borrador de notificación a la AEPD con los campos del art. 33 y márcame lo que falte como PENDIENTE. No envíes nada; solo prepáralo para mi aprobación.</span></div>
+        <div class="note" style="margin-top:12px">Ontagio expone un servidor MCP para que tu IA lea el estado y los casos. Las acciones sensibles (enviar a la AEPD) siempre requieren tu aprobación humana.</div>
+      </div>
+    </section>
+
+    <!-- ============ TICKETS (Jira-like) ============ -->
+    <section class="sec" id="sec-tickets">
+      <style>
+        .kan{display:grid;grid-template-columns:repeat(4,1fr);gap:12px}@media(max-width:900px){.kan{grid-template-columns:1fr 1fr}}@media(max-width:560px){.kan{grid-template-columns:1fr}}
+        .kcol{background:var(--panel2);border:1px solid var(--bd);border-radius:12px;padding:10px;min-height:120px}
+        .kcol .kh{display:flex;align-items:center;gap:7px;font-size:11px;text-transform:uppercase;letter-spacing:.07em;color:var(--muted);padding:4px 4px 10px}
+        .kcol .kh .by{margin-left:auto;font-size:9.5px;padding:2px 7px;border-radius:999px;border:1px solid var(--bd)}
+        .by.ia{color:var(--teal);border-color:rgba(53,224,192,.3);background:rgba(53,224,192,.08)}.by.hum{color:var(--cyan);border-color:rgba(79,208,255,.3);background:rgba(79,208,255,.08)}
+        .kc{background:var(--panel);border:1px solid var(--bd);border-radius:10px;padding:11px;margin-bottom:9px}
+        .kc .ti{font-size:12.5px;font-weight:500}.kc .me{display:flex;align-items:center;gap:7px;margin-top:7px;font-size:10.5px;color:var(--faint)}
+        .sev{width:7px;height:7px;border-radius:50%}.s-b{background:#5aa}.s-m{background:var(--cyan)}.s-a{background:var(--alert)}.s-c{background:var(--red)}
+        .tag3{font-size:9.5px;padding:1px 6px;border-radius:5px;border:1px solid var(--bd)}.tag3.risk{color:var(--alert);border-color:rgba(247,145,58,.3)}.tag3.breach{color:var(--red);border-color:rgba(247,97,90,.35)}.tag3.fp{color:var(--teal);border-color:rgba(53,224,192,.3)}
+      </style>
+      <div class="note" style="margin-bottom:14px">Cada alerta se convierte en un ticket. <b class="hl">L1 y L2 los resuelve la IA</b> (filtra ruido, investiga, correlaciona). Solo lo crítico y la decisión legal sube a <b class="hl">L3 (humano)</b>. Aquí ves en qué nivel está cada ticket, si se cerró, o si se marcó como riesgo/brecha.</div>
+      <div class="kan">
+        <div class="kcol"><div class="kh"><span class="sev s-b"></span>L1 · Triage <span class="by ia">IA</span></div>
+          <div class="kc"><div class="ti">Múltiples logins fallidos SSH</div><div class="me"><span class="sev s-b"></span>bajo · 142 eventos · auto</div></div>
+          <div class="kc"><div class="ti">Escaneo de puertos externo</div><div class="me"><span class="sev s-b"></span>bajo · en análisis</div></div>
+        </div>
+        <div class="kcol"><div class="kh"><span class="sev s-m"></span>L2 · Investigación <span class="by ia">IA</span></div>
+          <div class="kc"><div class="ti">Fuerza bruta SIP en Asterisk</div><div class="me"><span class="sev s-m"></span>medio · correlacionando <span class="tag3 risk">riesgo</span></div></div>
+        </div>
+        <div class="kcol"><div class="kh"><span class="sev s-c"></span>L3 · Respuesta <span class="by hum">Humano</span></div>
+          <div class="kc" style="border-color:rgba(247,97,90,.35)"><div class="ti">Acceso a transcripciones — posible brecha</div><div class="me"><span class="sev s-c"></span>crítico · escalado <span class="tag3 breach">brecha · AEPD</span></div></div>
+        </div>
+        <div class="kcol"><div class="kh">Cerrado</div>
+          <div class="kc"><div class="ti">Pico de tráfico nocturno</div><div class="me">cerrado por IA <span class="tag3 fp">falso positivo</span></div></div>
+          <div class="kc"><div class="ti">Cambio de clave API (Deepgram)</div><div class="me">verificado · cerrado</div></div>
+        </div>
+      </div>
+      <p class="cap" style="margin-top:12px">Esta vista puede volverse muy activa; por eso vive en su propia pestaña, separada del panel.</p>
+    </section>
+
+    <!-- ============ AJUSTES ============ -->
+    <section class="sec" id="sec-ajustes">
+      <div class="grid g2">
+        <div class="card"><h3>Cuenta</h3>
+          <div class="field"><label>Empresa</label><input value="Ximeron S.L."></div>
+          <div class="field"><label>Email</label><input value="merzmostafaei@gmail.com"></div>
+          <div class="field"><label>Contacto DPO (para AEPD)</label><input placeholder="dpo@tuempresa.com"></div>
+          <button class="btn sm">Guardar</button>
+        </div>
+        <div class="card"><h3>Seguridad de la cuenta</h3>
+          <div class="frow"><span>Acceso al panel</span><b>HTTPS + 2FA</b></div>
+          <div class="frow"><span>2FA</span><span class="pill2 badge-ok">● activo</span></div>
+          <div class="frow"><span>Retención de evidencias</span><b>12 meses</b></div>
+          <div class="frow"><span>Notificaciones</span><b>Telegram + email</b></div>
+          <p class="cap" style="margin-top:12px">El panel se abre desde cualquier sitio por HTTPS; no necesitas VPN para entrar.</p>
+        </div>
+      </div>
+    </section>
+
+    <!-- ============ OPERADOR (soporte) ============ -->
+    <section class="sec" id="sec-operador">
+      <div class="note" style="margin-bottom:14px">Vista del equipo de <b class="hl">Ontagio (soporte / respuesta)</b> — aquí te sientas tú. <b class="hl">El triage L1 y L2 lo hace la IA</b> de forma automática; a ti (L3) solo te llega lo crítico y la decisión legal. Ves todos los clientes, su riesgo y los incidentes abiertos.</div>
+      <div class="grid g4" style="margin-bottom:14px">
+        <div class="card stat"><div class="l">Clientes</div><div class="n mono">24</div><div class="d up">+3 este mes</div></div>
+        <div class="card stat"><div class="l">Incidentes abiertos</div><div class="n mono warn">2</div><div class="d">1 con plazo AEPD</div></div>
+        <div class="card stat"><div class="l">Agentes online</div><div class="n mono">312 / 318</div><div class="d">6 en silencio</div></div>
+        <div class="card stat"><div class="l">Resueltos por IA (L1/L2)</div><div class="n mono">96%</div><div class="d up">solo 4% a humano</div></div>
+      </div>
+      <div class="card" style="margin-bottom:14px">
+        <h3>Clientes vigilados</h3>
+        <table><thead><tr><th>Cliente</th><th>Plan</th><th>Riesgo</th><th>Agentes</th><th>Incidentes</th><th>Acción</th></tr></thead><tbody>
+          <tr><td>Ximeron S.L.</td><td>AEPD</td><td><span class="pill2 badge-warn">● alto</span></td><td>6/6</td><td class="warn">1</td><td><button class="btn ghost sm">Abrir</button></td></tr>
+          <tr><td>Cecotec demo</td><td>Básico</td><td><span class="pill2 badge-ok">● bajo</span></td><td>12/12</td><td>0</td><td><button class="btn ghost sm">Abrir</button></td></tr>
+          <tr><td>Banca March (piloto)</td><td>DORA</td><td><span class="pill2 badge-ok">● medio</span></td><td>40/42</td><td class="warn">1</td><td><button class="btn ghost sm">Abrir</button></td></tr>
+          <tr><td>Air Europa demo</td><td>AEPD</td><td><span class="pill2 badge-ok">● bajo</span></td><td>9/9</td><td>0</td><td><button class="btn ghost sm">Abrir</button></td></tr>
+        </tbody></table>
+      </div>
+      <div class="card"><h3>Cola de incidentes</h3>
+        <table><thead><tr><th>Cliente</th><th>Caso</th><th>Nivel</th><th>Severidad</th><th>Plazo</th><th>Estado</th></tr></thead><tbody>
+          <tr><td>Ximeron</td><td class="mono">#0001</td><td><span class="pill2" style="color:var(--cyan)">L3 · humano</span></td><td class="warn">Crítica</td><td class="mono">71:12</td><td><span class="pill2 badge-warn">● en gestión</span></td></tr>
+          <tr><td>Banca March</td><td class="mono">#0007</td><td><span class="pill2 badge-ok">L2 · IA</span></td><td>Media</td><td class="mono">03:40 (DORA)</td><td><span class="pill2 badge-ok">● IA investigando</span></td></tr>
+        </tbody></table>
+      </div>
+    </section>
+
+    <!-- ============ ADMIN ============ -->
+    <section class="sec" id="sec-admin">
+      <div class="grid g2">
+        <div class="card"><h3>Proveedores de IA (plataforma)</h3>
+          <p class="cap">Config global de la IA; los clientes no ven el modelo. Cambia las claves aquí si hay problemas.</p>
+          <div class="field"><label>Región Azure</label><input value="westeurope"></div>
+          <div class="field"><label>Azure Key 1 / Key 2</label><input value="••••••••••••  /  ••••••••••••"></div>
+          <div class="field"><label>Deepgram API</label><input value="••••••••••••"></div>
+          <div class="field"><label>Modelo (oculto al cliente)</label><select><option>GPT-4o mini (rápido)</option><option>Claude</option></select></div>
+          <button class="btn sm">Guardar config</button>
+        </div>
+        <div class="card"><h3>VPN y certificados</h3>
+          <div class="frow"><span>CA del túnel</span><b>válida · 2027</b></div>
+          <div class="frow"><span>Rotación de claves</span><b>cada 30 días (auto)</b></div>
+          <div class="frow"><span>Forwarders activos</span><b>312</b></div>
+          <button class="btn ghost sm" style="margin-top:10px">Regenerar CA</button>
+        </div>
+        <div class="card"><h3>Clientes & facturación</h3>
+          <div class="frow"><span>Clientes activos</span><b>24</b></div>
+          <div class="frow"><span>Plan Básico / AEPD / DORA</span><b>11 / 10 / 3</b></div>
+          <div class="frow"><span>MRR</span><b>€4.180</b></div>
+          <button class="btn ghost sm" style="margin-top:10px">Gestionar planes</button>
+        </div>
+        <div class="card"><h3>Usuarios & roles</h3>
+          <table><thead><tr><th>Usuario</th><th>Rol</th></tr></thead><tbody>
+            <tr><td>mohammadreza</td><td>Owner</td></tr>
+            <tr><td>soporte-01</td><td>Analista SOC</td></tr>
+            <tr><td>dpo-ext</td><td>Revisor AEPD</td></tr>
+          </tbody></table>
+        </div>
+        <div class="card" style="grid-column:1/-1"><h3>Registro de auditoría</h3>
+          <div class="code" style="color:#9fb4bd">2026-12-24 22:03  soporte-01  abrió caso #0001 (Ximeron)
+2026-12-24 21:40  sistema      rotación de claves VPN (312 forwarders)
+2026-12-24 20:15  mohammadreza cambió Azure Key 1</div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ============ PLANES & ALTA ============ -->
+    <section class="sec" id="sec-planes">
+      <div class="grid g3" style="margin-bottom:16px">
+        <div class="price"><div class="pn">Básico</div><div class="pp">€5<small>/mes</small></div><ul><li>Monitorización y alertas</li><li>Panel y mapa</li><li>Self-service</li><li>Sin responsabilidad legal</li></ul><button class="btn ghost" data-plan="Básico">Empezar</button></div>
+        <div class="price hot"><div class="pn">AEPD <span class="pill2 badge-ok" style="margin-left:6px">popular</span></div><div class="pp">€149<small>/mes</small></div><ul><li>Todo lo del Básico</li><li>Caso + reloj 72 h</li><li>Borrador AEPD por IA</li><li>Ontagio como encargado</li></ul><button class="btn" data-plan="AEPD">Empezar</button></div>
+        <div class="price"><div class="pn">DORA</div><div class="pp">€390<small>/mes</small></div><ul><li>Todo lo del AEPD</li><li>Plazos DORA (4 h / 24 h)</li><li>Para entidades financieras</li><li>Soporte prioritario</li></ul><button class="btn ghost" data-plan="DORA">Empezar</button></div>
+      </div>
+      <div class="card" style="max-width:520px">
+        <h3>Crear cuenta</h3>
+        <p class="cap">Plan seleccionado: <b class="hl" id="selPlan">AEPD</b></p>
+        <div class="field"><label>Nombre</label><input placeholder="Tu nombre"></div>
+        <div class="field"><label>Empresa</label><input placeholder="Tu empresa"></div>
+        <div class="field"><label>Email de trabajo</label><input placeholder="tu@empresa.com"></div>
+        <div class="field"><label>Plan</label><select id="planSel"><option>Básico</option><option selected>AEPD</option><option>DORA</option></select></div>
+        <button class="btn" id="signup">Crear cuenta</button>
+        <p class="cap" style="margin-top:10px">La contraseña y la verificación las defines tú en el siguiente paso.</p>
+      </div>
+    </section>
+    </div>
+  </main>
+</div>
+<div id="expModal" class="expmodal"><div class="expbox">
+ <div class="exphead"><b id="expTitle">Exportar</b><span id="expClose" style="margin-left:auto;cursor:pointer;font-size:16px">×</span></div>
+ <textarea id="expArea" readonly></textarea>
+ <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:10px"><button class="btn sm" id="expCopy">Copiar</button><button class="btn ghost sm" id="expCsv">Descargar CSV</button><button class="btn ghost sm" id="expPdf">Descargar PDF</button></div>
+ <p class="cap" style="margin-top:8px">En la vista previa la descarga puede estar limitada; usa Copiar. En producción se descargan normalmente.</p>
+</div></div>
+<div id="termModal" class="expmodal"><div class="expbox" style="width:min(640px,100%)">
+ <div class="exphead"><b>Respuesta en tiempo real · <span id="termHost" class="mono">servidor</span></b><span id="termClose" style="margin-left:auto;cursor:pointer;font-size:16px">×</span></div>
+ <div id="termOut" class="code"></div>
+ <div style="display:flex;gap:8px;align-items:center;margin-top:8px"><span class="mono" style="color:var(--teal)">$</span><input id="termIn" style="flex:1;background:#05080c;border:1px solid var(--bd);border-radius:7px;padding:8px;color:var(--ink);font-family:'JetBrains Mono',monospace;font-size:12px" placeholder="comando… (demo: ps, ls, netstat, whoami, cpu)"></div>
+ <p class="cap" style="margin-top:8px">Consola de respuesta (tipo CrowdStrike RTR) sobre el túnel VPN. Demo: comandos simulados. En real: con permiso por cliente y todo auditado.</p>
+</div></div>
+<div id="toast"></div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script>
+const reduce=matchMedia('(prefers-reduced-motion:reduce)').matches;
+const toast=m=>{const t=document.getElementById('toast');t.textContent=m;t.style.opacity=1;t.style.transform='translateX(-50%) translateY(0)';clearTimeout(t._);t._=setTimeout(()=>{t.style.opacity=0;t.style.transform='translateX(-50%) translateY(20px)';},2600);};
+// nav
+const subs={panel:'Tu red, vigilada en tiempo real',agentes:'Instala y gestiona tus agentes',vpn:'Túnel seguro con renovación automática',incidentes:'Casos y plazos AEPD / DORA',tickets:'Seguimiento de tickets · L1/L2 por IA, L3 humano',guia:'Cómo empezar y conectar tu IA',ajustes:'Tu cuenta y seguridad',operador:'Consola de soporte multi-cliente',admin:'Administración de la plataforma',planes:'Elige un plan y crea tu cuenta'};
+const titles={panel:'Dashboard',agentes:'Agentes',vpn:'Conexión VPN',incidentes:'Incidentes · AEPD',tickets:'Tickets',guia:'Guía & IA',ajustes:'Ajustes',operador:'Operador · soporte',admin:'Admin',planes:'Planes & alta'};
+function go(sec){document.querySelectorAll('#nav button').forEach(b=>b.classList.toggle('on',b.dataset.sec===sec));
+ document.querySelectorAll('.sec').forEach(s=>s.classList.toggle('on',s.id==='sec-'+sec));
+ document.getElementById('secTitle').textContent=titles[sec];document.getElementById('secSub').textContent=subs[sec];
+ document.getElementById('side').classList.remove('open');
+ if(sec==='panel')setTimeout(resize,60);}
+document.getElementById('nav').onclick=e=>{const b=e.target.closest('button');if(b)go(b.dataset.sec);};
+document.getElementById('burger').onclick=()=>document.getElementById('side').classList.toggle('open');
+// spark bars
+(function(){const s=document.getElementById('spark2');if(!s)return;const n=38,o=[];for(let i=0;i<n;i++){const h=12+Math.random()*58+(i%6===0?16:0);o.push(`<rect x="${(i*(320/n)).toFixed(1)}" y="${(90-h*.9).toFixed(1)}" width="${(320/n-2).toFixed(1)}" height="${(h*.9).toFixed(1)}" rx="1" fill="#35e0c0" opacity="${(.35+Math.random()*.55).toFixed(2)}"/>`);}s.innerHTML=o.join('');})();
+// asset tree (CrowdStrike-style) + RTR console
+function openTerm(host){const m=document.getElementById('termModal');document.getElementById('termHost').textContent=host;document.getElementById('termOut').textContent='Conectando a '+host+' por VPN…\nconectado. (demo)\n';m.classList.add('open');setTimeout(()=>document.getElementById('termIn').focus(),50);}
+(function(){const el=document.getElementById('treeBody');if(!el)return;
+ const data=[{n:'App principal · DE',s:'ok',c:[
+   {n:'prod-de',s:'ok',ssh:1,c:[{n:'Procesos',c:[{n:'asterisk',s:'ok'},{n:'api',s:'ok'},{n:'nginx',s:'ok'}]},{n:'Red',c:[{n:':5060 SIP',s:'warn'},{n:':443 HTTPS',s:'ok'},{n:':22 SSH',s:'ok'}]},{n:'Drive',c:[{n:'/transcripts',s:'warn'},{n:'/etc',s:'ok'},{n:'/var/log',s:'ok'}]},{n:'CPU 38% · RAM 61%',s:'ok'}]},
+   {n:'db-01',s:'ok',ssh:1,c:[{n:'postgres',s:'ok'},{n:'backups',s:'ok'}]}]},
+  {n:'App 2 · IE',s:'ok',c:[{n:'app2-ie',s:'ok',ssh:1,c:[{n:'Procesos',c:[{n:'node',s:'ok'}]},{n:'Red',c:[{n:':443 HTTPS',s:'ok'}]}]}]}];
+ function node(x){const has=x.c&&x.c.length;const li=document.createElement('li');if(has)li.className='col';const dot=x.s?`<span class="dot2 d-${x.s}"></span>`:'';const ssh=x.ssh?'<span class="sshb" title="Abrir consola">⌘</span>':'';li.innerHTML=`<div class="tnode"><span class="tw">${has?'▸':'·'}</span>${dot}<span>${x.n}</span>${ssh}</div>`;if(x.ssh){li.querySelector('.sshb').onclick=ev=>{ev.stopPropagation();openTerm(x.n);};}if(has){const ul=document.createElement('ul');x.c.forEach(ch=>ul.appendChild(node(ch)));li.appendChild(ul);const tw=li.querySelector('.tw');tw.onclick=()=>{li.classList.toggle('col');tw.textContent=li.classList.contains('col')?'▸':'▾';};}return li;}
+ const ul=document.createElement('ul');data.forEach(d=>ul.appendChild(node(d)));el.innerHTML='';el.appendChild(ul);
+ ul.querySelectorAll(':scope>li').forEach(li=>{if(li.querySelector('ul')){li.classList.remove('col');li.querySelector('.tw').textContent='▾';}});
+})();
+document.getElementById('termClose').onclick=()=>document.getElementById('termModal').classList.remove('open');
+document.getElementById('termModal').onclick=e=>{if(e.target.id==='termModal')e.currentTarget.classList.remove('open');};
+document.getElementById('termIn').addEventListener('keydown',e=>{if(e.key!=='Enter')return;const v=e.target.value.trim();if(!v)return;const r={whoami:'ontagio-rtr',ls:'bin  etc  transcripts  var',ps:'PID  CMD\n  1  systemd\n912  asterisk\n1180 api\n1181 curl  ⚠',netstat:'tcp :443 LISTEN\ntcp :5060 LISTEN\ntcp 185.220.x:443 ESTABLISHED  ⚠',cpu:'CPU 38% · RAM 61%'}[v.split(' ')[0]]||'comando no reconocido (demo)';const o=document.getElementById('termOut');o.textContent+='$ '+v+'\n'+r+'\n';e.target.value='';o.scrollTop=o.scrollHeight;});
+// customizable dashboard (Grafana / VS Code style)
+let grid;
+if(window.GridStack){
+ grid=GridStack.init({column:12,cellHeight:70,margin:7,float:false,handle:'.grip',resizable:{handles:'e,s,se'},columnOpts:{breakpoints:[{w:620,c:1},{w:992,c:6}]}});
+ const bump=()=>setTimeout(()=>{try{resize()}catch(_){}} ,70);
+ grid.on('resizestop',bump);grid.on('change',bump);
+ const pool={};
+ function bindX(el){const x=el.querySelector('.x[data-rm]');if(x)x.onclick=()=>{pool[el.getAttribute('gs-id')]=el;grid.removeWidget(el,true);renderAdd();};}
+ grid.getGridItems().forEach(bindX);
+ function mkWidget(title,body,w,h){const it=document.createElement('div');it.className='grid-stack-item';it.setAttribute('gs-w',w||4);it.setAttribute('gs-h',h||3);it.setAttribute('data-title',title);it.setAttribute('gs-id','w'+Math.random().toString(36).slice(2,7));it.innerHTML=`<div class="grid-stack-item-content"><div class="widget"><div class="whead"><span class="grip">⠿</span>${title}<span class="ex" data-ex>⇩</span><span class="mx" data-mx>⤢</span><span class="x" data-rm>×</span></div><div class="wbody">${body}</div></div></div>`;grid.el.appendChild(it);grid.makeWidget(it);bindX(it);bump();}
+ function logBody(){const t=['SSH login fallido','Escaneo de puertos','Petición API','Handshake TLS','Rate-limit','Conexión saliente','Fuerza bruta SIP'];let r='';for(let i=0;i<7;i++)r+=`<div class="frow" style="font-size:11.5px"><span class="mono" style="color:var(--faint)">${t[Math.floor(Math.random()*t.length)]}</span><span style="color:var(--faint)">ahora</span></div>`;return r;}
+ function chartBody(){const n=30;let b='';for(let i=0;i<n;i++){const h=10+Math.random()*60;b+=`<rect x="${(i*(300/n)).toFixed(1)}" y="${(80-h*.9).toFixed(1)}" width="${(300/n-2).toFixed(1)}" height="${(h*.9).toFixed(1)}" rx="1" fill="#35e0c0" opacity="0.6"/>`;}return `<svg viewBox="0 0 300 80" preserveAspectRatio="none" style="width:100%;height:100%">${b}</svg>`;}
+ function webBody(){return '<input class="emb-url" placeholder="https://… y pulsa Enter" style="width:100%;background:#05080c;border:1px solid var(--bd);border-radius:7px;padding:7px;color:var(--ink);font-size:12px;margin-bottom:8px"><iframe class="emb-fr" style="width:100%;height:calc(100% - 40px);border:1px solid var(--bd);border-radius:7px;background:#05080c" src="about:blank"></iframe>';}
+ const extras={logs:['Flujo de logs',logBody,4,3],chart:['Gráfico',chartBody,4,3],note:['Nota',()=>'<div contenteditable style="min-height:100%;outline:none;color:var(--muted);font-size:12.5px">Escribe aquí…</div>',3,2],web:['Incrustar web / herramienta',webBody,5,4]};
+ function renderAdd(){const m=document.getElementById('addmenu');let h=Object.keys(extras).map(k=>`<button data-new="${k}">＋ ${extras[k][0]}</button>`).join('');const ids=Object.keys(pool);if(ids.length)h+='<div style="height:1px;background:var(--bd);margin:5px 0"></div>'+ids.map(id=>`<button data-add="${id}">↩ ${pool[id].getAttribute('data-title')||id}</button>`).join('');m.innerHTML=h;}
+ document.getElementById('addbtn').onclick=e=>{e.stopPropagation();document.getElementById('addmenu').classList.toggle('open');};
+ document.getElementById('addmenu').onclick=e=>{const nw=e.target.closest('[data-new]'),ad=e.target.closest('[data-add]');if(nw){const x=extras[nw.dataset.new];mkWidget(x[0],x[1](),x[2],x[3]);document.getElementById('addmenu').classList.remove('open');return;}if(ad){const id=ad.dataset.add,el=pool[id];delete pool[id];grid.el.appendChild(el);grid.makeWidget(el);bindX(el);renderAdd();document.getElementById('addmenu').classList.remove('open');bump();}};
+ document.addEventListener('click',e=>{if(!e.target.closest('.dashtools'))document.getElementById('addmenu').classList.remove('open');});
+ let floating=false;
+ document.getElementById('floatBtn').onclick=()=>{floating=!floating;grid.float(floating);document.getElementById('floatBtn').textContent='Modo: '+(floating?'Libre':'Mosaico');saveLayout();};
+ const LKEY='ontagio-layout-v3';
+ const presets={triage:{map:[0,0,8,6],tk:[8,0,4,3],ai:[8,3,4,3],stats:[0,6,6,2],analytics:[6,6,6,3],threat:[0,8,4,4],tree:[4,8,8,4]},incidente:{map:[0,0,7,6],threat:[7,0,5,6],tk:[0,6,6,3],stats:[6,6,6,2],tree:[0,9,12,4]},ejecutiva:{stats:[0,0,12,2],map:[0,2,8,5],threat:[8,2,4,5],analytics:[0,7,6,3],ai:[6,7,6,3]}};
+ function byId(id){return grid.getGridItems().find(el=>el.getAttribute('gs-id')===id);}
+ function applyPreset(n){const p=presets[n];if(!p)return;grid.batchUpdate();Object.keys(p).forEach(id=>{const el=byId(id);if(el){const a=p[id];grid.update(el,{x:a[0],y:a[1],w:a[2],h:a[3]});}});grid.commit();bump();saveLayout();}
+ function saveLayout(){try{localStorage.setItem(LKEY,JSON.stringify(grid.save(false)));}catch(_){}}
+ function loadLayout(){try{if(grid.getColumn&&grid.getColumn()!==12)return;const s=JSON.parse(localStorage.getItem(LKEY)||'null');if(!s||!s.length)return;grid.batchUpdate();s.forEach(n=>{const el=byId(n.id);if(el)grid.update(el,{x:n.x,y:n.y,w:n.w,h:n.h});});grid.commit();bump();}catch(_){}}
+ grid.on('dragstop resizestop',saveLayout);
+ document.getElementById('presetSeg').onclick=e=>{const b=e.target.closest('[data-preset]');if(b)applyPreset(b.dataset.preset);};
+ const clean=s=>(s||'').replace(/\s+/g,' ').trim();
+ const toCSV=rows=>rows.map(r=>r.map(c=>`"${String(c).replace(/"/g,'""')}"`).join(',')).join('\n');
+ let expTitle='';
+ function openExport(title,rows){expTitle=title;document.getElementById('expTitle').textContent='Exportar · '+title;const a=document.getElementById('expArea');a.value=toCSV(rows);a.dataset.rows=JSON.stringify(rows);document.getElementById('expModal').classList.add('open');}
+ function widgetRows(w){const rows=[['Campo','Valor']];w.querySelectorAll('.stat').forEach(s=>{const l=s.querySelector('.l'),n=s.querySelector('.n');if(l&&n)rows.push([clean(l.textContent),clean(n.textContent)]);});w.querySelectorAll('.frow').forEach(f=>{const k=f.children[0],v=f.children[f.children.length-1];if(k&&v)rows.push([clean(k.textContent),clean(v.textContent)]);});return rows;}
+ document.addEventListener('click',e=>{const x=e.target.closest('[data-ex]');if(!x)return;const w=x.closest('.widget');const h=w.querySelector('.whead');const title=clean(h&&h.childNodes[1]&&h.childNodes[1].textContent||'widget');openExport(title,widgetRows(w));});
+ document.getElementById('expBtn').onclick=()=>openExport('Panel',[['Métrica','Valor'],['Security Score','98%'],['Amenazas bloqueadas','14.872'],['Nodos vigilados','21'],['Incidentes activos',document.getElementById('inc-n').textContent],['Riesgo alto IA','89'],['Fuentes de amenaza','983']]);
+ document.getElementById('expCopy').onclick=()=>{try{navigator.clipboard.writeText(document.getElementById('expArea').value);}catch(_){}toast('CSV copiado');};
+ document.getElementById('expCsv').onclick=()=>{try{const b=new Blob([document.getElementById('expArea').value],{type:'text/csv'});const a=document.createElement('a');a.href=URL.createObjectURL(b);a.download='ontagio-'+(expTitle||'datos').toLowerCase().replace(/\s+/g,'-')+'.csv';document.body.appendChild(a);a.click();a.remove();toast('CSV descargado');}catch(_){toast('Descarga limitada aquí · usa Copiar');}};
+ document.getElementById('expPdf').onclick=()=>{try{const J=window.jspdf&&window.jspdf.jsPDF;if(!J){toast('PDF no disponible aquí');return;}const rows=JSON.parse(document.getElementById('expArea').dataset.rows||'[]');const d=new J();d.setFontSize(14);d.text('Ontagio — '+(expTitle||'Informe'),14,18);d.setFontSize(10);let y=30;rows.forEach(r=>{d.text((String(r[0]).slice(0,42)+':  '+String(r[1]||'')).slice(0,92),14,y);y+=7;if(y>282){d.addPage();y=20;}});d.save('ontagio-'+(expTitle||'informe').toLowerCase().replace(/\s+/g,'-')+'.pdf');toast('PDF generado');}catch(_){toast('PDF limitado aquí');}};
+ document.getElementById('expClose').onclick=()=>document.getElementById('expModal').classList.remove('open');
+ document.getElementById('expModal').onclick=e=>{if(e.target.id==='expModal')e.currentTarget.classList.remove('open');};
+ document.addEventListener('keydown',e=>{if(e.key==='Enter'&&e.target.classList&&e.target.classList.contains('emb-url')){const fr=e.target.parentElement.querySelector('.emb-fr');if(fr){let u=e.target.value.trim();if(u&&!/^https?:/.test(u))u='https://'+u;fr.src=u;}}});
+ renderAdd();loadLayout();
+}
+// maximize / restore any widget
+document.addEventListener('click',e=>{const b=e.target.closest('[data-mx]');if(!b)return;const w=b.closest('.widget');if(!w)return;w.classList.toggle('max');b.textContent=w.classList.contains('max')?'⤡':'⤢';[90,340,700].forEach(ms=>setTimeout(()=>{try{resize()}catch(_){}} ,ms));});
+// copy / downloads / misc
+document.body.addEventListener('click',e=>{
+ const cp=e.target.closest('[data-copy]');if(cp){const el=document.getElementById(cp.dataset.copy);const txt=el?el.innerText.replace('Copiar','').trim():'';try{navigator.clipboard.writeText(txt);toast('Copiado');}catch(_){toast('Copiado');}}
+ const dl=e.target.closest('[data-dl]');if(dl)toast('Descarga iniciada (demo): '+dl.dataset.dl);
+ const pl=e.target.closest('[data-plan]');if(pl){go('planes');document.getElementById('selPlan').textContent=pl.dataset.plan;document.getElementById('planSel').value=pl.dataset.plan;}
+});
+const ag={linux:'curl -s https://get.ontagio.io/agent.sh | sudo bash -s -- --token=XMR-7F3A-...  --tenant=ximeron',docker:'docker run -d --name ontagio-agent -e TOKEN=XMR-7F3A-... -e TENANT=ximeron ontagio/agent:latest',win:'iwr https://get.ontagio.io/agent.ps1 -UseB | iex   # --token XMR-7F3A-... --tenant ximeron'};
+document.getElementById('agtabs')&&(document.getElementById('agtabs').onclick=e=>{const b=e.target.closest('button');if(!b)return;document.querySelectorAll('#agtabs button').forEach(x=>x.classList.toggle('on',x===b));document.getElementById('agcode').innerHTML='<button class="cp" data-copy="agcode">Copiar</button>'+ag[b.dataset.a];});
+document.getElementById('signup')&&(document.getElementById('signup').onclick=()=>toast('Cuenta creada (demo) — siguiente: define tu contraseña'));
+document.getElementById('planSel')&&(document.getElementById('planSel').onchange=e=>document.getElementById('selPlan').textContent=e.target.value);
+
+/* ===== 3D (globe landing + graph panel) ===== */
+const holder=document.getElementById('holder'),cv=document.getElementById('c'),lw=document.getElementById('labels');
+const renderer=new THREE.WebGLRenderer({canvas:cv,alpha:true,antialias:true});renderer.setPixelRatio(Math.min(devicePixelRatio,2));
+const scene=new THREE.Scene();const cam=new THREE.PerspectiveCamera(48,1,.1,100);
+scene.add(new THREE.AmbientLight(0xffffff,.55));const _k=new THREE.PointLight(0x9fe8ff,1.3);_k.position.set(3,4,6);scene.add(_k);const _f=new THREE.PointLight(0x35e0c0,.5);_f.position.set(-4,-2,2);scene.add(_f);
+const R=1.5,TEAL=new THREE.Color('#35e0c0'),CY=new THREE.Color('#4fd0ff'),ALERT=new THREE.Color('#f7613a'),DIM=new THREE.Color('#223640');
+let radius=4.6,theta=.5,phi=1.05,drag=false,px=0,py=0,auto=!reduce,pinching=false,pinchD=0;
+cv.addEventListener('pointerdown',e=>{drag=true;auto=false;px=e.clientX;py=e.clientY;try{cv.setPointerCapture(e.pointerId)}catch(_){}});
+addEventListener('pointerup',()=>drag=false);
+addEventListener('pointermove',e=>{if(!drag||pinching)return;theta-=(e.clientX-px)*.005;phi=Math.max(.35,Math.min(2.8,phi-(e.clientY-py)*.005));px=e.clientX;py=e.clientY;});
+cv.addEventListener('wheel',e=>{e.preventDefault();radius=Math.max(2.2,Math.min(8.5,radius*(1+e.deltaY*.0012)));},{passive:false});
+function pd(e){const a=e.touches[0],b=e.touches[1];return Math.hypot(a.clientX-b.clientX,a.clientY-b.clientY);}
+cv.addEventListener('touchstart',e=>{if(e.touches.length===2){pinching=true;drag=false;pinchD=pd(e);}},{passive:false});
+cv.addEventListener('touchmove',e=>{if(pinching&&e.touches.length===2){e.preventDefault();const d=pd(e);if(pinchD)radius=Math.max(2.2,Math.min(8.5,radius*(pinchD/d)));pinchD=d;}},{passive:false});
+addEventListener('touchend',e=>{if(!e.touches||e.touches.length<2){pinching=false;pinchD=0;}});
+document.getElementById('zin').onclick=()=>{auto=false;radius=Math.max(2.2,radius*.82);};
+document.getElementById('zout').onclick=()=>{radius=Math.min(8.5,radius*1.22);};
+function updCam(){if(auto&&!drag)theta+=.0015;cam.position.set(radius*Math.sin(phi)*Math.cos(theta),radius*Math.cos(phi),radius*Math.sin(phi)*Math.sin(theta));cam.lookAt(0,0,0);}
+function mkl(t){const d=document.createElement('div');d.className='lab';d.textContent=t;lw.appendChild(d);return d;}
+// globe
+const globe=new THREE.Group();scene.add(globe);
+const M=1600,gp=new Float32Array(M*3),go2=Math.PI*(3-Math.sqrt(5));
+for(let i=0;i<M;i++){const y=1-(i/(M-1))*2,r=Math.sqrt(1-y*y),th=i*go2;gp[i*3]=Math.cos(th)*r*R;gp[i*3+1]=y*R;gp[i*3+2]=Math.sin(th)*r*R;}
+globe.add(new THREE.Points(new THREE.BufferGeometry().setAttribute('position',new THREE.BufferAttribute(gp,3)),new THREE.PointsMaterial({color:new THREE.Color('#15323a'),size:.02})));
+globe.add(new THREE.Mesh(new THREE.SphereGeometry(R*.985,48,48),new THREE.MeshBasicMaterial({color:new THREE.Color('#071519'),transparent:true,opacity:.7})));
+globe.add(new THREE.Mesh(new THREE.SphereGeometry(R*1.13,32,32),new THREE.MeshBasicMaterial({color:TEAL,transparent:true,opacity:.05,side:THREE.BackSide})));
+function ll(lat,lon,r){const p=(90-lat)*Math.PI/180,t=(lon+180)*Math.PI/180;return new THREE.Vector3(-r*Math.sin(p)*Math.cos(t),r*Math.cos(p),r*Math.sin(p)*Math.sin(t));}
+const worldMat=new THREE.LineBasicMaterial({color:new THREE.Color('#2f7d80'),transparent:true,opacity:.55});
+fetch('world.json').then(r=>r.json()).then(d=>{(d.rings||[]).forEach(ring=>{const pts=ring.map(c=>ll(c[1],c[0],R*1.004));globe.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints(pts),worldMat));});}).catch(()=>{});
+function mark(par,col,sz){const m=new THREE.Mesh(new THREE.SphereGeometry(sz,16,16),new THREE.MeshBasicMaterial({color:col}));const g=new THREE.Mesh(new THREE.SphereGeometry(sz*2.5,14,14),new THREE.MeshBasicMaterial({color:col,transparent:true,opacity:.25,blending:THREE.AdditiveBlending,depthWrite:false}));par.add(m,g);return{m,g};}
+function arc(par,a,b,col){const mid=a.clone().add(b).multiplyScalar(.5);mid.normalize().multiplyScalar(R*(1.1+a.distanceTo(b)*.28));const c=new THREE.QuadraticBezierCurve3(a,mid,b);par.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints(c.getPoints(40)),new THREE.LineBasicMaterial({color:col,transparent:true,opacity:.5})));const pulses=[0,.5].map(t0=>{const m=new THREE.Mesh(new THREE.SphereGeometry(.024,8,8),new THREE.MeshBasicMaterial({color:col,transparent:true,opacity:.95,blending:THREE.AdditiveBlending,depthWrite:false}));par.add(m);return{m,t:t0,sp:.004+Math.random()*.004};});return{c,pulses};}
+const eps=[{l:'ES',lat:40.4,lon:-3.7},{l:'DE',lat:50.1,lon:8.68},{l:'US-E',lat:38.9,lon:-77},{l:'US-W',lat:37.4,lon:-122},{l:'GB',lat:51.5,lon:-.12},{l:'MX',lat:19.4,lon:-99.1},{l:'BR',lat:-23.5,lon:-46.6},{l:'AE',lat:25.2,lon:55.3},{l:'IN',lat:19.1,lon:72.9},{l:'SG',lat:1.35,lon:103.8},{l:'JP',lat:35.7,lon:139.7},{l:'ZA',lat:-26.2,lon:28},{l:'AU',lat:-33.9,lon:151.2},{l:'CA',lat:43.7,lon:-79.4},{l:'AR',lat:-34.6,lon:-58.4},{l:'EG',lat:30,lon:31.2},{l:'KR',lat:37.6,lon:127},{l:'ID',lat:-6.2,lon:106.8}];
+const hp=ll(50.1,11.1,R),h2p=ll(53.3,-6.2,R);
+const hM=mark(globe,CY,.045);hM.m.position.copy(hp);hM.g.position.copy(hp);const h2M=mark(globe,CY,.04);h2M.m.position.copy(h2p);h2M.g.position.copy(h2p);
+const garcs=[];eps.forEach(e=>{const p=ll(e.lat,e.lon,R);const mk=mark(globe,TEAL,.026);mk.m.position.copy(p);mk.g.position.copy(p);e._p=p;e._mk=mk;e._lab=mkl(e.l);garcs.push(arc(globe,hp,p,TEAL));});
+[eps[2],eps[9],eps[11]].forEach(e=>garcs.push(arc(globe,h2p,e._p,TEAL)));
+const satM=mark(globe,CY,.024);const hL=mkl('App · DE'),h2L=mkl('App2 · IE'),satL=mkl('Satélite');
+// graph
+const graph=new THREE.Group();scene.add(graph);graph.visible=false;
+const gn=[{l:'Servidor',p:[0,0,0],hub:1},{l:'Asterisk',p:[-1.25,.6,.75]},{l:'API',p:[1.2,.45,-.65]},{l:'Base de datos',p:[.7,-.95,.85]},{l:'Panel admin',p:[-.4,1.2,-.8]},{l:'Transcripciones',p:[.5,-1.1,-1],s:1},{l:'Usuarios',p:[-1.05,-.7,.7]},{l:'Deepgram',p:[-1.4,.25,-1.05]}];
+const ge=[[0,1],[0,2],[0,4],[0,6],[0,3],[2,3],[2,5],[3,5],[1,7]],gpath=[[4,0],[0,2],[2,5]],gcomp=5;
+const nM=[],nG=[];gn.forEach(n=>{const col=n.s?CY.clone():TEAL.clone();const sz=n.hub?.13:.08;const m=new THREE.Mesh(new THREE.SphereGeometry(sz,24,24),new THREE.MeshStandardMaterial({color:col,emissive:col.clone().multiplyScalar(.3),roughness:.4,metalness:.25}));m.position.set(...n.p);const g=new THREE.Mesh(new THREE.SphereGeometry(sz*2.3,16,16),new THREE.MeshBasicMaterial({color:col,transparent:true,opacity:.22,blending:THREE.AdditiveBlending,depthWrite:false}));g.position.set(...n.p);graph.add(m,g);nM.push(m);nG.push(g);n._c=col;});
+const eL=ge.map(e=>{const lm=new THREE.LineBasicMaterial({color:new THREE.Color('#2b4650'),transparent:true,opacity:.6});graph.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(...gn[e[0]].p),new THREE.Vector3(...gn[e[1]].p)]),lm));return{lm,e};});
+const gP=ge.map((e,i)=>{const m=new THREE.Mesh(new THREE.SphereGeometry(.03,8,8),new THREE.MeshBasicMaterial({color:TEAL,transparent:true,opacity:.9,blending:THREE.AdditiveBlending,depthWrite:false}));graph.add(m);return{m,e:i,t:Math.random(),sp:.006+Math.random()*.006};});
+const gL=gn.map(n=>mkl(n.l));
+const pathEdgeIdx=gpath.map(p=>ge.findIndex(x=>(x[0]===p[0]&&x[1]===p[1])||(x[0]===p[1]&&x[1]===p[0]))).filter(i=>i>=0);
+const pathNodeSet=new Set(gpath.flat().filter(n=>n!==gcomp));
+function graphColors(inc){eL.forEach(o=>{const on=inc&&gpath.some(p=>(p[0]===o.e[0]&&p[1]===o.e[1])||(p[0]===o.e[1]&&p[1]===o.e[0]));o.lm.color.copy(on?ALERT:(inc?DIM:new THREE.Color('#2b4650')));});}
+function resize(){const w=holder.clientWidth||1,h=holder.clientHeight||1;renderer.setSize(w,h,false);cam.aspect=w/h;cam.updateProjectionMatrix();}
+new ResizeObserver(resize).observe(holder);addEventListener('resize',resize);
+const v=new THREE.Vector3();
+function proj(pos,par,lab,ey){v.copy(pos);par.localToWorld(v);const z=v.clone().project(cam).z;v.project(cam);lab.style.left=((v.x*.5+.5)*holder.clientWidth)+'px';lab.style.top=((-v.y*.5+.5)*holder.clientHeight-(ey||12))+'px';lab.style.opacity=(z<1?1:0);}
+function clearLabs(){[hL,h2L,satL,...eps.map(e=>e._lab),...gL].forEach(l=>l.style.opacity=0);}
+let t=0,view='landing',inc=false;
+function frame(){t+=.016;
+ {const w=holder.clientWidth||1,h=holder.clientHeight||1,pr=renderer.getPixelRatio();if(Math.abs(cv.width-Math.round(w*pr))>1||Math.abs(cv.height-Math.round(h*pr))>1){try{resize()}catch(_){}} }
+ if(view==='landing'){const sa=t*.5,sr=R*1.9,sp=new THREE.Vector3(Math.cos(sa)*sr,R*1.05,Math.sin(sa)*sr);satM.m.position.copy(sp);satM.g.position.copy(sp);
+   garcs.forEach(o=>o.pulses.forEach(p=>{p.t+=p.sp;if(p.t>1)p.t=0;p.m.position.copy(o.c.getPointAt(p.t));}));
+   [hM,h2M,...eps.map(e=>e._mk),satM].forEach((mk,i)=>mk.g.scale.setScalar(1+Math.sin(t*1.6+i)*.12));
+   proj(hp,globe,hL);proj(h2p,globe,h2L);eps.forEach(e=>proj(e._p,globe,e._lab));proj(sp,globe,satL,10);
+ } else {
+   gP.forEach(p=>{p.t+=p.sp;if(p.t>1){p.t=0;p.e=inc?pathEdgeIdx[Math.floor(Math.random()*pathEdgeIdx.length)]:Math.floor(Math.random()*ge.length);}const e=ge[p.e],a=gn[e[0]].p,b=gn[e[1]].p;p.m.position.set(a[0]+(b[0]-a[0])*p.t,a[1]+(b[1]-a[1])*p.t,a[2]+(b[2]-a[2])*p.t);p.m.material.color.copy(inc?ALERT:TEAL);});
+   nM.forEach((m,i)=>{const comp=inc&&i===gcomp;const s=comp?1+Math.sin(t*5)*.35:1+Math.sin(t*1.5+i)*.08;m.scale.setScalar(s);nG[i].scale.setScalar(s);const tc=comp?ALERT:(inc&&pathNodeSet.has(i)?ALERT.clone().lerp(DIM,.35):gn[i]._c);m.material.color.lerp(tc,.1);if(m.material.emissive)m.material.emissive.copy(m.material.color).multiplyScalar(.32);nG[i].material.color.copy(m.material.color);proj(m.position,graph,gL[i],comp?15:12);gL[i].style.color=comp?'#f7613a':'#c9d9dc';});
+ }
+ updCam();renderer.render(scene,cam);requestAnimationFrame(frame);
+}
+function setView(x){view=x;document.querySelectorAll('#viewSeg button').forEach(b=>b.classList.toggle('on',b.dataset.v===x));
+ globe.visible=x==='landing';graph.visible=x==='graph';clearLabs();radius=x==='landing'?4.6:3.2;
+ document.getElementById('stage-title').textContent=x==='landing'?'Tu red, en el mundo':'Red interna del servidor';
+}
+let clock;
+function setState(x){inc=x;graphColors(x);document.querySelectorAll('#stateSeg button').forEach(b=>b.classList.toggle('on',b.dataset.s===(x?'incident':'normal')));
+ const pl=document.getElementById('stage-pill');document.getElementById('stage-pt').textContent=x?'Brecha · ruta aislada':(view==='landing'?'Red protegida · 0 amenazas':'Cada rama = flujo de logs');
+ pl.style.color=x?'var(--alert)':'var(--teal)';pl.querySelector('.d').style.background=x?'var(--alert)':'var(--teal)';
+ document.getElementById('radarCard').style.display=x?'none':'block';document.getElementById('incCard').style.display=x?'block':'none';
+ document.getElementById('inc-n').textContent=x?'1':'0';document.getElementById('inc-n').style.color=x?'var(--alert)':'';
+ document.getElementById('inc-d').textContent=x?'brecha — AEPD':'sin incidentes';document.getElementById('inc-d').className='d '+(x?'dn':'');
+ if(x)startClock();else if(clock){clearInterval(clock);clock=null;}}
+function startClock(){if(clock)clearInterval(clock);const end=Date.now()+72*36e5;const f=()=>{let r=Math.max(0,end-Date.now());const h=Math.floor(r/36e5),m=Math.floor(r/6e4)%60,s=Math.floor(r/1e3)%60;const e=document.getElementById('cd');if(e)e.textContent=`${String(h).padStart(2,'0')}:${String(m).padStart(2,'0')}:${String(s).padStart(2,'0')}`;};f();clock=setInterval(f,1000);}
+document.getElementById('viewSeg').onclick=e=>{const b=e.target.closest('button');if(b){setView(b.dataset.v);setState(inc);}};
+document.getElementById('stateSeg').onclick=e=>{const b=e.target.closest('button');if(b)setState(b.dataset.s==='incident');};
+setView('landing');setState(false);resize();frame();[160,450,900,1500].forEach(ms=>setTimeout(()=>{try{resize()}catch(_){}} ,ms));
+</script>
+</body>
+</html>

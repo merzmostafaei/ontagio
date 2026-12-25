@@ -1,0 +1,418 @@
+import {createScene, services} from './scene.js';
+
+const $ = (s, r = document) => r.querySelector(s), $$ = (s, r = document) => [...r.querySelectorAll(s)];
+// Names of hosts, services and people come from outside: everything goes through esc() before it becomes HTML.
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
+let lang = localStorage.getItem('ontagio-lang') === 'en' ? 'en' : 'es';
+const L = (es, en) => lang === 'en' ? en : es;
+let S = null, sec = 'panel', scene, grid, timer, offset = 0, hidden = [], layoutReady = false;
+const now = () => Date.now() / 1000 + offset;
+
+async function api(path, body) {
+  let r;
+  try { r = await fetch('/api/' + path, body ? {method: 'POST', headers: {'Content-Type': 'application/json', 'X-Ontagio': '1'}, body: JSON.stringify(body)} : {}); }
+  catch { throw Error('offline'); }
+  const d = await r.json().catch(() => ({}));
+  if (r.status === 401 && path !== 'login') { showLogin(); throw Error('signed_out'); }
+  if (!r.ok) throw Error(d.error || 'failed');
+  return d;
+}
+const ERR = {
+  offline: ['Sin conexión con Ontagio', 'No connection to Ontagio'], bad_login: ['Email o contraseña incorrectos', 'Wrong e-mail or password'],
+  too_many: ['Demasiados intentos. Espera 10 minutos.', 'Too many attempts. Wait 10 minutes.'], signed_out: ['La sesión ha terminado', 'Your session has ended'],
+  open_incident: ['Este ticket tiene un caso de brecha abierto. Ciérralo primero.', 'This ticket has an open breach case. Finish it first.'],
+  bad_aware_at: ['Indica una hora válida, no futura', 'Enter a valid time, not in the future'], reason_needed: ['Escribe el motivo (mínimo 10 letras)', 'Write the reason (10 letters or more)'],
+  name_needed: ['Falta el nombre', 'The name is missing'], already_breach: ['Este ticket ya tuvo un caso de brecha', 'This ticket already had a breach case'],
+};
+const fail = e => { if (e.message !== 'signed_out') toast(ERR[e.message] ? L(...ERR[e.message]) : L('No se ha podido hacer', 'It could not be done') + `: ${e.message}`); };
+let toastTimer;
+function toast(m) { const t = $('#toast'); t.textContent = m; t.style.opacity = 1; t.style.transform = 'translateX(-50%)'; clearTimeout(toastTimer); toastTimer = setTimeout(() => { t.style.opacity = 0; }, 3200); }
+
+// --- words
+const RULE = {
+  ssh_bruteforce: ['Fuerza bruta SSH', 'SSH brute force'], sip_bruteforce: ['Fuerza bruta SIP en Asterisk', 'SIP brute force on Asterisk'],
+  signin_refused: ['Muchos inicios de sesión rechazados', 'Many refused sign-ins'], ssh_success_after_failures: ['Entrada por SSH tras varios fallos', 'SSH sign-in after several failures'],
+  service_errors: ['Errores repetidos del servicio', 'Repeated service errors'], failed_starts: ['Máquinas que no arrancan', 'Machines that fail to start'],
+  service_down: ['Servicio caído', 'Service down'], new_port: ['Nuevo puerto abierto', 'New open port'], disk_high: ['Disco casi lleno', 'Disk almost full'], agent_silent: ['Agente sin señal', 'Silent agent'],
+};
+const KIND = {
+  'ssh.failed': ['SSH: intento fallido', 'SSH: failed attempt'], 'ssh.accepted': ['SSH: entrada', 'SSH: sign-in'], 'sip.failed': ['SIP: registro rechazado', 'SIP: refused registration'],
+  'signin.refused': ['Inicio de sesión rechazado', 'Refused sign-in'], 'session.start': ['Sesión iniciada', 'Session started'], 'session.end': ['Sesión terminada', 'Session ended'],
+  'service.error': ['Error del servicio', 'Service error'], 'service.failed_start': ['Fallo al arrancar', 'Failed start'], 'service.down': ['Servicio caído', 'Service down'],
+  'service.up': ['Servicio recuperado', 'Service back'], 'port.new': ['Nuevo puerto abierto', 'New open port'], 'disk.high': ['Disco casi lleno', 'Disk almost full'],
+};
+const SEV = {low: ['bajo', 'low', 's-b'], medium: ['medio', 'medium', 's-m'], high: ['alto', 'high', 's-a'], critical: ['crítico', 'critical', 's-c']};
+const VERDICT = {risk: ['riesgo', 'risk', 'risk'], breach: ['brecha · AEPD', 'breach · AEPD', 'breach'], false_positive: ['falso positivo', 'false positive', 'fp'], resolved: ['resuelto', 'resolved', 'fp'], recovered: ['recuperado', 'recovered', 'fp'], quiet: ['sin novedades 24 h', 'quiet for 24 h', 'fp']};
+const AGENT = {active: ['activo', 'active', 'badge-ok'], silent: ['sin señal', 'silent', 'badge-warn'], waiting: ['esperando', 'waiting', '']};
+const CASE = {open: ['en curso', 'in progress', 'badge-warn'], approved: ['aprobado, sin notificar', 'approved, not notified', 'badge-warn'], notified: ['notificado', 'notified', 'badge-ok'], dismissed: ['no se notifica', 'not notifiable', '']};
+const FIELD = {
+  nature: ['Naturaleza de la violación', 'Nature of the breach'], data_types: ['Categorías de datos', 'Categories of data'], subjects: ['Nº aproximado de interesados', 'Approximate number of people'],
+  records: ['Nº aproximado de registros', 'Approximate number of records'], consequences: ['Posibles consecuencias', 'Likely consequences'], measures: ['Medidas adoptadas o propuestas', 'Measures taken or proposed'], dpo: ['Contacto DPO', 'DPO contact'],
+};
+const w = (table, k) => table[k] ? esc(L(table[k][0], table[k][1])) : esc(k);
+const pill = (table, k) => `<span class="pill2 ${table[k]?.[2] || ''}">● ${w(table, k)}</span>`;
+const loc = () => lang === 'en' ? 'en-GB' : 'es-ES';
+const date = t => t ? new Date(t * 1000).toLocaleString(loc(), {dateStyle: 'short', timeStyle: 'short'}) : '—';
+function ago(t) {
+  if (!t) return L('nunca', 'never');
+  const s = Math.max(0, now() - t), [n, u] = s < 60 ? [s, 's'] : s < 3600 ? [s / 60, 'min'] : s < 172800 ? [s / 3600, 'h'] : [s / 86400, L('días', 'days')];
+  return s < 5 ? L('ahora', 'now') : L(`hace ${Math.floor(n)} ${u}`, `${Math.floor(n)} ${u} ago`);
+}
+function clock(deadline) {
+  const r = deadline - now(), a = Math.abs(r), p = n => String(Math.floor(n)).padStart(2, '0');
+  return (r < 0 ? '−' : '') + `${p(a / 3600)}:${p(a / 60 % 60)}:${p(a % 60)}`;
+}
+const clockEl = c => `<span class="mono" data-deadline="${c.deadline}">${clock(c.deadline)}</span>`;
+const openCases = () => S.incidents.filter(i => ['open', 'approved'].includes(i.status)).sort((a, b) => a.deadline - b.deadline);
+const openTickets = () => S.tickets.filter(t => t.stage !== 'closed');
+const active = () => S.agents.filter(a => a.status === 'active');
+const frow = (k, v) => `<div class="frow"><span>${k}</span><b>${v}</b></div>`;
+const stat = (l, n, d = '', cls = '') => `<div class="card stat" style="padding:11px"><div class="l">${l}</div><div class="n mono ${cls}">${n}</div><div class="d muted">${d}</div></div>`;
+const empty = t => `<div class="empty">${t}</div>`;
+const noAgents = () => empty(L('Aún no hay ningún agente conectado. Añade el primero en <b>Agentes</b>.', 'No agent is connected yet. Add the first one in <b>Agents</b>.'));
+const subject = t => t.data.src_ip || (t.data.port ? `:${t.data.port}${t.data.process ? ' ' + t.data.process : ''}` : t.data.service) || '';
+
+// --- navigation
+const SECS = {
+  panel: ['◎', 'Dashboard', 'Dashboard', 'Tu red, vigilada en tiempo real', 'Your network, watched in real time'],
+  agentes: ['⤓', 'Agentes', 'Agents', 'Instala y gestiona tus agentes', 'Install and manage your agents'],
+  vpn: ['⇄', 'Conexión VPN', 'VPN connection', 'Cómo viajan los datos del agente', 'How the agent\'s data travels'],
+  incidentes: ['⚠', 'Incidentes · AEPD', 'Incidents · AEPD', 'Casos de brecha y plazo de 72 h', 'Breach cases and the 72 h deadline'],
+  tickets: ['▤', 'Tickets', 'Tickets', 'L1 y L2 por reglas, L3 humano', 'L1 and L2 by rules, L3 human'],
+  guia: ['✦', 'Guía & IA', 'Guide & AI', 'Cómo empezar', 'How to start'],
+  ajustes: ['⚙', 'Ajustes', 'Settings', 'Tu cuenta y registro de actividad', 'Your account and activity log'],
+  planes: ['◆', 'Planes', 'Plans', 'Planes previstos', 'Planned plans'],
+};
+function shell() {
+  document.documentElement.lang = lang;
+  $('#nav').innerHTML = `<div class="grp">${L('Cliente', 'Client')}</div>` + Object.entries(SECS).map(([k, v]) =>
+    `<button data-sec="${k}" class="${k === sec ? 'on' : ''}" ${k === sec ? 'aria-current="page"' : ''}><span class="ic">${v[0]}</span>${L(v[1], v[2])}</button>`).join('');
+  $('#secTitle').textContent = L(SECS[sec][1], SECS[sec][2]); $('#secSub').textContent = L(SECS[sec][3], SECS[sec][4]);
+  $$('#lang button').forEach(b => b.classList.toggle('on', b.dataset.l === lang));
+  $('#logout').title = L('Cerrar sesión', 'Sign out'); $('#logout').setAttribute('aria-label', $('#logout').title);
+}
+function go(k) {
+  if (!SECS[k]) return;
+  sec = k; $('#side').classList.remove('open'); shell(); render(true); $('#content').scrollTop = 0;
+}
+
+// --- dashboard
+const bar = (label, p) => `<div style="font-size:11px;margin-bottom:7px">${esc(label)} <span class="mono">${p}%</span><div style="height:4px;background:#182028;border-radius:3px;margin-top:3px"><div style="height:100%;width:${p}%;background:${p >= 90 ? 'var(--alert)' : 'linear-gradient(90deg,var(--teal),var(--cyan))'};border-radius:3px"></div></div></div>`;
+const WIDGETS = {
+  map: {title: ['Red / mapa', 'Network / map'], at: [0, 0, 8, 6]},
+  stats: {title: ['Métricas', 'Metrics'], at: [8, 0, 4, 3], html: () => {
+    const c = openCases().length, n = S.agents.reduce((a, x) => a + services(x).length + 1, 0);
+    return `<div class="grid g2 tight">${stat('Security Score', S.score === null ? '—' : S.score, S.score === null ? L('sin agentes', 'no agents') : L('de 100', 'of 100'), S.score === null ? '' : S.score < 60 ? 'warn' : 'ok')}
+      ${stat(L('Eventos sospechosos', 'Suspicious events'), S.suspicious.toLocaleString(loc()), L('últimas 24 h', 'last 24 h'))}
+      ${stat(L('Nodos', 'Nodes'), n, `${new Set(S.agents.map(a => a.platform)).size} ${L('plataformas', 'platforms')}`)}
+      ${stat(L('Incidentes', 'Incidents'), c, c ? L('brecha — AEPD', 'breach — AEPD') : L('sin brechas abiertas', 'no open breaches'), c ? 'warn' : '')}</div>`; }},
+  threat: {title: ['Amenazas / AEPD', 'Threats / AEPD'], at: [8, 3, 4, 3], html: () => {
+    const c = openCases()[0];
+    if (c) return `<div class="l warn" style="font-size:10.5px;text-transform:uppercase;letter-spacing:.07em">${L('Brecha', 'Breach')} · AEPD · #${c.number}</div><div class="cd">${clockEl(c)}</div>
+      <div class="faint" style="text-align:center;font-size:10px;text-transform:uppercase;letter-spacing:.1em">${L('para notificar', 'left to notify')}</div>
+      ${frow(L('Origen', 'Source'), esc(c.data.src_ip || c.data.service || '—'))}<div class="frow"><span>${L('Datos que faltan', 'Missing data')}</span><span class="pend">${c.missing.length}</span></div>
+      <button class="btn sm" data-case="${c.number}" style="width:100%;justify-content:center;margin-top:8px">${L('Revisar', 'Review')}</button>`;
+    return `<div style="text-align:center;padding-top:14px"><div class="mono" style="font-size:28px;font-weight:600">${S.sources}</div><div class="muted" style="font-size:11px">${L('direcciones sospechosas en 24 h', 'suspicious addresses in 24 h')}</div></div>`; }},
+  analytics: {title: ['Actividad 24 h', 'Activity, 24 h'], at: [0, 6, 5, 3], html: () => {
+    const max = Math.max(1, ...S.hours.map(h => h.n)), total = S.hours.reduce((a, h) => a + h.n, 0);
+    return total ? `<div class="hbars" role="img" aria-label="${total} ${L('eventos en 24 horas', 'events in 24 hours')}">${S.hours.map((h, i) => `<div title="${23 - i ? L(`hace ${23 - i} h`, `${23 - i} h ago`) : L('última hora', 'last hour')}: ${h.n} (${h.s} ${L('sospechosos', 'suspicious')})"><i class="s" style="height:${h.s / max * 100}%"></i><i style="height:${(h.n - h.s) / max * 100}%"></i></div>`).join('')}</div>
+      <div class="muted" style="font-size:11px;margin-top:5px"><span class="warn">■</span> ${L('sospechosos', 'suspicious')} &nbsp;<span class="ok">■</span> ${L('normales', 'normal')} &nbsp;· ${L('máx.', 'max')} ${max}/h</div>` : empty(L('Sin eventos en 24 horas.', 'No events in 24 hours.')); }},
+  ai: {title: ['Detección (reglas)', 'Detection (rules)'], at: [5, 6, 4, 3], html: () => {
+    const o = openTickets(), n = (...s) => o.filter(t => s.includes(t.severity)).length, by = {};
+    o.forEach(t => { by[t.rule] = (by[t.rule] || 0) + t.count; });
+    return `<div class="grid g2" style="gap:8px;margin-bottom:10px;grid-template-columns:1fr 1fr">${stat(L('Riesgo alto', 'High risk'), n('high', 'critical'), '', n('high', 'critical') ? 'warn' : '')}${stat(L('Medio', 'Medium'), n('medium'))}</div>
+      ${Object.entries(by).sort((a, b) => b[1] - a[1]).slice(0, 5).map(([r, c]) => frow(w(RULE, r), `<span class="mono">${c}</span>`)).join('') || empty(L('Ninguna regla se ha activado.', 'No rule has fired.'))}`; }},
+  tk: {title: ['Tickets', 'Tickets'], at: [9, 6, 3, 3], html: () => S.tickets.slice(0, 8).map(t =>
+    `<div class="frow"><span>#${t.number} ${w(RULE, t.rule)}</span>${t.stage === 'closed' ? `<span class="faint">${L('cerrado', 'closed')}</span>` : `<span class="pill2 ${t.stage === 'L3' ? 'badge-warn' : 'badge-ok'}">${t.stage}</span>`}</div>`).join('') || empty(L('Sin tickets.', 'No tickets.'))},
+  tree: {title: ['Árbol de activos', 'Asset tree'], at: [0, 9, 5, 4], html: tree},
+  find: {title: ['Informe · hallazgos', 'Report · findings'], at: [5, 9, 7, 4], html: () => {
+    const t = openTickets().sort((a, b) => 'critical high medium low'.indexOf(a.severity) - 'critical high medium low'.indexOf(b.severity) || b.last_ts - a.last_ts)[0];
+    if (!t) return empty(L('No hay ningún ticket abierto. Aquí verás los datos del más grave.', 'No open ticket. The facts of the most serious one appear here.'));
+    return findings(t) + `<button class="btn ghost sm" data-ticket="${t.number}" style="margin-top:8px">${L('Abrir ticket', 'Open ticket')}</button>`; }},
+  logs: {title: ['Flujo de eventos', 'Event stream'], at: [0, 13, 12, 3], extra: true, html: () => S.events.slice(0, 30).map(e =>
+    `<div class="frow"><span class="mono ${e.suspicious ? 'warn' : ''}">${w(KIND, e.kind)} · ${esc(e.agent)}${e.src_ip ? ' · ' + esc(e.src_ip) : ''}</span><span class="faint">${ago(e.ts)}</span></div>`).join('') || empty(L('Sin eventos.', 'No events.'))},
+};
+function findings(t) {
+  return frow(L('Hallazgo', 'Finding'), `#${t.number} ${w(RULE, t.rule)}`) + frow(L('Servidor', 'Server'), esc(t.agent)) +
+    (t.data.src_ip ? frow(L('Dirección de origen', 'Source address'), `<span class="mono warn">${esc(t.data.src_ip)}</span>`) : '') +
+    (t.data.service ? frow(L('Servicio', 'Service'), esc(t.data.service)) : '') + (t.data.port ? frow(L('Puerto', 'Port'), `<span class="mono">${t.data.port}</span>`) : '') +
+    (t.data.process ? frow(L('Proceso', 'Process'), `<span class="mono">${esc(t.data.process)}</span>`) : '') + (t.data.percent ? frow(L('Uso', 'Use'), t.data.percent + '%') : '') +
+    (t.data.failures ? frow(L('Fallos antes de entrar', 'Failures before sign-in'), t.data.failures) : '') +
+    frow(L('Eventos', 'Events'), `<span class="mono">${t.count}</span>`) + frow(L('Primero / último', 'First / last'), `${date(t.first_ts)} / ${date(t.last_ts)}`) +
+    frow(L('Gravedad', 'Severity'), w(SEV, t.severity)) + (t.verdict ? frow(L('Decisión', 'Decision'), w(VERDICT, t.verdict)) : '');
+}
+const openNodes = new Set();
+function tree() {
+  if (!S.agents.length) return noAgents();
+  const node = (id, label, dot, kids, first) => {
+    const open = first ? !openNodes.has(id) : openNodes.has(id);
+    return `<li class="${kids && !open ? 'col' : ''}"><div class="tnode">${kids ? `<button data-node="${esc(id)}" aria-expanded="${open}" aria-label="${esc(label)}">${open ? '▾' : '▸'}</button>` : '<span class="tw">·</span>'}${dot ? `<span class="dot2 d-${dot}"></span>` : ''}<span>${esc(label)}</span></div>${kids ? `<ul>${kids}</ul>` : ''}</li>`;
+  };
+  return `<div class="tree"><ul>${S.agents.map(a => {
+    const s = a.snapshot, leaf = (l, d) => node('', l, d), id = 'a' + a.id;
+    return node(id, `${a.name} · ${a.platform}`, a.status === 'active' ? 'ok' : 'warn',
+      node(id + 's', L('Servicios', 'Services'), '', services(a).map(x => leaf(x.name, x.up === null ? '' : x.up ? 'ok' : 'warn')).join('') || leaf('—')) +
+      node(id + 'n', L('Red', 'Network'), '', (s.ports || []).map(p => leaf(`:${p.port} ${p.proto} ${p.process} ${p.public ? L('· público', '· public') : L('· local', '· local')}`)).join('') || leaf('—')) +
+      node(id + 'd', L('Discos', 'Drives'), '', (s.disks || []).map(d => leaf(`${d.mount} ${d.percent}%`, d.percent >= 90 ? 'warn' : 'ok')).join('') || leaf('—')) +
+      leaf(`CPU ${s.cpu ?? '—'}% · RAM ${s.ram ?? '—'}%`), true);
+  }).join('')}</ul></div>`;
+}
+const PRESETS = {
+  triage: {map: [0, 0, 8, 6], tk: [8, 0, 4, 3], ai: [8, 3, 4, 3], stats: [0, 6, 6, 3], analytics: [6, 6, 6, 3], tree: [0, 9, 12, 4]},
+  incidente: {map: [0, 0, 7, 6], threat: [7, 0, 5, 3], find: [7, 3, 5, 5], tk: [0, 6, 7, 3], logs: [0, 9, 12, 4]},
+  ejecutiva: {stats: [0, 0, 7, 3], threat: [7, 0, 5, 3], map: [0, 3, 8, 5], ai: [8, 3, 4, 5], analytics: [0, 8, 12, 3]},
+};
+function buildGrid() {
+  grid = GridStack.init({column: 12, cellHeight: 70, margin: 7, float: false, handle: '.grip', resizable: {handles: 'e,s,se'}, columnOpts: {breakpoints: [{w: 620, c: 1}, {w: 992, c: 6}]}}, $('.grid-stack'));
+  applyLayout(S.layout?.items || Object.fromEntries(Object.entries(WIDGETS).filter(([, x]) => !x.extra).map(([k, x]) => [k, x.at])));
+  grid.float(!!S.layout?.free);
+  grid.on('dragstop resizestop', save);
+  layoutReady = true;
+}
+function addWidget(k, [x, y, ww, h]) {
+  const el = document.createElement('div');
+  el.className = 'grid-stack-item'; el.dataset.w = k;
+  for (const [a, v] of Object.entries({id: k, x, y, w: ww, h})) if (v !== undefined) el.setAttribute('gs-' + a, v);
+  el.innerHTML = `<div class="grid-stack-item-content"><div class="widget ${k === 'map' ? 'map' : ''}"><div class="whead"><span class="grip" aria-hidden="true">⠿</span><span class="wt"></span>${k === 'map' ? '<div class="seg" id="viewSeg"></div>' : ''}
+    <span class="tools">${k === 'map' ? '' : '<button data-ex>⇩</button>'}<button data-mx>⤢</button><button data-rm>×</button></span></div><div class="wbody ${k === 'map' ? 'flush' : ''}"></div></div></div>`;
+  if (k === 'map') {
+    $('.wbody', el).innerHTML = `<div id="holder"><canvas id="c"></canvas><div id="labels"></div></div><div class="stageHead"><h2 id="stageTitle"></h2><div class="pill" id="stagePill"><span class="d"></span><span></span></div></div>
+      <div id="zoomc"><button class="zb" data-zoom=".82">+</button><button class="zb" data-zoom="1.22">−</button></div><div class="hint"></div>`;
+  }
+  grid.el.appendChild(el); grid.makeWidget(el);
+  if (k === 'map') { scene = createScene($('#holder')); if (!scene) $('.hint', el).textContent = 'WebGL —'; }
+}
+function applyLayout(items) {
+  // The saved layout is only trusted for known widgets and numbers.
+  const good = Object.entries(items).filter(([k, v]) => WIDGETS[k] && Array.isArray(v) && v.length === 4 && v.every(Number.isInteger));
+  hidden = Object.keys(WIDGETS).filter(k => !good.some(([g]) => g === k));
+  $$('.grid-stack-item').forEach(el => { if (el.dataset.w !== 'map' || hidden.includes('map')) removeWidget(el); });
+  grid.batchUpdate();
+  for (const [k, v] of good) { const el = $(`.grid-stack-item[data-w="${k}"]`); if (el) grid.update(el, {x: v[0], y: v[1], w: v[2], h: v[3]}); else addWidget(k, v); }
+  grid.batchUpdate(false);
+}
+function removeWidget(el) { if (el.dataset.w === 'map') { scene?.run(false); scene = null; } grid.removeWidget(el, true); }
+let saveTimer;
+function save() {
+  if (!layoutReady || grid.getColumn() !== 12) return;          // never keep the narrow-screen version
+  clearTimeout(saveTimer);
+  saveTimer = setTimeout(() => {
+    const items = Object.fromEntries(grid.getGridItems().map(el => { const n = el.gridstackNode; return [n.id, [n.x, n.y, n.w, n.h]]; }));
+    api('layout', {layout: {items, free: !!grid.getFloat()}}).catch(fail);
+  }, 500);
+}
+let mapView = 'world';
+function renderPanel(full) {
+  if (!grid) buildGrid();
+  if (full) $('#dashtools').innerHTML = `<button class="btn ghost sm" data-act="add" aria-expanded="false">＋ ${L('Añadir widget', 'Add widget')}</button>
+    <div class="seg">${[['triage', 'Triage', 'Triage'], ['incidente', 'Incidente', 'Incident'], ['ejecutiva', 'Ejecutiva', 'Executive']].map(p => `<button data-preset="${p[0]}">${L(p[1], p[2])}</button>`).join('')}</div>
+    <button class="btn ghost sm" data-act="pdf">⇩ ${L('Exportar panel', 'Export board')}</button><button class="btn ghost sm" data-act="mode">${L('Modo', 'Mode')}: ${grid.getFloat() ? L('Libre', 'Free') : L('Mosaico', 'Tiles')}</button>
+    <span class="faint" style="font-size:11px;margin-left:auto">${L('se guarda solo', 'saves itself')}</span><div class="addmenu" id="addmenu">${hidden.map(k => `<button data-add="${k}">＋ ${L(...WIDGETS[k].title)}</button>`).join('') || `<div class="empty" style="padding:8px">${L('Ya están todos.', 'All are on the board.')}</div>`}</div>`;
+  for (const el of $$('.grid-stack-item')) {
+    const k = el.dataset.w, x = WIDGETS[k];
+    $('.wt', el).textContent = L(...x.title);
+    for (const [s, t] of [['ex', L('Exportar CSV', 'Export CSV')], ['mx', L('Ampliar o reducir', 'Enlarge or shrink')], ['rm', L('Quitar', 'Remove')]]) { const b = $(`[data-${s}]`, el); if (b) { b.title = t; b.setAttribute('aria-label', t); } }
+    if (k !== 'map') { put($('.wbody', el), x.html()); continue; }
+    const hot = new Set(S.tickets.filter(t => t.stage !== 'closed' && ['high', 'critical'].includes(t.severity) || t.verdict === 'breach' && t.stage !== 'closed').map(t => `${t.agent_id}:${t.data.service === 'host' ? t.data.process || 'host' : t.data.service}`));
+    put($('#viewSeg'), [['world', L('Mundo', 'World')], ['graph', L('Red interna', 'Internal network')]].map(v => `<button data-view="${v[0]}" class="${v[0] === mapView ? 'on' : ''}">${v[1]}</button>`).join(''));
+    const bad = hot.size, none = !active().length;
+    $('#stageTitle').textContent = mapView === 'world' ? L('A dónde van tus datos', 'Where your data goes') : L('Red interna', 'Internal network');
+    const p = $('#stagePill'); p.lastElementChild.textContent = none ? L('sin agentes activos', 'no active agents') : bad ? bad === 1 ? L('1 servicio en alerta', '1 service in alert') : L(`${bad} servicios en alerta`, `${bad} services in alert`) : L('sin alertas graves', 'no serious alerts');
+    p.style.color = p.style.borderColor = none ? 'var(--muted)' : bad ? 'var(--alert)' : ''; p.firstElementChild.style.background = none ? 'var(--muted)' : bad ? 'var(--alert)' : '';
+    if (scene) { $('.hint', el).textContent = mapView === 'world' ? L('destinos declarados en el agente · arrastra para girar', 'destinations declared in the agent · drag to turn') : L('un punto en movimiento = eventos en 24 h', 'a moving dot = events in 24 h'); scene.setData(S.agents.filter(a => a.status !== 'waiting'), hot); scene.setView(mapView); }
+    $$('.zb', el).forEach((b, i) => b.setAttribute('aria-label', i ? L('Alejar', 'Zoom out') : L('Acercar', 'Zoom in')));
+  }
+  scene?.run(true);
+}
+// Replace only what changed, so a refresh does not move the scroll or drop the focus.
+function put(el, html) { if (el._html !== html) { const y = el.scrollTop; el.innerHTML = html; el._html = html; el.scrollTop = y; } }
+
+// --- the other sections
+const PAGES = {
+  agentes: () => `<div class="grid g3" style="margin-bottom:14px">${stat(L('Agentes activos', 'Active agents'), `${active().length} / ${S.agents.length}`)}
+      ${stat(L('Última señal', 'Last signal'), S.agents.length ? ago(Math.max(...S.agents.map(a => a.last_seen || 0))) : '—')}${stat(L('Eventos en 24 h', 'Events in 24 h'), S.hours.reduce((a, h) => a + h.n, 0).toLocaleString(loc()))}</div>
+    <div class="card" style="margin-bottom:14px"><div class="row"><div style="flex:1;min-width:220px"><h3>${L('Instala el agente en tu servidor', 'Install the agent on your server')}</h3>
+      <p class="cap" style="margin:0">${L('Lee los logs y el estado del servidor y envía solo los datos que reconoce. Las líneas de log completas no salen de tu servidor.', 'It reads the logs and the state of the server and sends only the facts it recognises. Full log lines never leave your server.')}</p></div>
+      <button class="btn" data-act="newagent">＋ ${L('Añadir agente', 'Add agent')}</button><a class="btn ghost" style="text-decoration:none" href="/agent/ontagio_agent.py">⤓ ontagio_agent.py</a></div></div>
+    <div class="card scroll"><h3>${L('Agentes', 'Agents')}</h3>${S.agents.length ? `<table><thead><tr><th>Host</th><th>${L('Plataforma', 'Platform')}</th><th>${L('Estado', 'State')}</th><th>${L('Última señal', 'Last signal')}</th><th>${L('Versión', 'Version')}</th><th></th></tr></thead><tbody>${S.agents.map(a =>
+      `<tr><td class="mono">${esc(a.name)}</td><td>${esc(a.platform)}</td><td>${pill(AGENT, a.status)}</td><td>${ago(a.last_seen)}</td><td class="mono">${esc(a.version || '—')}</td><td><button class="btn ghost sm" data-revoke="${a.id}">${L('Quitar', 'Remove')}</button></td></tr>`).join('')}</tbody></table>` : noAgents()}</div>`,
+  vpn: () => `<div class="note" style="margin-bottom:14px">${L('<b class="hl">Tu panel no necesita VPN.</b> La VPN será solo para el túnel de logs entre tu servidor y Ontagio.', '<b class="hl">Your console does not need a VPN.</b> The VPN will only carry the logs from your server to Ontagio.')}</div>
+    <div class="grid g2"><div class="card"><h3>${L('Ahora', 'Now')}</h3><p class="cap">${L('El agente envía por HTTPS con una clave propia. Se niega a enviar sin cifrar a otro equipo. Puedes quitar un agente en cualquier momento y su clave deja de valer.', 'The agent sends over HTTPS with its own key. It refuses to send unencrypted to another computer. You can remove an agent at any time and its key stops working.')}</p></div>
+    <div class="card"><h3>${L('Túnel WireGuard', 'WireGuard tunnel')} <span class="pill2">${L('aún no disponible', 'not available yet')}</span></h3><p class="cap">${L('Llegará con el servidor central: claves que se renuevan solas y estado de cada túnel en esta página.', 'It comes with the central server: keys that renew themselves, and the state of each tunnel on this page.')}</p></div></div>`,
+  incidentes: () => {
+    const o = openCases();
+    return `<div class="grid g3" style="margin-bottom:14px">${stat(L('Casos abiertos', 'Open cases'), o.length, '', o.length ? 'warn' : '')}${stat(L('Plazo más próximo', 'Next deadline'), o[0] ? clockEl(o[0]) : '—', 'RGPD · art. 33', o[0] ? 'warn' : '')}
+      ${stat(L('Notificados (año)', 'Notified (year)'), S.incidents.filter(i => i.notified_at && new Date(i.notified_at * 1000).getFullYear() === new Date().getFullYear()).length)}</div>
+      ${o.map(c => `<div class="card" style="border-color:rgba(247,145,58,.35);margin-bottom:14px"><h3 class="warn">${L('Caso', 'Case')} #${c.number} — ${L('Posible brecha de datos personales', 'Possible personal data breach')}</h3>
+        <p class="cap">${w(RULE, c.rule)} · ticket #${c.ticket}</p><div class="grid g2"><div>${frow(L('Hora de conocimiento', 'Time of awareness'), date(c.aware_at))}${frow(L('Fin del plazo de 72 h', 'End of the 72 h'), date(c.deadline))}
+        ${['data_types', 'subjects'].map(k => c.fields[k] ? frow(w(FIELD, k), esc(c.fields[k])) : `<div class="frow"><span>${w(FIELD, k)}</span><span class="pend">${L('PENDIENTE', 'PENDING')}</span></div>`).join('')}</div>
+        <div><div class="note amber">${L('El borrador lo revisa y aprueba una persona. <b>Ontagio no envía nada a la AEPD.</b>', 'A person reviews and approves the draft. <b>Ontagio sends nothing to the AEPD.</b>')}</div>
+        <div class="row" style="margin-top:12px"><span class="cd">${clockEl(c)}</span>${pill(CASE, c.status)}<button class="btn sm" data-case="${c.number}">${L('Revisar borrador', 'Review draft')}</button></div></div></div></div>`).join('')}
+      <div class="card scroll"><h3>${L('Historial', 'History')}</h3>${S.incidents.length ? `<table><thead><tr><th>${L('Caso', 'Case')}</th><th>${L('Origen', 'Source')}</th><th>${L('Estado', 'State')}</th><th>${L('Conocido', 'Known since')}</th><th></th></tr></thead><tbody>${S.incidents.map(c =>
+        `<tr><td class="mono">#${c.number}</td><td>${w(RULE, c.rule)}</td><td>${pill(CASE, c.status)}</td><td>${date(c.aware_at)}</td><td><button class="btn ghost sm" data-case="${c.number}">${L('Abrir', 'Open')}</button></td></tr>`).join('')}</tbody></table>`
+        : empty(L('Sin casos. Un caso se abre cuando tú marcas un ticket como brecha de datos personales.', 'No cases. A case opens when you mark a ticket as a personal data breach.'))}</div>`; },
+  tickets: () => {
+    const col = (stage, title, cls, by, byCls) => { const list = S.tickets.filter(t => t.stage === stage).slice(0, 40);
+      return `<div class="kcol"><div class="kh">${cls ? `<span class="sev ${cls}"></span>` : ''}${title}${by ? ` <span class="by ${byCls}">${by}</span>` : ''}</div>${list.map(t => `<button class="kc" data-ticket="${t.number}" ${t.verdict === 'breach' && stage !== 'closed' ? 'style="border-color:rgba(247,97,90,.35)"' : ''}><div class="ti">#${t.number} ${w(RULE, t.rule)}</div><div class="me" style="flex-wrap:wrap"><span class="sev ${SEV[t.severity][2]}"></span>${w(SEV, t.severity)} · ${esc(t.agent)} · ${esc(subject(t))} · ${t.count} ${L('ev.', 'ev.')}${t.verdict ? ` <span class="tag3 ${VERDICT[t.verdict]?.[2] || ''}">${w(VERDICT, t.verdict)}</span>` : ''}</div></button>`).join('') || empty('—')}</div>`; };
+    const r = L('reglas', 'rules');
+    return `<div class="note" style="margin-bottom:14px">${L('Las reglas de detección crean los tickets y cierran solas los de L1 tras 24 h sin novedades y los servicios que se recuperan. Lo grave va a <b class="hl">L3, una persona</b>. Solo una persona decide si algo es una brecha.', 'Detection rules create the tickets. They close L1 tickets after 24 quiet hours, and services that recover. Serious ones go to <b class="hl">L3, a person</b>. Only a person decides that something is a breach.')}</div>
+      <div class="kan">${col('L1', 'L1 · Triage', 's-b', r, 'ia')}${col('L2', L('L2 · Investigación', 'L2 · Investigation'), 's-m', r, 'ia')}${col('L3', L('L3 · Respuesta', 'L3 · Response'), 's-c', L('Humano', 'Human'), 'hum')}${col('closed', L('Cerrado', 'Closed'), '')}</div>`; },
+  guia: () => {
+    const step = (n, t, s) => `<div class="step"><div class="num">${n}</div><div><div class="t">${t}</div><div class="s">${s}</div></div></div>`;
+    return `<div class="card" style="margin-bottom:14px"><h3>${L('Cómo empezar en 4 pasos', 'Start in 4 steps')}</h3>
+      ${step(1, L('Añade un agente', 'Add an agent'), L('En <b class="hl">Agentes</b>, da un nombre a tu servidor. Recibes un archivo de configuración con su clave.', 'In <b class="hl">Agents</b>, name your server. You get a configuration file with its key.'))}
+      ${step(2, L('Ponlo en tu servidor', 'Put it on your server'), L('Copia <span class="mono">ontagio_agent.py</span> y <span class="mono">agent.json</span>. Solo necesita Python 3.', 'Copy <span class="mono">ontagio_agent.py</span> and <span class="mono">agent.json</span>. It only needs Python 3.'))}
+      ${step(3, L('Mira qué se envía', 'See what is sent'), '<span class="mono">python3 ontagio_agent.py agent.json --show</span>')}${step(4, L('Arráncalo', 'Start it'), '<span class="mono">python3 ontagio_agent.py agent.json</span>')}</div>
+      <div class="card"><h3>${L('Conecta tu IA (MCP)', 'Connect your AI (MCP)')} <span class="pill2">${L('aún no disponible', 'not available yet')}</span></h3><p class="cap">${L('Tu IA podrá leer el estado y los casos, y preparar borradores. Las decisiones seguirán siendo tuyas.', 'Your AI will be able to read the state and the cases, and prepare drafts. The decisions stay yours.')}</p></div>`; },
+  ajustes: () => `<div class="grid g2"><form class="card" id="settings"><h3>${L('Cuenta', 'Account')}</h3><div class="field"><label for="fOrg">${L('Empresa', 'Company')}</label><input id="fOrg" value="${esc(S.org.name)}" maxlength="100" required></div>
+      <div class="field"><label>Email</label><div class="mono">${esc(S.user.email)}</div></div><div class="field"><label for="fDpo">${L('Contacto DPO (para la AEPD)', 'DPO contact (for the AEPD)')}</label><input id="fDpo" value="${esc(S.org.dpo)}" maxlength="200" placeholder="dpo@…"></div><button class="btn sm">${L('Guardar', 'Save')}</button></form>
+    <div class="card"><h3>${L('Seguridad y datos', 'Security and data')}</h3>${frow(L('Sesión', 'Session'), L('12 horas', '12 hours'))}${frow(L('Segundo factor (2FA)', 'Two-step sign-in'), `<span class="warn">${L('aún no disponible', 'not available yet')}</span>`)}${frow(L('Eventos guardados', 'Events kept'), L('30 días', '30 days'))}${frow(L('Tickets, casos y registro', 'Tickets, cases and log'), L('sin borrado automático', 'no automatic deletion'))}</div></div>
+    <div class="card scroll" style="margin-top:14px"><h3>${L('Registro de actividad', 'Activity log')}</h3><table><tbody>${S.audit.map(a => `<tr><td class="faint">${date(a.ts)}</td><td>${a.actor === 'rules' ? L('reglas', 'rules') : esc(a.actor)}</td><td class="mono">${esc(a.action)}</td><td class="mono">${esc(a.target)}</td></tr>`).join('')}</tbody></table></div>`,
+  planes: () => { const p = (n, e, l, hot) => `<div class="price ${hot ? 'hot' : ''}"><div class="pn">${n}</div><div class="pp">€${e}<small>${L('/mes', '/month')}</small></div><ul>${l.map(x => `<li>${x}</li>`).join('')}</ul></div>`;
+    return `<div class="note amber" style="margin-bottom:14px">${L('Precios y contenido previstos. Aún no se puede contratar.', 'Planned prices and content. Sign-up is not open yet.')}</div><div class="grid g3">
+      ${p('Básico', 5, [L('Monitorización y alertas', 'Monitoring and alerts'), L('Panel y mapa', 'Board and map'), L('Sin responsabilidad legal', 'No legal responsibility')])}
+      ${p('AEPD', 149, [L('Todo lo del Básico', 'Everything in Básico'), L('Casos con reloj de 72 h', 'Cases with the 72 h clock'), L('Borrador para la AEPD', 'Draft for the AEPD')], true)}
+      ${p('DORA', 390, [L('Todo lo del AEPD', 'Everything in AEPD'), L('Plazos DORA', 'DORA deadlines'), L('Para entidades financieras', 'For financial entities')])}</div>`; },
+};
+
+// --- dialogs
+const dlg = $('#dlg');
+function dialog(title, html) { dlg.innerHTML = `<div class="exphead"><b>${title}</b><button class="btn ghost sm" data-act="close" style="margin-left:auto" aria-label="${L('Cerrar', 'Close')}">×</button></div>${html}`; if (!dlg.open) dlg.showModal(); }
+function ticketDialog(n) {
+  const t = S.tickets.find(x => x.number === n); if (!t) return;
+  const b = (a, l, ghost = 'ghost') => `<button class="btn ${ghost} sm" data-tact="${a}" data-n="${n}">${l}</button>`;
+  const local = new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 16);
+  dialog(`Ticket #${n} · ${w(RULE, t.rule)}`, findings(t) + frow(L('Nivel', 'Level'), t.stage === 'closed' ? `${L('cerrado por', 'closed by')} ${t.closed_by === 'rules' ? L('reglas', 'rules') : esc(t.closed_by)} · ${date(t.closed_at)}` : t.stage) +
+    (t.incident ? `<button class="btn sm" data-case="${t.incident}" style="margin-top:10px">${L('Ver caso', 'See case')} #${t.incident}</button>` : '') +
+    (t.stage === 'closed' ? '' : `<div class="row" style="margin-top:14px">${b('resolved', L('Cerrar: resuelto', 'Close: resolved'))}${b('false_positive', L('Cerrar: falso positivo', 'Close: false positive'))}${t.stage !== 'L3' ? b('escalate', L('Subir a L3', 'Move to L3')) : ''}${t.verdict ? '' : b('risk', L('Marcar como riesgo', 'Mark as risk'))}</div>
+    ${t.incident ? '' : `<div class="note amber" style="margin-top:14px"><b>${L('¿Hay datos personales afectados?', 'Are personal data affected?')}</b><p style="margin:6px 0">${L('Abre un caso de brecha. El plazo de 72 h cuenta desde el momento en que tu empresa lo supo.', 'Open a breach case. The 72 h count from the moment your company knew about it.')}</p>
+      <div class="field"><label for="aware">${L('¿Cuándo lo supisteis? (hora de este equipo)', 'When did you know? (time on this computer)')}</label><input type="datetime-local" id="aware" value="${local}" max="${local}"></div>${b('breach', L('Abrir caso de brecha', 'Open breach case'), '')}</div>`}`));
+}
+function caseDialog(n) {
+  const c = S.incidents.find(x => x.number === n); if (!c) return;
+  const live = ['open', 'approved'].includes(c.status), long = ['nature', 'consequences', 'measures'];
+  dialog(`${L('Caso', 'Case')} #${n} · ${L('borrador art. 33 RGPD', 'GDPR Art. 33 draft')}`, `<div class="row" style="margin-bottom:10px">${pill(CASE, c.status)}${live ? `<span class="cd">${clockEl(c)}</span>` : ''}</div>
+    ${frow(L('Hora de conocimiento', 'Time of awareness'), date(c.aware_at))}${c.approved_at ? frow(L('Aprobado', 'Approved'), `${esc(c.approved_by)} · ${date(c.approved_at)}`) : ''}${c.notified_at ? frow(L('Notificado', 'Notified'), date(c.notified_at)) : ''}${c.dismiss_reason ? frow(L('Motivo para no notificar', 'Reason not to notify'), esc(c.dismiss_reason)) : ''}
+    ${c.missing.length ? `<div class="frow"><span>${L('Pendiente', 'Pending')}</span><span class="pend" style="text-align:right">${c.missing.map(k => w(FIELD, k)).join(', ')}</span></div>` : ''}
+    <form id="caseForm" data-n="${n}" style="margin-top:12px">${Object.keys(c.fields).map(k => `<div class="field"><label for="f_${k}">${w(FIELD, k)}</label>${long.includes(k) ? `<textarea id="f_${k}" maxlength="4000" ${live ? '' : 'readonly'}>${esc(c.fields[k])}</textarea>` : `<input id="f_${k}" maxlength="4000" value="${esc(c.fields[k])}" ${live ? '' : 'readonly'}>`}</div>`).join('')}
+    <div class="row">${live ? `<button class="btn sm">${L('Guardar borrador', 'Save draft')}</button>` : ''}<button type="button" class="btn ghost sm" data-cact="pdf" data-n="${n}">⤓ PDF</button>
+      ${c.status === 'open' ? `<button type="button" class="btn ghost sm" data-cact="approve" data-n="${n}">${L('Aprobar', 'Approve')}</button>` : ''}${c.status === 'approved' ? `<button type="button" class="btn ghost sm" data-cact="notified" data-n="${n}">${L('Ya lo he notificado a la AEPD', 'I have notified the AEPD')}</button>` : ''}</div></form>
+    ${live ? `<p class="cap" style="margin-top:12px">${L('Ontagio no envía nada: la notificación la presentas tú en la sede electrónica de la AEPD. Puedes notificar con datos pendientes y completarlos después (art. 33.4).', 'Ontagio sends nothing: you file the notification yourself at the AEPD online office. You may notify with pending data and complete it later (Art. 33(4)).')}</p>
+      <details><summary class="muted">${L('No hay que notificar', 'It does not have to be notified')}</summary><div class="field" style="margin-top:8px"><label for="reason">${L('Motivo (queda documentado, art. 33.5)', 'Reason (it is documented, Art. 33(5))')}</label><textarea id="reason"></textarea></div><button class="btn ghost sm" data-cact="dismiss" data-n="${n}">${L('Cerrar sin notificar', 'Close without notifying')}</button></details>` : ''}`);
+}
+function agentDialog() {
+  dialog(L('Añadir agente', 'Add agent'), `<form id="agentForm"><div class="field"><label for="aName">${L('Nombre del servidor', 'Server name')}</label><input id="aName" required maxlength="60" placeholder="lab-01"></div>
+    <div class="field"><label for="aPlat">${L('Plataforma', 'Platform')}</label><input id="aPlat" required maxlength="60" placeholder="Ximeron Lab"></div>
+    <div class="field"><label for="aKind">${L('Qué vigila', 'What it watches')}</label><select id="aKind"><option value="lab">Ximeron Lab + SSH</option><option value="asterisk">Asterisk + SSH</option><option value="ssh">SSH</option></select></div><button class="btn">${L('Crear', 'Create')}</button></form>`);
+}
+function agentConfig(name, kind, token) {
+  const ssh = {journal: 'ssh.service', parser: 'ssh', service: 'ssh'};
+  return JSON.stringify({url: location.origin, token, name, every_seconds: 15,
+    logs: [...(kind === 'lab' ? [{journal: 'ximeron-lab.service', parser: 'lab', service: 'lab'}] : kind === 'asterisk' ? [{file: '/var/log/asterisk/messages.log', parser: 'asterisk', service: 'asterisk'}] : []), ssh],
+    services: kind === 'lab' ? [{name: 'lab', url: 'http://127.0.0.1:8080/healthz'}, {name: 'nginx', unit: 'nginx'}] : kind === 'asterisk' ? [{name: 'asterisk', unit: 'asterisk'}] : [],
+    disks: ['/'], location: null, destinations: []}, null, 2);
+}
+
+// --- files
+function download(name, text, type) { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([text], {type})); a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000); }
+// A cell that begins with = + - @ would run as a formula in a spreadsheet.
+const csv = rows => '\ufeff' + rows.map(r => r.map(c => `"${String(c).replace(/^[=+\-@\t]/, "'$&").replace(/"/g, '""')}"`).join(',')).join('\r\n');
+function rowsOf(el) {
+  const t = x => x.textContent.replace(/\s+/g, ' ').trim();
+  return [...$$('.stat', el).map(s => [t($('.l', s)), t($('.n', s))]), ...$$('.frow', el).map(f => [t(f.firstElementChild), t(f.lastElementChild)]), ...$$('.hbars>div', el).map(d => [d.title.split(': ')[0], d.title.split(': ')[1]]), ...$$('.tnode', el).map(n => [t(n), ''])];
+}
+function pdf(name, title, blocks) {
+  const d = new window.jspdf.jsPDF(); let y = 20;
+  const line = (text, size, bold) => { d.setFont('helvetica', bold ? 'bold' : 'normal'); d.setFontSize(size); for (const l of d.splitTextToSize(String(text).replace(/[●▸▾·−]/g, m => m === '−' ? '-' : m === '·' ? '·' : ''), 180)) { if (y > 280) { d.addPage(); y = 20; } d.text(l, 15, y); y += size * .5; } };
+  if (S.demo) line(L('DEMO: datos inventados', 'DEMO: invented data'), 12, true);
+  line(title, 15, true); y += 2; line(`${S.org.name} · ${new Date().toLocaleString(loc())}`, 9); y += 4;
+  for (const [h, t] of blocks) { line(h, 10, true); if (t) line(t, 10); y += 3; }
+  d.save(name);
+}
+function casePdf(c) {
+  const pend = L('PENDIENTE', 'PENDING');
+  pdf(`ontagio-${L('caso', 'case')}-${c.number}.pdf`, L(`Borrador de notificación a la AEPD (art. 33 RGPD) · caso #${c.number}`, `Draft notification to the AEPD (GDPR Art. 33) · case #${c.number}`), [
+    [L('Estado', 'State'), c.approved_at ? L(`Aprobado por ${c.approved_by}, ${date(c.approved_at)}`, `Approved by ${c.approved_by}, ${date(c.approved_at)}`) : L('BORRADOR SIN APROBAR', 'DRAFT, NOT APPROVED')],
+    [L('Responsable', 'Controller'), S.org.name], [L('Contacto DPO', 'DPO contact'), S.org.dpo || pend], [L('Hora de conocimiento', 'Time of awareness'), date(c.aware_at)], [L('Fin del plazo de 72 h', 'End of the 72 h'), date(c.deadline)],
+    ...Object.keys(c.fields).map(k => [L(...FIELD[k]), c.fields[k] || pend])]);
+}
+
+// --- events
+const after = (p, msg) => p.then(async () => { if (msg) toast(msg); await refresh(true); }).catch(fail);
+document.addEventListener('click', e => {
+  const q = s => e.target.closest(s); let b;
+  const menu = $('#addmenu'); if (menu && !q('[data-act=add]')) { menu.classList.remove('open'); $('[data-act=add]')?.setAttribute('aria-expanded', 'false'); }
+  if (b = q('[data-sec]')) go(b.dataset.sec);
+  else if (b = q('[data-l]')) { lang = b.dataset.l; localStorage.setItem('ontagio-lang', lang); if (S) { shell(); render(true); } else showLogin(); }
+  else if (q('#burger')) $('#side').classList.toggle('open');
+  else if (q('#logout')) api('logout', {}).then(showLogin).catch(fail);
+  else if (b = q('[data-view]')) { mapView = b.dataset.view; renderPanel(); }
+  else if (b = q('[data-zoom]')) scene?.zoom(+b.dataset.zoom);
+  else if (b = q('[data-node]')) { const id = b.dataset.node; openNodes.has(id) ? openNodes.delete(id) : openNodes.add(id); renderPanel(); $(`[data-node="${id}"]`)?.focus(); }
+  else if (b = q('[data-ex]')) { const i = b.closest('.grid-stack-item'); download(`ontagio-${i.dataset.w}.csv`, csv(rowsOf($('.wbody', i))), 'text/csv'); }
+  else if (b = q('[data-mx]')) { b.closest('.widget').classList.toggle('max'); }
+  else if (b = q('[data-rm]')) { const i = b.closest('.grid-stack-item'); hidden.push(i.dataset.w); removeWidget(i); save(); renderPanel(true); }
+  else if (b = q('[data-add]')) { const k = b.dataset.add; hidden = hidden.filter(x => x !== k); const [, , ww, h] = WIDGETS[k].at; addWidget(k, [undefined, undefined, ww, h]); save(); renderPanel(true); }
+  else if (b = q('[data-preset]')) { applyLayout(PRESETS[b.dataset.preset]); save(); renderPanel(true); }
+  else if (b = q('[data-case]')) caseDialog(+b.dataset.case);
+  else if (b = q('[data-ticket]')) ticketDialog(+b.dataset.ticket);
+  else if (b = q('[data-tact]')) {
+    const body = {action: b.dataset.tact}, n = b.dataset.n;
+    if (body.action === 'breach') { const v = $('#aware').value; if (!v) return fail(Error('bad_aware_at')); body.aware_at = new Date(v).getTime() / 1000; }
+    api('tickets/' + n, body).then(async r => { dlg.close(); await refresh(true); if (r.incident) { go('incidentes'); caseDialog(r.incident); } else toast(L('Hecho', 'Done')); }).catch(fail);
+  } else if (b = q('[data-cact]')) {
+    const n = +b.dataset.n, a = b.dataset.cact, c = S.incidents.find(x => x.number === n);
+    const dirty = $('#caseForm') && Object.keys(c.fields).some(k => $('#f_' + k).value.trim() !== c.fields[k]);
+    if (dirty && a !== 'dismiss') return toast(L('Guarda primero los cambios', 'Save your changes first'));
+    if (a === 'pdf') return casePdf(c);
+    api('incidents/' + n, {action: a, reason: $('#reason')?.value}).then(async () => { await refresh(true); caseDialog(n); toast(L('Hecho', 'Done')); }).catch(fail);
+  } else if (b = q('[data-revoke]')) {
+    const a = S.agents.find(x => x.id === +b.dataset.revoke);
+    dialog(L('Quitar agente', 'Remove agent'), `<p>${L('La clave de', 'The key of')} <b>${esc(a.name)}</b> ${L('dejará de valer ahora. Sus tickets y casos se conservan.', 'stops working now. Its tickets and cases are kept.')}</p><button class="btn sm" data-revokeyes="${a.id}">${L('Quitar', 'Remove')}</button>`);
+  } else if (b = q('[data-revokeyes]')) { dlg.close(); after(api(`agents/${b.dataset.revokeyes}/revoke`, {}), L('Agente quitado', 'Agent removed')); }
+  else if (b = q('[data-act]')) ({
+    add: () => { const o = menu.classList.toggle('open'); b.setAttribute('aria-expanded', o); }, close: () => dlg.close(), newagent: agentDialog,
+    mode: () => { grid.float(!grid.getFloat()); save(); renderPanel(true); },
+    pdf: () => pdf('ontagio-panel.pdf', L('Ontagio · resumen del panel', 'Ontagio · board summary'), $$('.grid-stack-item').filter(i => i.dataset.w !== 'map').map(i => [L(...WIDGETS[i.dataset.w].title), rowsOf($('.wbody', i)).map(r => r.filter(Boolean).join(': ')).join('\n')])),
+    savecfg: () => download('agent.json', $('#cfg').textContent, 'application/json'),
+  })[b.dataset.act]?.();
+});
+document.addEventListener('submit', e => {
+  e.preventDefault(); const f = e.target;
+  if (f.id === 'loginForm') { const b = $('button', f); b.disabled = true; api('login', {email: $('#email').value, password: $('#password').value}).then(start).catch(fail).finally(() => { b.disabled = false; }); }
+  if (f.id === 'settings') after(api('settings', {org: $('#fOrg').value, dpo: $('#fDpo').value}), L('Guardado', 'Saved'));
+  if (f.id === 'caseForm') { const n = +f.dataset.n, c = S.incidents.find(x => x.number === n); api('incidents/' + n, {action: 'save', fields: Object.fromEntries(Object.keys(c.fields).map(k => [k, $('#f_' + k).value]))}).then(async () => { await refresh(true); caseDialog(n); toast(L('Guardado', 'Saved')); }).catch(fail); }
+  if (f.id === 'agentForm') { const name = $('#aName').value.trim(), kind = $('#aKind').value; api('agents', {name, platform: $('#aPlat').value}).then(async r => { await refresh(true);
+    dialog(L('Agente creado', 'Agent created'), `<div class="note amber">${L('Guarda este archivo ahora: la clave no se vuelve a mostrar.', 'Save this file now: the key is not shown again.')}</div><pre class="code" id="cfg" style="margin:12px 0">${esc(agentConfig(name, kind, r.token))}</pre>
+      <div class="row"><button class="btn sm" data-act="savecfg">⤓ agent.json</button><a class="btn ghost sm" style="text-decoration:none" href="/agent/ontagio_agent.py">⤓ ontagio_agent.py</a></div><p class="cap" style="margin-top:12px">${L('En tu servidor', 'On your server')}: <span class="mono">chmod 600 agent.json; python3 ontagio_agent.py agent.json</span></p>`); }).catch(fail); }
+});
+document.addEventListener('keydown', e => { if (e.key === 'Escape') $('.widget.max')?.classList.remove('max'); });
+
+// --- refresh
+let renderedPage = '';
+function render(full) {
+  $('#sec-panel').classList.toggle('on', sec === 'panel'); $('#content').hidden = sec === 'panel';
+  $('#footOrg').textContent = S.org.name; $('#ava').textContent = S.org.name.slice(0, 1).toUpperCase(); $('#footPlan').textContent = S.user.email; $('#demo').hidden = !S.demo;
+  const st = $('#status'), silent = S.agents.filter(a => a.status === 'silent').length, l3 = S.tickets.filter(t => t.stage === 'L3').length, bad = silent || l3;
+  st.className = 'pill2 ' + (!S.agents.length ? '' : bad ? 'badge-warn' : 'badge-ok');
+  st.textContent = '● ' + (!S.agents.length ? L('Sin agentes', 'No agents') : l3 ? L(`${l3} para revisar`, `${l3} to review`) : silent ? L(`${silent} sin señal`, `${silent} silent`) : L('Operativo', 'Operational'));
+  if (sec === 'panel') return renderPanel(full);
+  scene?.run(false);
+  const c = $('#content');
+  if (!full && c.contains(document.activeElement) && document.activeElement.matches('input,textarea')) return;      // somebody is typing
+  const html = `<section class="sec on">${PAGES[sec]()}</section>`;
+  if (html !== renderedPage || full) { c.innerHTML = html; renderedPage = html; }
+}
+async function refresh(full) { S = await api('state'); offset = S.now - Date.now() / 1000; render(full); }
+function poll() { clearTimeout(timer); timer = setTimeout(async () => { try { if (!document.hidden) await refresh(); } catch (e) { if (e.message === 'signed_out') return; const st = $('#status'); st.className = 'pill2 badge-warn'; st.textContent = '● ' + L('Sin conexión', 'No connection'); } if (S) poll(); }, 5000); }
+setInterval(() => { if (S) $$('[data-deadline]').forEach(el => { el.textContent = clock(+el.dataset.deadline); }); }, 1000);
+function showLogin() {
+  S = null; clearTimeout(timer); scene?.run(false); if (dlg.open) dlg.close();
+  if (grid) { grid.destroy(true); grid = scene = null; layoutReady = false; const d = document.createElement('div'); d.className = 'grid-stack'; $('.gsbox').replaceChildren(d); }
+  $('#app').hidden = true; const l = $('#login'); l.hidden = false; document.documentElement.lang = lang;
+  l.innerHTML = `<form class="card" id="loginForm"><div class="row" style="justify-content:space-between"><div class="logo" style="padding:0"><span class="m">O</span>Ontagio</div><div class="seg langseg">${['es', 'en'].map(x => `<button type="button" data-l="${x}" class="${x === lang ? 'on' : ''}">${x.toUpperCase()}</button>`).join('')}</div></div>
+    <p class="cap" style="margin:14px 0">${L('Seguridad y cumplimiento para productos con IA', 'Security and compliance for products with AI')}</p><div class="field"><label for="email">Email</label><input id="email" type="email" autocomplete="username" required></div>
+    <div class="field"><label for="password">${L('Contraseña', 'Password')}</label><input id="password" type="password" autocomplete="current-password" required></div><button class="btn" style="width:100%;justify-content:center">${L('Entrar', 'Sign in')}</button></form>`;
+}
+async function start() { S = await api('state'); offset = S.now - Date.now() / 1000; $('#login').hidden = true; $('#login').innerHTML = ''; $('#app').hidden = false; shell(); render(true); poll(); }
+start().catch(e => { if (e.message !== 'signed_out') { showLogin(); fail(e); } });
