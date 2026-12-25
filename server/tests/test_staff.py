@@ -725,6 +725,21 @@ async def test_without_the_right_there_is_no_wait(w):
         assert (await w.post(op, "companies/1/tickets/1", action="escalate"))[0] == 200
 
 
+async def test_three_busy_companies_hold_up_a_fourth_only_shortly(w):
+    op = await w.at_work(OP)
+    third, fourth = [r[0] for r in w.con.execute("INSERT INTO orgs(slug,name) VALUES('three','Three'),('four','Four') RETURNING id").fetchall()]
+    for n in (third, fourth):
+        w.con.execute("INSERT INTO tickets(org_id,number,rule,dedupe,severity,stage,count,first_ts,last_ts,data) VALUES(%s,1,'r','d','low','L1',1,now(),now(),'{}')", (n,))
+    async with w.db.door() as con:
+        for org in (1, 2, third):
+            await lock_org(con, org)
+        jobs = [asyncio.create_task(w.post(op, f"companies/{org}/tickets/1", action="comment", text="x")) for org in (1, 2, third)]
+        await asyncio.sleep(.3)
+        began = time.monotonic()
+        assert (await w.post(op, f"companies/{fourth}/tickets/1", action="comment", text="x"))[0] == 200 and time.monotonic() - began < 4
+        assert [(await j)[0] for j in jobs] == [503] * 3
+
+
 @pytest.mark.parametrize("part", ["company", "people"])
 async def test_the_access_ends_while_a_page_is_read(w, monkeypatch, part):
     """Not a 500, no half page, and no line in the log about an opening that did not happen."""
