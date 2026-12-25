@@ -22,3 +22,17 @@ Each line: what was decided, why, and how to change it. The owner asked for the 
 
 Known limit: for a customer without the app, the password reset and the approval both go to the same mailbox. Whoever controls
 the mailbox controls the account. The authenticator app closes this.
+
+## S8: WireGuard (templates only)
+
+| # | Decision | Why | To change it |
+|---|---|---|---|
+| 8.1 | The tunnel is optional and only templates exist; none has been run | HTTPS and the agent token already protect the path; this laptop's network must not change | `deploy/wireguard/README.md` |
+| 8.2 | Ingest through the tunnel has its own port (8443); the console stays on public 443 | A firewall cannot separate `/ingest` from the console on the same port | `firewall.nft.example` and the proxy |
+| 8.3 | Private keys are made and stay on their own machine; `render.py` reads only the key files that side needs, and makes none | One stolen machine must not reveal the others' keys | `render.py` |
+| 8.4 | The server's own tunnel address has the network mask (/24); every AllowedIPs is /32 | A new client can be loaded without a new route or breaking other tunnels | `server_conf()` |
+| 8.5 | Clients are kept apart twice: AllowedIPs on the client, and a drop rule on the server | A client can change its own file, and Docker turns forwarding on | `firewall.nft.example` |
+| 8.6 | Key renewal is by hand. **The automatic renewal in the design is not built** | One address can belong to only one key, so an overlap needs a second address | README, "Renew" |
+| 8.7 | IPv4 only inside the tunnel | Simpler to check; the public endpoint may be IPv6 | `check_address()` |
+
+Known limits: while a tunnel is changed the agent keeps only its newest 5000 events. Renewing the server's own key has no overlap.

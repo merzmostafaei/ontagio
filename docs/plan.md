@@ -29,8 +29,8 @@ from here on the tags are `s01-postgresql`, `s02-deletion`, ...
 | S4 | Telegram and e-mail alerts | the message has only ticket ID, severity, generic title, time left; no IP, name, host or log text can appear; fake receivers only; repeated and failed sends limited | waits for S2 |
 | S5 | AI triage (Claude API) | off by default; only listed fields leave; cap stops spending before the call; every error falls back to rules; no path from AI to breach, approval or L3 closing; prompt injection in fields changes nothing; fake API only | waits for S2 |
 | S6 | MCP server, read-only | no token = 401; one company only; no write tool exists; every call logged; tokens hashed, revocable | waits for S2 |
-| S7 | Wazuh intake adapter | sample alerts become the right events; unknown and broken alerts are counted, not sent; no raw text leaves; Docker files checked by `docker compose config`, not run | ready |
-| S8 | WireGuard templates and docs | templates parse; no real key in them; nothing on this laptop's network changes | ready |
+| S7 | Wazuh intake adapter | sample alerts become the right events; unknown and broken alerts are counted, not sent; no raw text leaves; Docker files checked by `docker compose config`, not run | in work |
+| S8 | WireGuard templates and docs | templates parse; no real key in them; nothing on this laptop's network changes | done, `s08-wireguard`. Never run on a real machine. S12 must add the proxy listener for it |
 | S9 | Response console, dry-run | no code path runs a command; approval by a second step; every request, approval and refusal logged | waits for S4-S6 |
 | S10 | Staff app: roles, least privilege | separate app and cookie; each role sees only what it may; access tests between companies; customers refused, staff refused in the customer console | waits for S2 |
 | S11 | Payments, mock provider | prices in the settings; signed test webhooks, replay refused; plan changes only from a verified event; no real provider call | waits for S10 |
