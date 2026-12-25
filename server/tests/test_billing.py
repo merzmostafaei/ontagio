@@ -1,14 +1,16 @@
 """Plans and payment with the mock provider: who may, what counts, and every way to cheat that we could think of."""
 import asyncio
+import collections
 import copy
 import itertools
 import json
 import logging
+import random
 import re
 import socket
 import subprocess
 import time
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import psycopg
@@ -80,7 +82,7 @@ class Shop(World):
         return [r[0] for r in self.con.execute("SELECT action FROM audit WHERE action LIKE 'billing.%' ORDER BY id")]
 
     def everything(self):
-        return [self.con.execute(f"SELECT * FROM {t} ORDER BY 1").fetchall() for t in ("orgs", "billing_checkouts", "billing_events", "billing_accounts", "audit")]
+        return [self.con.execute(f"SELECT * FROM {t} ORDER BY 1").fetchall() for t in ("orgs", "billing_checkouts", "billing_events", "billing_cancellations", "billing_accounts", "audit")]
 
     async def view(self, c):
         return (await (await c.get("/api/state")).json())["billing"]
@@ -405,6 +407,176 @@ async def test_a_second_payment_that_shows_late_is_written_down(w):
     assert w.con.execute("SELECT target,details->>'reason' FROM audit WHERE action='billing.message_refused'").fetchall() == [("checkout:2", "second_payment")]
 
 
+async def test_a_cancellation_survives_late_messages_of_another_checkout(w):
+    c = await w.person()
+    a, b = await w.buy(c), await w.buy(c, "dora")
+    await w.hook(w.event(b, ago=10))
+    await w.post(c, "billing/cancel", password=PW)
+    await w.hook(w.event(a, ago=30))                                            # A was paid first: now it is the current one, and nobody cancelled it
+    assert w.account() == ("aepd", "active", False)
+    await w.hook(w.event(a, "subscription.ended", ago=20))
+    assert w.account() == ("dora", "active", True)
+    w.con.execute("UPDATE billing_accounts SET period_end=now()-interval '1 minute'")
+    await billing.tick(w.ctx)
+    assert w.account() == ("basico", "cancelled", True) and w.con.execute("SELECT count(*) FROM billing_events WHERE type='payment.succeeded'").fetchone()[0] == 2
+
+
+async def test_the_history_shows_what_counts_today(w):
+    c = await w.person()
+    a, b = await w.buy(c), await w.buy(c, "dora")
+    await w.hook(w.event(a, ago=30))
+    await w.hook(w.event(b, ago=10))
+
+    async def shown():
+        return [(h["type"], h["plan"], h["result"]) for h in (await w.view(c))["history"] if h["type"] != "checkout"]
+    assert await shown() == [("payment.succeeded", "dora", "second_payment"), ("payment.succeeded", "aepd", "applied")]
+    await w.hook(w.event(a, "subscription.ended", ago=20))
+    assert w.account() == ("dora", "active", False)
+    assert await shown() == [("payment.succeeded", "dora", "applied"), ("subscription.ended", "aepd", "applied"), ("payment.succeeded", "aepd", "applied")]
+    lines = w.con.execute("SELECT action,target FROM audit WHERE action IN ('billing.paid','billing.message_refused') ORDER BY id").fetchall()
+    assert lines == [("billing.paid", "checkout:1"), ("billing.message_refused", "checkout:2"), ("billing.paid", "checkout:2")]
+
+
+@pytest.mark.parametrize("order", [(0, 1), (1, 0)])
+async def test_a_plan_set_by_hand_ends_with_any_payment(w, order):
+    ref = await w.buy(await w.person())
+    w.con.execute("UPDATE orgs SET plan='dora' WHERE id=%s", (w.one,))
+    two = [w.event(ref, "subscription.ended", ago=20), w.event(ref, ago=10)]    # the payment is newer than the end
+    for i in order:
+        await w.hook(two[i])
+    assert w.account() == ("basico", "cancelled", False)
+
+
+async def test_one_broken_company_does_not_stop_the_others(w, monkeypatch, caplog):
+    a, b = await w.person(), await w.person("b@two.test")
+    refs = [await w.buy(a), await w.buy(b)]
+    await w.choose(a, refs[0])
+    await w.choose(b, refs[1])
+    w.con.execute("UPDATE billing_accounts SET period_end=now()-interval '1 minute'")
+    real = billing.apply
+
+    async def broken(con, e):
+        if e["org"] == min(w.one, w.two):
+            raise RuntimeError("something about " + e["ref"])
+        return await real(con, e)
+    monkeypatch.setattr(billing, "apply", broken)
+    await billing.tick(w.ctx)
+    assert dict(w.con.execute("SELECT org_id,period_end>now() FROM billing_accounts")) == {w.one: False, w.two: True}
+    ours = "\n".join(r.getMessage() + str(r.exc_info) for r in caplog.records if r.name == "ontagio")
+    assert "could not be closed: RuntimeError" in ours and refs[0] not in ours
+
+
+async def test_the_pretend_page_has_a_limit_of_messages(w, monkeypatch):
+    monkeypatch.setattr(billing, "MESSAGES", 4)
+    c = await w.person()
+    ref = await w.buy(c)
+    for n, kind in enumerate(("paid", "failed", "failed", "failed")):
+        assert (await w.choose(c, ref, kind, n))[0] == 200
+    for kind in ("failed", "paid"):
+        assert await w.choose(c, ref, kind, 4) == (400, {"error": "checkout_closed"})
+    assert await w.choose(c, ref, "failed", 3) == (200, {"result": "repeated"})
+    assert len(w.results()) == 4
+
+
+def model(events, newest):
+    """What should be, worked out in another way than settle(): from the stretches of time in which one checkout runs.
+    events: (at, rank, id, checkout, period). Returns (running checkout, state, period, {id: result})."""
+    line = sorted(events)
+    end = {c: min([i for i, e in enumerate(line) if e[3] == c and e[1] == 2], default=10**9) for c in {e[3] for e in line}}
+    stretches, at = [], -1
+    while True:
+        begin = next((i for i, e in enumerate(line) if i > at and e[1] == 1 and i < end[e[3]]), None)
+        if begin is None:
+            break
+        owner = line[begin][3]
+        at = end[owner]
+        stretches.append((begin, at, owner))
+    said = {}
+    for i, (_, rank, name, c, _) in enumerate(line):
+        owner = next((o for a, b, o in stretches if a <= i <= b), None)
+        said[name] = "ended" if i > end[c] else "applied" if owner == c or owner is None and (rank == 1 or c == newest) else "second_payment" if rank == 1 else "not_current"
+    if stretches and stretches[-1][1] == 10**9:
+        owner = stretches[-1][2]
+        mine = [e for e in line[stretches[-1][0]:] if e[3] == owner]
+        return owner, ("past_due", "active")[mine[-1][1]], [e[4] for e in mine if e[1] == 1][-1], said
+    known = [e for e in line if e[3] == newest]
+    state = "waiting" if not known else "cancelled" if end[newest] < 10**9 or newest in {o for _, _, o in stretches} else "none"
+    return None, state, None, said
+
+
+def test_settle_and_the_model_agree():
+    """Many more stories than the database could play in a test."""
+    rnd, start = random.Random(12), datetime(2027, 1, 1, tzinfo=timezone.utc)
+    for _ in range(5000):
+        newest = rnd.randint(1, 3)
+        line = [(start + timedelta(seconds=rnd.randrange(8)), rnd.choice((0, 0, 1, 1, 1, 2)), f"evt_{i}", rnd.randint(1, newest), i) for i in range(rnd.randrange(12))]
+        events = [{"at": at, "type": billing.TYPES[rank], "event": name, "checkout_id": c, "period_end": period} for at, rank, name, c, period in line]
+        rnd.shuffle(events)
+        got, said = billing.settle(events, newest)
+        running, state, period, expected = model(line, newest)
+        assert (got["state"], got["checkout_id"], got["period_end"], said) == (state, running or newest, period, expected), line
+        assert got["plan_of"] == (running or (0 if any(e[1] == 1 for e in line) else None)), line
+
+
+async def test_random_stories(w):
+    """After every single message, in every order: state, plan, period, cancellation and the history shown are those of the model."""
+    rnd, base, company = random.Random(11), datetime.now(timezone.utc).replace(microsecond=0) - timedelta(hours=1), 0
+    seen = collections.Counter()
+
+    async def play(steps, checkouts):
+        nonlocal company
+        company += 1
+        u = await add_user(w.db, f"Story {company}", f"r{company}@story.test", "R", PW)
+        org = u["org_id"]
+        w.con.execute("UPDATE orgs SET plan='dora' WHERE id=%s", (org,))        # by hand
+        ids = [w.con.execute("INSERT INTO billing_checkouts(org_id,user_id,ref,plan,amount,currency,expires) VALUES(%s,%s,%s,%s,%s,'EUR',now()+interval '1 hour') RETURNING id",
+                             (org, u["id"], f"chk_{company}_{i}", billing.LEVEL[i], 1000 + i)).fetchone()[0] for i in range(checkouts)]
+        w.con.execute("INSERT INTO billing_accounts(org_id,state,checkout_id) VALUES(%s,'waiting',%s)", (org, ids[-1]))
+        arrived, cancelled, wrong = [], set(), []
+        for number, (kind, i, second) in steps:
+            at, name = base + timedelta(seconds=second), f"evt_{company}_{number}"
+            running = model(arrived, ids[-1])[0]
+            if kind == "cancel":
+                try:
+                    await w.shop.cancel(u, {"password": PW}, "")
+                    assert running and running not in cancelled
+                    cancelled.add(running)
+                except billing.Refused:
+                    assert not running or running in cancelled
+            else:
+                kind, bad = ("payment.succeeded", 1) if kind == "wrong" else (kind, 0)
+                period = at + timedelta(days=number + 1) if kind == "payment.succeeded" else None
+                async with w.db.door() as con:
+                    await billing.apply(con, {"event": name, "type": kind, "at": at, "ref": f"chk_{company}_{i}", "org": org, "plan": billing.LEVEL[i], "amount": 1000 + i + bad, "currency": "EUR", "period_end": period})
+                shown = (kind, at, billing.LEVEL[i], 1000 + i + bad)
+                if bad:
+                    wrong.append((*shown, "mismatch"))
+                else:
+                    arrived.append((at, billing.TYPES.index(kind), name, ids[i], period))
+            running, state, period, said = model(arrived, ids[-1])
+            current = running or ids[-1]
+            plan = billing.LEVEL[ids.index(running)] if running else "basico" if any(e[1] == 1 for e in arrived) else "dora"
+            assert w.con.execute("SELECT o.plan,a.state,a.checkout_id,a.period_end,a.cancel_at IS NOT NULL,a.cancel_by FROM orgs o JOIN billing_accounts a ON a.org_id=o.id WHERE o.id=%s", (org,)
+                                 ).fetchone() == (plan, state, current, period, current in cancelled, u["id"] if current in cancelled else None), steps
+            async with w.db.tenant(org) as con:
+                page = await billing.state(w.ctx, con, u)
+            history = [(h["type"], h["at"], h["plan"], h["amount"], h["result"].replace("old", "applied")) for h in page["history"] if h["type"] != "checkout"]
+            expected = [(billing.TYPES[e[1]], e[0], billing.LEVEL[ids.index(e[3])], 1000 + ids.index(e[3]), said[e[2]]) for e in arrived] + wrong
+            assert sorted(history) == sorted(expected) and page["account"]["state"] == state and page["plan"] == plan, steps
+            seen.update([state, *said.values()])
+            seen["cancelled while running"] += bool(running and current in cancelled)
+
+    kinds = ["payment.succeeded"] * 4 + ["payment.failed"] * 2 + ["subscription.ended"] * 2 + ["cancel", "wrong"]
+    for size, stories, orders in ((3, 7, None), (4, 1, None), (9, 7, 2)):
+        for _ in range(stories):
+            checkouts = rnd.randint(1, 3)
+            story = [(rnd.choice(kinds), rnd.randrange(checkouts), rnd.randrange(size)) for _ in range(size)]          # equal times happen
+            steps = list(enumerate(story))
+            for order in itertools.permutations(steps) if orders is None else [rnd.sample(steps, size) for _ in range(orders)]:
+                await play(order, checkouts)
+    assert all(seen[k] > 2 for k in ("none", "waiting", "active", "past_due", "cancelled", "applied", "ended", "second_payment", "not_current", "cancelled while running")), seen
+
+
 async def test_a_plan_that_was_never_paid_is_left_alone(w):
     """The demo company has the plan AEPD without a payment."""
     w.con.execute("UPDATE orgs SET plan='aepd' WHERE id=%s", (w.one,))
@@ -422,6 +594,7 @@ async def test_a_cancellation_just_before_the_end_of_the_month(w, monkeypatch):
     real, me = billing._lock, w.id["a@one.test"][1]
 
     async def lock(con, org):
+        w.con.execute("INSERT INTO billing_cancellations(checkout_id,org_id,user_id) SELECT checkout_id,org_id,%s FROM billing_accounts ON CONFLICT DO NOTHING", (me,))
         w.con.execute("UPDATE billing_accounts SET cancel_at=now(),cancel_by=%s", (me,))
         await real(con, org)
     monkeypatch.setattr(billing, "_lock", lock)
@@ -589,9 +762,10 @@ def test_what_a_plan_includes():
 async def test_rights_in_the_database(w):
     a, b = await w.person(), await w.person("b@two.test")
     await w.choose(a, await w.buy(a))
+    await w.post(a, "billing/cancel", password=PW)
     await w.buy(b)
     await w.hook(w.event("chk_never_started"))
-    tables, denied = ("billing_checkouts", "billing_events", "billing_accounts"), psycopg.errors.InsufficientPrivilege
+    tables, denied = ("billing_checkouts", "billing_events", "billing_cancellations", "billing_accounts"), psycopg.errors.InsufficientPrivilege
     async with w.db.tenant(w.one) as con:
         for t in tables:
             assert {r["org_id"] for r in await rows(con, f"SELECT org_id FROM {t}")} == {w.one}
@@ -605,9 +779,9 @@ async def test_rights_in_the_database(w):
                     await con.execute(sql)
         for right in ("DELETE", "TRUNCATE"):
             assert not w.con.execute("SELECT has_table_privilege('ontagio_login',%s,%s)", (t, right)).fetchone()[0]
-    for t in tables[:2]:
+    for t in tables[:3]:
         assert not w.con.execute("SELECT has_any_column_privilege('ontagio_login',%s,'UPDATE')", (t,)).fetchone()[0]
-        for sql in (f"UPDATE {t} SET amount=1", f"DELETE FROM {t}"):
+        for sql in (f"UPDATE {t} SET org_id=org_id", f"DELETE FROM {t}"):
             with pytest.raises(psycopg.Error, match="append only"):
                 w.con.execute(sql)
 
@@ -629,7 +803,7 @@ async def test_no_personal_data_no_secret_no_outside(w, caplog, monkeypatch):
     await billing.tick(w.ctx)
     page = await (await c.get("/api/state")).text()
     secret = w.shop.provider.secret
-    stored = str([w.con.execute(f"SELECT * FROM {t}").fetchall() for t in ("billing_checkouts", "billing_events", "billing_accounts")]) + str(
+    stored = str([w.con.execute(f"SELECT * FROM {t}").fetchall() for t in ("billing_checkouts", "billing_events", "billing_cancellations", "billing_accounts")]) + str(
         w.con.execute("SELECT actor,action,target,details FROM audit WHERE action LIKE 'billing.%'").fetchall())
     ours = "\n".join(r.getMessage() for r in caplog.records if r.name == "ontagio")          # the server switches the other log (each request) off
     assert len(secret) >= 43 and secret not in caplog.text and secret not in stored and secret not in page and secret not in repr(w.shop.provider)

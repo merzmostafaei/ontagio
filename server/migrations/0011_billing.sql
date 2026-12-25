@@ -24,6 +24,12 @@ CREATE TABLE billing_events(
 CREATE INDEX billing_events_checkout ON billing_events(checkout_id);
 CREATE INDEX billing_events_org ON billing_events(org_id);
 
+-- Who cancelled which subscription. It stays with its checkout, whatever the provider's messages do to the account.
+CREATE TABLE billing_cancellations(
+  checkout_id bigint PRIMARY KEY, org_id bigint NOT NULL REFERENCES orgs(id) ON DELETE RESTRICT,
+  user_id bigint NOT NULL REFERENCES users(id) ON DELETE RESTRICT, at timestamptz NOT NULL DEFAULT now(),
+  FOREIGN KEY (org_id, checkout_id) REFERENCES billing_checkouts(org_id, id) ON DELETE RESTRICT);
+
 -- Where a company stands now. No row: it never started a payment.
 CREATE TABLE billing_accounts(
   org_id bigint PRIMARY KEY REFERENCES orgs(id) ON DELETE RESTRICT,
@@ -33,10 +39,10 @@ CREATE TABLE billing_accounts(
   FOREIGN KEY (org_id, checkout_id) REFERENCES billing_checkouts(org_id, id) ON DELETE RESTRICT);
 
 DO $$ DECLARE t text; BEGIN
-  FOREACH t IN ARRAY ARRAY['billing_checkouts','billing_events'] LOOP
+  FOREACH t IN ARRAY ARRAY['billing_checkouts','billing_events','billing_cancellations'] LOOP
     EXECUTE format('CREATE TRIGGER append_only BEFORE UPDATE OR DELETE OR TRUNCATE ON %I FOR EACH STATEMENT EXECUTE FUNCTION append_only()', t);
   END LOOP;
-  FOREACH t IN ARRAY ARRAY['billing_checkouts','billing_events','billing_accounts'] LOOP
+  FOREACH t IN ARRAY ARRAY['billing_checkouts','billing_events','billing_cancellations','billing_accounts'] LOOP
     EXECUTE format('ALTER TABLE %I ENABLE ROW LEVEL SECURITY', t);
     EXECUTE format('ALTER TABLE %I FORCE ROW LEVEL SECURITY', t);
     EXECUTE format('REVOKE ALL ON %I FROM PUBLIC', t);

@@ -245,6 +245,8 @@ None of this exists. All of it is needed, and it is a new project with its own r
 | 11.6 | Nothing is locked behind a plan today. `includes(plan, feature)` is the one place that knows what a plan has; DORA deadlines are marked as planned, and `includes` says no | Taking away what people use now would be a decision of the owner, not of this task | `FEATURES`, `includes()` |
 | 11.7 | One subscription at a time. To change the plan: cancel, wait for the end of the period, subscribe again | Upgrades in the middle of a month need rules about money back | `already_paying` |
 | 11.8 | Only role `customer` starts or cancels, with password and app code. A cancellation counts at the end of the paid period and cannot be taken back; after the end one can subscribe again | It is a decision about money | `MAY`, `confirmed()` |
+| 11.17 | A cancellation is kept with its checkout, in an append-only table | Late messages can make another checkout the current one and back; the cancellation must not get lost and the company charged again | `billing_cancellations` |
+| 11.18 | The pretend page takes at most 200 messages per checkout | Each one reads all the others | `MESSAGES` |
 | 11.9 | Every message is kept, and state and plan are worked out again from all of them in the order of their own times. So the order of arrival does not matter. At the same moment: failed, paid, ended. An ended subscription never comes back; a new one needs a new checkout | Messages can arrive in any order; an end or a failure that comes before its payment must not be forgotten | `settle()` |
 | 11.10 | An earlier checkout, left open in another window, still counts if it is paid and nothing else runs. Of two payments the one with the earlier time counts; the other changes nothing and is recorded as `second_payment` | The money was taken; hiding it would be worse. **Somebody must give it back by hand: nothing warns the staff yet** | `settle()` |
 | 11.11 | `ontagio_login` writes the payment tables, `ontagio_app` can only read its own company's. Checkouts and messages are append-only | The company of a message is not known beforehand, and that role already is the only one that may change `orgs.plan`. The parts that work for a company cannot touch payments | `0011_billing.sql` |
@@ -258,4 +260,4 @@ Lock 7011 (payments of one company) is taken after a person's row and never toge
 
 Known limits: a deactivated company keeps its subscription; at a real provider it would go on paying. The mock does not renew it. In `test` mode a
 renewal happens by itself every month. A backup from before a payment does not know that payment.
-The payment history shows what a message did when it arrived; if a late one changes that afterwards, the activity log says so.
+The payment history shows what each message means today, with all the others; when a late one changes what a payment counts for, the activity log gets a line.

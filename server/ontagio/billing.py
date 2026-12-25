@@ -42,6 +42,7 @@ TOLERANCE = 300                             # seconds between signing and receiv
 MAX_BODY = 64 * 1024
 CHECKOUT_MINUTES = 60
 CHECKOUTS_PER_HOUR = 20                     # per company
+MESSAGES = 200                              # per checkout, on the pretend page: each one reads all the others
 
 
 def includes(plan, feature):
@@ -203,7 +204,7 @@ def settle(events, newest):
     else:
         state = "cancelled" if newest in paid | over else "none"
     # plan_of: whose plan the company has. 0: nobody's any more. None: it never paid, so its plan is not our business.
-    return {"state": state, "checkout_id": running or newest, "period_end": period_end if running else None, "plan_of": running or (0 if paid else None)}, said
+    return {"state": state, "checkout_id": running or newest, "period_end": period_end if running else None, "plan_of": running or (0 if any(e["type"] == "payment.succeeded" for e in events) else None)}, said
 
 
 async def apply(con, e):
@@ -233,12 +234,13 @@ async def apply(con, e):
         await audit(con, org, "billing", "billing.message_refused", f"checkout:{c['id']}", reason=result, **({"different": different} if different else {}))
     if different:
         return result
-    for r in earlier:                       # a late message can show that a payment which counted until now was the second one
-        if says[r["event"]] == "second_payment" != said[r["event"]]:
-            await audit(con, org, "billing", "billing.message_refused", f"checkout:{r['checkout_id']}", reason="second_payment")
-    await con.execute("UPDATE billing_accounts SET state=%s,checkout_id=%s,period_end=%s,cancel_at=CASE WHEN checkout_id=%s THEN cancel_at END,"
-                      "cancel_by=CASE WHEN checkout_id=%s THEN cancel_by END WHERE org_id=%s",
-                      (after["state"], after["checkout_id"], after["period_end"], after["checkout_id"], after["checkout_id"], org))
+    for r in earlier:                       # a late message can change what an earlier payment counts for
+        mine = says[r["event"]]
+        if r["type"] == "payment.succeeded" and mine != said[r["event"]]:
+            how = {"plan": plans[r["checkout_id"]]} if mine == "applied" else {"reason": mine}
+            await audit(con, org, "billing", "billing.paid" if mine == "applied" else "billing.message_refused", f"checkout:{r['checkout_id']}", **how)
+    await con.execute("UPDATE billing_accounts SET state=%s,checkout_id=%s,period_end=%s,(cancel_at,cancel_by)=(SELECT at,user_id FROM billing_cancellations WHERE checkout_id=%s) WHERE org_id=%s",
+                      (after["state"], after["checkout_id"], after["period_end"], after["checkout_id"], org))
     if after["plan_of"] != before["plan_of"]:
         await con.execute("UPDATE orgs SET plan=%s WHERE id=%s", (plans.get(after["plan_of"], FREE), org))
     return result
@@ -313,6 +315,7 @@ class Billing:
             if a["cancel_at"]:
                 raise Refused("already_cancelled")
             await self.provider.cancel(a)
+            await con.execute("INSERT INTO billing_cancellations(checkout_id,org_id,user_id) VALUES(%s,%s,%s)", (a["checkout_id"], u["org_id"], u["id"]))
             await con.execute("UPDATE billing_accounts SET cancel_at=now(),cancel_by=%s WHERE org_id=%s", (u["id"], u["org_id"]))
             await audit(con, u["org_id"], u["id"], "billing.cancel", f"checkout:{a['checkout_id']}", plan=a["plan"])
         return {}
@@ -325,7 +328,7 @@ class Billing:
         if not c:
             raise LookupError
         running = c["current"] and c["state"] in ("active", "past_due")
-        c["page"] = "running" if running and not c["cancel_at"] else "open" if c["current"] and c["state"] == "waiting" and c["expires"] > now() else "closed"
+        c["page"] = "closed" if c["n"] >= MESSAGES else "running" if running and not c["cancel_at"] else "open" if c["current"] and c["state"] == "waiting" and c["expires"] > now() else "closed"
         c["next"] = next_end(c["first"] or now(), max(c["period_end"] if running else now(), now()))
         return c
 
@@ -354,13 +357,16 @@ class Billing:
         async with self.db.door() as con:
             found = await rows(con, due)
         for f in found:
-            async with self.db.door() as con:
-                await _lock(con, f["org_id"])
-                if not await one(con, due + " AND c.ref=%s", (f["ref"],)):          # paid, failed or ended in the meantime
-                    continue
-                c = await self.test_checkout(con, f["org_id"], f["ref"])
-                ends = bool(c["cancel_at"])
-                await apply(con, self.provider.read(*self.provider.message(c["n"], c, "subscription.ended" if ends else "payment.succeeded", None if ends else c["next"])))
+            try:
+                async with self.db.door() as con:
+                    await _lock(con, f["org_id"])
+                    if not await one(con, due + " AND c.ref=%s", (f["ref"],)):      # paid, failed or ended in the meantime
+                        continue
+                    c = await self.test_checkout(con, f["org_id"], f["ref"])
+                    ends = bool(c["cancel_at"])
+                    await apply(con, self.provider.read(*self.provider.message(c["n"], c, "subscription.ended" if ends else "payment.succeeded", None if ends else c["next"])))
+            except Exception as exc:        # the others still get theirs; the text of the error could hold the reference
+                log.error("billing: the month of company %s could not be closed: %s", f["org_id"], type(exc).__name__)
 
 
 async def state(ctx, con, user):
@@ -373,8 +379,13 @@ async def state(ctx, con, user):
                   "FROM billing_accounts a JOIN billing_checkouts c ON c.org_id=a.org_id AND c.id=a.checkout_id WHERE a.org_id=%s", (org,))
     a = a or {"state": "none"}
     ref = a.pop("ref", None)
-    history = await rows(con, "SELECT 'checkout' AS type,created AS at,plan,amount,currency,'applied' AS result FROM billing_checkouts WHERE org_id=%s "
-                         "UNION ALL SELECT type,at,plan,amount,currency,result FROM billing_events WHERE org_id=%s ORDER BY at DESC LIMIT 50", (org, org))
+    started = await rows(con, "SELECT id,'checkout' AS type,created AS at,plan,amount,currency,'applied' AS result FROM billing_checkouts WHERE org_id=%s", (org,))
+    events = await rows(con, "SELECT event,checkout_id,type,at,period_end,plan,amount,currency,result FROM billing_events WHERE org_id=%s", (org,))
+    _, said = settle([e for e in events if e["result"] != "mismatch"], max((c["id"] for c in started), default=0))
+    for e in events:                        # what it means today, not on the day it came
+        mine = said.get(e["event"], "mismatch")
+        e["result"] = "old" if mine == "applied" and e["result"] == "old" else mine
+    history = [{k: h[k] for k in ("type", "at", "plan", "amount", "currency", "result")} for h in sorted(started + events, key=lambda h: h["at"], reverse=True)[:50]]
     return out | {"may": may, "plan": (await one(con, "SELECT plan FROM orgs WHERE id=%s", (org,)))["plan"], "account": a, "history": history,
                   "test_ref": ref if may and a["state"] in ("waiting", "active", "past_due") and not a["cancel_at"] else None}
 
