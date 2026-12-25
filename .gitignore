@@ -6,3 +6,7 @@ data/
 *.local.json
 node_modules/
 web/dev/shots/
+.worktrees/
+.venv
+node_modules
+*.dump

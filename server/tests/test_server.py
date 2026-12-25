@@ -6,26 +6,21 @@ import time
 import pytest
 from aiohttp.test_utils import TestClient, TestServer
 
-from ontagio import auth, db, keys, mail, rules, signin
-from ontagio.app import DOOR, make_app
+from ontagio import auth, config, keys, mail, rules, signin
+from ontagio.__main__ import add_user
+from ontagio.app import CTX, make_app, tick
 from ontagio.demo import seed
+from ontagio.web_tools import Ctx
 
 PW = "a long password 1"
 H = {"X-Ontagio": "1"}
-
-
-def user(con, org, email):
-    con.execute("INSERT INTO orgs(slug,name,created) VALUES(?,?,0)", (org, org))
-    oid = con.execute("SELECT id FROM orgs WHERE slug=?", (org,)).fetchone()[0]
-    con.execute("INSERT INTO users(org_id,email,name,pw,created) VALUES(?,?,?,?,0)", (oid, email, org, auth.hash_password(PW)))
-    return oid
 
 
 async def sign_in(c, door, email, password=PW):
     """Both steps, the way a customer does them: password, link from the e-mail, number."""
     r = await (await c.post("/api/login", json={"email": email, "password": password}, headers=H)).json()
     assert r["step"] == "email"
-    await asyncio.gather(*door.sending)
+    await door.drain()
     token = re.search(r"/link#(\S+)", door.mailer.box[-1]["text"]).group(1)
     r = await c.post("/api/link/answer", json={"token": token, "answer": "yes", "number": r["number"]}, headers=H)
     assert r.status == 200
@@ -35,12 +30,13 @@ async def sign_in(c, door, email, password=PW):
 
 
 @pytest.fixture
-async def env():
-    con = db.connect(":memory:")
-    user(con, "one", "a@one.test")
-    user(con, "two", "b@two.test")
-    door = signin.SignIn(con, keys.Keys(bytes(32)), mail.MemoryMailer(), "http://ontagio.test")
-    server = TestServer(make_app(con, door, background=False))
+async def env(db, root):
+    mailer, k = mail.MemoryMailer(), keys.Keys(bytes(32))
+    door = signin.SignIn(db, k, mailer, "http://ontagio.test")
+    ctx = Ctx(db, k, config.defaults(), mailer, door)
+    await add_user(db, "one", "a@one.test", "one", PW)
+    await add_user(db, "two", "b@two.test", "two", PW)
+    server = TestServer(make_app(ctx, background=False))
     clients = []
 
     async def client(email=None):
@@ -50,9 +46,10 @@ async def env():
         if email:
             await sign_in(c, door, email)
         return c
-    yield con, client
+    yield root, client
     for c in clients:
         await c.close()
+    await door.drain()
 
 
 async def new_agent(c, name="host"):
@@ -80,7 +77,7 @@ async def test_sign_in_and_locks(env):
     assert (await c.post("/api/login", json={"email": "a@one.test", "password": "wrong"}, headers=H)).status == 401
     r = await c.post("/api/login", json={"email": "A@one.test ", "password": PW}, headers=H)
     assert r.status == 200 and (await c.get("/api/state")).status == 401            # the password alone opens nothing
-    r = await sign_in(c, c.server.app[DOOR], "A@one.test ")
+    r = await sign_in(c, c.server.app[CTX].door, "A@one.test ")
     session = next(v for v in r.headers.getall("Set-Cookie") if v.startswith("ontagio_session="))
     assert "HttpOnly" in session and "SameSite=Strict" in session
     assert (await c.get("/api/state")).status == 200
@@ -150,7 +147,7 @@ async def test_breach_case(env):
         return r.status, (await r.json()).get("error")
     assert await t(action="breach") == (400, "bad_aware_at")
     assert await t(action="breach", aware_at=time.time() + 9999) == (400, "bad_aware_at")
-    aware = time.time() - 3600
+    aware = int(time.time()) - 3600             # the database keeps microseconds, a float a little more
     assert (await t(action="breach", aware_at=aware))[0] == 200
     assert await t(action="breach", aware_at=aware) == (400, "already_breach")
     assert await t(action="resolved") == (400, "open_incident")
@@ -168,6 +165,9 @@ async def test_breach_case(env):
     s = await state(c)
     assert s["tickets"][0]["stage"] == "closed" and s["tickets"][0]["verdict"] == "breach"
     assert "incident.notified" in [x["action"] for x in s["audit"]]
+    case = s["incidents"][0]
+    assert case["approved_by"] == s["tickets"][0]["closed_by"] == "a@one.test"
+    assert [h["action"] for h in case["history"]] == ["open", "save", "approve", "save", "approve", "notified"] and case["history"][0]["by"] == "a@one.test"
 
 
 async def test_dismissing_needs_a_reason(env):
@@ -186,7 +186,7 @@ async def test_agents(env):
     con, client = env
     c = await client("a@one.test")
     a = await new_agent(c)
-    assert a["token"] not in json.dumps([tuple(r) for r in con.execute("SELECT * FROM agents")])
+    assert a["token"] not in str(con.execute("SELECT * FROM agents").fetchall())
     assert (await send(c, "wrong", [])).status == 401
     bad = [ev(1, "rm -rf"), ev(2, ip="<script>"), "text", ev(3, ago=99 * 86400), {**ev(4), "data": {"port": "x"}}, ev(5)]
     assert await (await send(c, a["token"], bad)).json() == {"stored": 1, "duplicates": 0, "refused": 5}
@@ -203,16 +203,16 @@ async def test_silent_agent_and_old_data(env):
     c = await client("a@one.test")
     a = await new_agent(c)
     await send(c, a["token"], [ev(1)])
-    con.execute("UPDATE agents SET last_seen=last_seen-999")
-    rules.tick(con, 30)
-    rules.tick(con, 30)
+    con.execute("UPDATE agents SET last_seen=last_seen-interval '999 seconds'")
+    await tick(c.server.app[CTX], 30)
+    await tick(c.server.app[CTX], 30)
     s = await state(c)
     assert [(t["rule"], t["stage"]) for t in s["tickets"]] == [("agent_silent", "L2")] and s["score"] == 90
     await send(c, a["token"], [])
-    rules.tick(con, 30)
+    await tick(c.server.app[CTX], 30)
     assert (await state(c))["tickets"][0]["closed_by"] == "rules"
-    con.execute("UPDATE events SET ts=ts-31*86400")
-    rules.tick(con, 30)
+    con.execute("UPDATE events SET ts=ts-interval '31 days'")
+    await tick(c.server.app[CTX], 30)
     assert (await state(c))["events"] == []
 
 
@@ -227,9 +227,12 @@ async def test_service_down_closes_when_it_returns(env):
 
 
 async def test_page_and_demo(env):
-    con, client = env
-    seed(con, 1)
+    _, client = env
     c = await client("a@one.test")
+    ctx = c.server.app[CTX]
+    async with ctx.db.door() as d:
+        me = await signin.user_by_email(d, "a@one.test")
+    await seed(ctx.db, me)
     s = await state(c)
     assert {t["rule"] for t in s["tickets"]} >= {"ssh_bruteforce", "sip_bruteforce", "ssh_success_after_failures", "new_port", "service_errors"}
     r = await c.get("/")
@@ -243,3 +246,80 @@ def test_password_cost():
     assert REAL_COST >= 2**15
     with pytest.raises(ValueError):
         auth.hash_password("short")
+
+
+async def test_odd_text_is_refused_not_stored(env):
+    _, client = env
+    c = await client("a@one.test")
+    for name in ("a\x00b", "a\ud800"):
+        assert (await c.post("/api/agents", json={"name": name, "platform": "x"}, headers=H)).status == 400
+    r = await c.post("/api/agents", json={"name": r"a\u0000b", "platform": "x"}, headers=H)      # just letters
+    a = await r.json()
+    assert r.status == 200
+    assert await (await send(c, a["token"], [ev(1, service="x\x00y\ud800")])).json() == {"stored": 1, "duplicates": 0, "refused": 0}
+
+
+async def test_many_messages_at_once(env):
+    """The same attack reported by parallel requests is one ticket with one number."""
+    _, client = env
+    c = await client("a@one.test")
+    agents = [await new_agent(c, f"h{n}") for n in range(3)]
+    batch = [ev(i, ago=1) for i in range(12)]
+    rs = await asyncio.gather(*(send(c, a["token"], batch) for a in agents for _ in range(4)))
+    assert [r.status for r in rs] == [200] * 12
+    s = await state(c)
+    assert sorted(t["number"] for t in s["tickets"]) == [1, 2, 3] and {t["count"] for t in s["tickets"]} == {12} and s["suspicious"] == 36
+
+
+async def test_ticket_news_after_saving(env):
+    con, client = env
+    c = await client("a@one.test")
+    db, heard = c.server.app[CTX].db, []
+
+    async def listener(org):
+        heard.append((org, con.execute("SELECT count(*) FROM tickets").fetchone()[0]))      # another connection sees it already
+    db.on_ticket.append(listener)
+    a = await new_agent(c)
+    await send(c, a["token"], [ev(1, "ssh.accepted")])
+    await db.settle()
+    assert heard == []
+    await send(c, a["token"], [ev(2, "port.new", port=4444)])
+    await db.settle()
+    assert heard == [(1, 1)]
+
+
+async def test_a_feature_module_is_plugged_in(db, root, monkeypatch):
+    """The contract that later parts build on (features.py)."""
+    from types import SimpleNamespace
+
+    from ontagio import features
+    from ontagio.web_tools import USER, answer
+    ticks = []
+
+    def setup(app, ctx):
+        async def hello(request):
+            return answer({"org": request[USER]["org_id"], "limit": ctx.cfg["thing"]["limit"]})
+        app.router.add_get("/api/thing", hello)
+
+    async def tick_(ctx):
+        ticks.append(ctx)
+        raise RuntimeError("one part must not stop the others")
+
+    async def state_(ctx, con, user):
+        return {"tickets": (await (await con.execute("SELECT count(*) AS n FROM tickets")).fetchone())["n"]}
+    monkeypatch.setitem(features.ALL, "thing", SimpleNamespace(DEFAULTS={"limit": 3}, setup=setup, tick=tick_, state=state_))
+    k, mailer = keys.Keys(bytes(32)), mail.MemoryMailer()
+    door = signin.SignIn(db, k, mailer, "http://ontagio.test")
+    ctx = Ctx(db, k, config.defaults(), mailer, door)
+    await add_user(db, "one", "a@one.test", "one", PW)
+    c = TestClient(TestServer(make_app(ctx, background=False)))
+    await c.start_server()
+    try:
+        assert (await c.get("/api/thing")).status == 401
+        await sign_in(c, door, "a@one.test")
+        assert await (await c.get("/api/thing")).json() == {"org": 1, "limit": 3}
+        assert (await state(c))["thing"] == {"tickets": 0}
+        await tick(ctx)
+        assert ticks == [ctx]
+    finally:
+        await c.close()

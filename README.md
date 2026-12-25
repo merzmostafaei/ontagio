@@ -6,18 +6,29 @@ Plan and decisions: `docs/plan.md`. Original designs: `design/`.
 ## Start
 
 ```bash
-./run.sh demo         # invented data, nothing is saved; prints the address and a password
+./run.sh demo         # invented data, thrown away at the next start; prints the address and a password
 ./run.sh add-user     # create your company and user (asks for a password)
-./run.sh              # the real console, http://localhost:8090
-./run.sh test         # automatic tests
+./run.sh              # the real console, http://localhost:8090     (Ctrl+C ends it)
+./run.sh stop         # stops everything that this folder started, also the database
+./run.sh backup       # one file in server/data/backups/;  ./run.sh restore FILE  brings it back and keeps what was there
+./run.sh test         # automatic tests, on a throw-away database
 (cd web/dev && npm ci) && node web/dev/check.mjs   # check in Chrome, pictures in web/dev/shots/
 ```
+
+It needs the PostgreSQL package of the system (Ubuntu/Debian: `sudo apt install postgresql`), but not its running server: Ontagio
+makes a private cluster in `server/data/pg`, only on 127.0.0.1, on a free port from 5544 up. Its passwords are written to
+`config/ontagio.local.json` (not in git). **Keep `server/data/`, `server/data/server.key` and that settings file together.**
+If `server.key` is missing or is not the one of this data, Ontagio stops and asks for the right one; a restore changes nothing then.
+**Only if it is lost for good:** `./run.sh new-key` makes a new one. It removes everybody's authenticator app and recovery codes;
+then run `./run.sh reset-2fa` for each person of the staff. The old lines of the sign-in log can no longer be checked. To bring
+back a backup without its key: `./run.sh restore FILE --key-lost`, then `new-key`.
+Data of the first versions (SQLite): put its `server.key` into `server/data/`, then `./run.sh import-sqlite FILE`.
 
 Second step of the sign-in: without a mail account the messages are only saved, in `server/data/mail/` (demo: http://localhost:8090/demo/mail).
 Other local commands: `./run.sh add-staff`, `reset-2fa`, `reset-password`, `check-log`. Settings: `config/ontagio.example.json`.
 Before a commit: `./secrets-check.sh`.
 
-The real data is one file, `server/data/ontagio.db` (not in git). It listens only on this machine.
+It listens only on this machine. How the parts fit together: `server/ontagio/features.py` and `web/parts/README.md`.
 
 ## Connect a server
 

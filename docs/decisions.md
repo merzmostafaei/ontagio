@@ -23,6 +23,35 @@ Each line: what was decided, why, and how to change it. The owner asked for the 
 Known limit: for a customer without the app, the password reset and the approval both go to the same mailbox. Whoever controls
 the mailbox controls the account. The authenticator app closes this.
 
+## S1: PostgreSQL
+
+| # | Decision | Why | To change it |
+|---|---|---|---|
+| S1.1 | Four database roles. `ontagio_super` only starts, backs up and restores; `ontagio_owner` only changes the schema; `ontagio_app` works for one company; `ontagio_login` does the sign-in | Sign-in must find a person before the company is known. With its own role it needs no exception for the app, and it cannot read tickets, cases or events | `migrations/0001_first.sql`, `pg.py` |
+| S1.2 | The app role cannot read passwords, app secrets, sessions or the sign-in log | It never needs them | same |
+| S1.3 | Records hold the number of a person, never the name or e-mail. The page looks the name up | A person can be erased later without touching a record | `db.audit` |
+| S1.4 | UPDATE, DELETE and TRUNCATE on the records are refused twice: no right, and a trigger that also stops the owner and the superuser from doing it by mistake | One slip should not be enough. Somebody with the superuser's password can still switch triggers off; `check-log` finds changes in the sign-in log | `append_only()` |
+| S1.5 | Every step of a breach case is kept word for word in `incident_history` and shown in the case | It is the proof of what was known when (Art. 33(5)) | `cases._history` |
+| S1.6 | The cluster listens on 127.0.0.1 only, without socket files; every connection needs a password; its log leaves out values | Other users of the machine must not get in, and e-mail addresses should not end up in a log file | `Cluster.create` |
+| S1.7 | It stops with the last Ontagio program, and `./run.sh stop` stops only processes recorded by this folder, after checking that the number still means the same process | The owner asked for a clean end and no broad kills | `stop()` |
+| S1.8 | Restore fills a new database first and then swaps the names; the one before is kept as `ontagio_before_<time>` | A bad backup must not cost the good data. Old ones have to be removed by hand | `Cluster.restore` |
+| S1.9 | The import leaves out sessions, sign-ins in progress and e-mail links: everybody signs in again. Log lines by an address that no longer belongs to anybody become "unknown" | They live for minutes or hours; the old file keeps everything | `sqlite_import.py` |
+| S1.10 | Demo data is made again at every start | Nothing in it is worth keeping | `fresh_demo` |
+| S1.11 | Wrong passwords count per address (8 in 10 minutes; an IPv6 /64 is one address), per IPv6 /48 (24) and, much higher, per account (100). There is no separate counter for e-mail and address together: the one per address has the same limit and always comes first | A stranger who knows only the e-mail must not lock out its owner. **What remains:** somebody with very many addresses can still reach the 100 and block an account for as long as it goes on. A customer gets in with a remembered browser; staff have none | `login()`, `NET_LIMIT`, `ACCOUNT_LIMIT` |
+| S1.12 | A browser remembered for the account has its own counter (8) and is not stopped by the other limits, nor by guessed codes | It has already been approved, and it still needs the password | `login()` |
+| S1.13 | Password-reset messages: 3 per account and hour, counted apart from the 10 others | Anybody can ask for them | `RESETS_PER_HOUR` |
+| S1.14 | At most 30 wrong second factors per account and day, besides 10 in ten minutes. Reaching it opens one high ticket a day, `second_factor_guessing`. The count starts again with `reset-2fa`, `reset-password` and a password change; after a reset by e-mail only without an app. With an app a change does it once a day, or somebody with an open session and the password could change it again and again for new guesses | Whoever gets there has the right password. The owner can be stopped for a day in a new browser; that is better than an open door | `FAILS_PER_DAY` |
+| S1.15 | The note of a wrong password is written after the answer; the counters in memory count before it | Known and unknown addresses must take the same time. A crash in that moment can lose the note, not a normal stop | `_login_failed` |
+| S1.16 | The counters are in memory (at most 50000 keys, the oldest go first) and start again with the server | Simple and fast; wrong codes are counted in the database | `auth.Throttle` |
+| S1.17 | `server.key` is made only for a database without users and log lines. If it is missing or does not fit (authenticator secrets; without any, the line that begins the log), the server, the local commands and a restore stop and change nothing. `check-log` still runs, to name the line. A key lost for good: `new-key`, which asks for a typed sentence, removes all apps and begins the log's chain again; `restore --key-lost` for a backup without its key | A new key would silently lock out everybody with an app and make the log unreadable as proof | `server_key()` |
+| S1.18 | The import checks the old sign-in log first and refuses a changed one. `--accept-broken-log` copies it all the same, and the new log says so. Every import is a line in the new log | The new chain would otherwise make an old change look genuine | `sqlite_import.run` |
+| S1.19 | References to users are not tied to the company (`user_id` → `users(id)`) | Ontagio's own staff act in the records of many companies and belong to none of them. The app role could therefore write the number of a stranger into its own records, and learn that a number exists, nothing else | composite keys, if staff ever get an account per company |
+| S1.20 | Row security is there for a forgotten filter in our own code. **It does not stop somebody who can run any SQL as `ontagio_app`**: that person can set `app.org_id` | PostgreSQL has no secret the app role could not set itself. Against injection the queries use parameters only | one role per company |
+| S1.21 | Programs and connections accept only SCRAM | Another program on our port must never be handed a password in clear text | `Cluster.args`, `Cluster.run` |
+
+Order of the locks: person (`FOR NO KEY UPDATE`), then sign-ins, links and devices, then 7004 (e-mail change), then 7003 (sign-in log), last.
+Never `FOR UPDATE` on `users` or `orgs`: every record refers to them. The company lock 7002 is never taken together with these.
+
 ## S8: WireGuard (templates only)
 
 | # | Decision | Why | To change it |

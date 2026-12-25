@@ -2,10 +2,11 @@
 
 Stages: low = L1, medium = L2, high and critical = L3 (a person). Only a person can say that something is a breach.
 """
-import json
-import time
+from datetime import timedelta
 
-from .db import audit, next_number
+from psycopg.types.json import Jsonb
+
+from .db import ago, audit, lock_org, next_number, now, one, rows
 
 SEVERITIES = ("low", "medium", "high", "critical")
 STAGE = {"low": "L1", "medium": "L2", "high": "L3", "critical": "L3"}
@@ -33,72 +34,78 @@ THRESHOLD = {
 }
 
 
-def raise_ticket(con, org_id, agent_id, rule, key, severity, ts, count, data):
-    dedupe = f"{rule}:{agent_id}:{key}"
-    old = con.execute("SELECT * FROM tickets WHERE org_id=? AND dedupe=? AND stage<>'closed'", (org_id, dedupe)).fetchone()
+def mark(con):
+    """Tells db.on_ticket, once this transaction is saved, that tickets of this company changed."""
+    con.tickets_changed = True
+
+
+async def raise_ticket(con, org_id, agent_id, rule, key, severity, ts, count, data):
+    """agent_id None: Ontagio itself opens the ticket. The caller holds lock_org."""
+    dedupe = f"{rule}:{agent_id or 0}:{key}"
+    old = await one(con, "UPDATE tickets SET count=count+1,last_ts=GREATEST(last_ts,%s) WHERE org_id=%s AND dedupe=%s AND stage<>'closed' RETURNING id",
+                    (ts, org_id, dedupe))
     if old:
-        con.execute("UPDATE tickets SET count=count+1,last_ts=MAX(last_ts,?) WHERE id=?", (ts, old["id"]))
         return old["id"]
-    n = next_number(con, "tickets", org_id)
-    cur = con.execute(
-        "INSERT INTO tickets(org_id,agent_id,number,rule,dedupe,severity,stage,count,first_ts,last_ts,data) "
-        "VALUES(?,?,?,?,?,?,?,?,?,?,?)",
-        (org_id, agent_id, n, rule, dedupe, severity, STAGE[severity], count, ts, ts, json.dumps(data, ensure_ascii=False)))
-    audit(con, org_id, "rules", "ticket.open", f"ticket:{n}", rule=rule, severity=severity)
-    return cur.lastrowid
+    n = await next_number(con, "tickets", org_id)
+    new = await one(con, "INSERT INTO tickets(org_id,agent_id,number,rule,dedupe,severity,stage,count,first_ts,last_ts,data) "
+                    "VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) RETURNING id",
+                    (org_id, agent_id, n, rule, dedupe, severity, STAGE[severity], count, ts, ts, Jsonb(data)))
+    await audit(con, org_id, "rules", "ticket.open", f"ticket:{n}", rule=rule, severity=severity)
+    mark(con)
+    return new["id"]
 
 
-def _recent(con, agent_id, kind, ts, src_ip, service):
+async def _recent(con, org_id, agent_id, kind, ts, src_ip, service):
     field, value = ("src_ip", src_ip) if src_ip else ("service", service)
-    return con.execute(f"SELECT COUNT(*) FROM events WHERE agent_id=? AND kind=? AND {field}=? AND ts BETWEEN ? AND ?",
-                       (agent_id, kind, value, ts - WINDOW, ts)).fetchone()[0]
+    return (await one(con, f"SELECT COUNT(*) AS n FROM events WHERE org_id=%s AND agent_id=%s AND kind=%s AND {field}=%s AND ts BETWEEN %s AND %s",
+                      (org_id, agent_id, kind, value, ts - timedelta(seconds=WINDOW), ts)))["n"]
 
 
-def on_event(con, org_id, agent_id, e):
+async def on_event(con, org_id, agent_id, e):
     """e: a stored event as a dict (kind, ts, service, src_ip, data)."""
     kind, ts, ip, service = e["kind"], e["ts"], e["src_ip"], e["service"]
     if kind == "ssh.accepted" and ip:
-        failures = _recent(con, agent_id, "ssh.failed", ts, ip, service)
+        failures = await _recent(con, org_id, agent_id, "ssh.failed", ts, ip, service)
         if failures >= 5:
-            raise_ticket(con, org_id, agent_id, "ssh_success_after_failures", ip, "high", ts, failures,
-                         {"src_ip": ip, "service": service, "failures": failures})
+            await raise_ticket(con, org_id, agent_id, "ssh_success_after_failures", ip, "high", ts, failures,
+                               {"src_ip": ip, "service": service, "failures": failures})
         return
     if kind == "service.up":
-        for t in con.execute("SELECT id,number FROM tickets WHERE org_id=? AND dedupe=? AND stage='L2' AND verdict=''",
-                             (org_id, f"service_down:{agent_id}:{service}")).fetchall():
-            close(con, org_id, t["id"], t["number"], "rules", "recovered")
+        for t in await rows(con, "SELECT id,number FROM tickets WHERE org_id=%s AND dedupe=%s AND stage='L2' AND verdict=''",
+                            (org_id, f"service_down:{agent_id}:{service}")):
+            await close(con, org_id, t["id"], t["number"], "rules", "recovered")
         return
     if kind not in THRESHOLD:
         return
     rule, needed, severity = THRESHOLD[kind]
-    n = _recent(con, agent_id, kind, ts, ip, service)
+    n = await _recent(con, org_id, agent_id, kind, ts, ip, service)
     if n < needed:
         return
     key = str(e["data"].get("port", "")) if kind == "port.new" else ip or service
-    raise_ticket(con, org_id, agent_id, rule, key, severity, ts, n, {"src_ip": ip, "service": service, **e["data"]})
+    await raise_ticket(con, org_id, agent_id, rule, key, severity, ts, n, {"src_ip": ip, "service": service, **e["data"]})
 
 
-def close(con, org_id, ticket_id, number, actor, verdict):
-    con.execute("UPDATE tickets SET stage='closed',verdict=?,closed_by=?,closed_at=? WHERE id=?",
-                (verdict, actor, time.time(), ticket_id))
-    audit(con, org_id, actor, "ticket.close", f"ticket:{number}", verdict=verdict)
+async def close(con, org_id, ticket_id, number, who, verdict):
+    """who: a user number, or the name of the part of Ontagio that closes it."""
+    await con.execute("UPDATE tickets SET stage='closed',verdict=%s,closed_by=%s,closed_at=%s WHERE org_id=%s AND id=%s",
+                      (verdict, who if isinstance(who, int) else None, now(), org_id, ticket_id))
+    await audit(con, org_id, who, "ticket.close", f"ticket:{number}", verdict=verdict)
+    mark(con)
 
 
-def tick(con, retention_days):
-    """Runs every 30 s: silent agents, quiet L1 tickets, old events."""
-    now = time.time()
-    for a in con.execute("SELECT * FROM agents WHERE revoked IS NULL AND last_seen IS NOT NULL").fetchall():
-        key = f"agent_silent:{a['id']}:agent"
-        opened = con.execute("SELECT id,number FROM tickets WHERE org_id=? AND dedupe=? AND stage<>'closed'",
-                             (a["org_id"], key)).fetchone()
-        silent = now - a["last_seen"] > SILENT_AFTER
+async def tick(con, org_id, retention_days):
+    """Runs every 30 s for each company: silent agents, quiet L1 tickets, old events."""
+    await lock_org(con, org_id)
+    for a in await rows(con, "SELECT * FROM agents WHERE org_id=%s AND revoked IS NULL AND last_seen IS NOT NULL", (org_id,)):
+        opened = await one(con, "SELECT id,number FROM tickets WHERE org_id=%s AND dedupe=%s AND stage<>'closed'", (org_id, f"agent_silent:{a['id']}:agent"))
+        silent = a["last_seen"] < ago(SILENT_AFTER)
         if silent and not opened:
-            raise_ticket(con, a["org_id"], a["id"], "agent_silent", "agent", "medium", a["last_seen"], 1, {"service": a["name"]})
+            await raise_ticket(con, org_id, a["id"], "agent_silent", "agent", "medium", a["last_seen"], 1, {"service": a["name"]})
         elif opened and not silent:
-            close(con, a["org_id"], opened["id"], opened["number"], "rules", "recovered")
-    for t in con.execute("SELECT id,org_id,number FROM tickets WHERE stage='L1' AND last_ts<?", (now - QUIET_CLOSE,)).fetchall():
-        close(con, t["org_id"], t["id"], t["number"], "rules", "quiet")
-    con.execute("DELETE FROM events WHERE ts<?", (now - retention_days * 86400,))
+            await close(con, org_id, opened["id"], opened["number"], "rules", "recovered")
+    for t in await rows(con, "SELECT id,number FROM tickets WHERE org_id=%s AND stage='L1' AND last_ts<%s", (org_id, ago(QUIET_CLOSE))):
+        await close(con, org_id, t["id"], t["number"], "rules", "quiet")
+    await con.execute("DELETE FROM events WHERE org_id=%s AND ts<%s", (org_id, ago(retention_days * 86400)))
 
 
 def score(open_severities, silent, agents):

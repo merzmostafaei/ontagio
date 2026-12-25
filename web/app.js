@@ -1,4 +1,10 @@
 import {createScene, services} from './scene.js';
+import people from './parts/people.js';
+import alerts from './parts/alerts.js';
+import ai from './parts/ai.js';
+import mcp from './parts/mcp.js';
+import response from './parts/response.js';
+import plans from './parts/plans.js';
 
 const $ = (s, r = document) => r.querySelector(s), $$ = (s, r = document) => [...r.querySelectorAll(s)];
 // Names of hosts, services and people come from outside: everything goes through esc() before it becomes HTML.
@@ -31,6 +37,7 @@ const ERR = {
   name_needed: ['Falta el nombre', 'The name is missing'], already_breach: ['Este ticket ya tuvo un caso de brecha', 'This ticket already had a breach case'],
 };
 const fail = e => { if (e.message !== 'signed_out') toast(ERR[e.message] ? L(...ERR[e.message]) : L('No se ha podido hacer', 'It could not be done') + `: ${e.message}`); };
+const after = (p, msg) => p.then(async () => { if (msg) toast(msg); await refresh(true); }).catch(fail);
 let toastTimer;
 function toast(m) { const t = $('#toast'); t.textContent = m; t.style.opacity = 1; t.style.transform = 'translateX(-50%)'; clearTimeout(toastTimer); toastTimer = setTimeout(() => { t.style.opacity = 0; }, 3200); }
 
@@ -40,7 +47,7 @@ const RULE = {
   signin_refused: ['Muchos inicios de sesión rechazados', 'Many refused sign-ins'], ssh_success_after_failures: ['Entrada por SSH tras varios fallos', 'SSH sign-in after several failures'],
   service_errors: ['Errores repetidos del servicio', 'Repeated service errors'], failed_starts: ['Máquinas que no arrancan', 'Machines that fail to start'],
   service_down: ['Servicio caído', 'Service down'], new_port: ['Nuevo puerto abierto', 'New open port'], disk_high: ['Disco casi lleno', 'Disk almost full'], agent_silent: ['Agente sin señal', 'Silent agent'],
-  signin_denied: ['Alguien conoce una contraseña de Ontagio', 'Somebody knows an Ontagio password'],
+  signin_denied: ['Alguien conoce una contraseña de Ontagio', 'Somebody knows an Ontagio password'], second_factor_guessing: ['Alguien prueba códigos con una contraseña correcta', 'Somebody with the right password is guessing codes'],
 };
 const KIND = {
   'ssh.failed': ['SSH: intento fallido', 'SSH: failed attempt'], 'ssh.accepted': ['SSH: entrada', 'SSH: sign-in'], 'sip.failed': ['SIP: registro rechazado', 'SIP: refused registration'],
@@ -52,6 +59,7 @@ const SEV = {low: ['bajo', 'low', 's-b'], medium: ['medio', 'medium', 's-m'], hi
 const VERDICT = {risk: ['riesgo', 'risk', 'risk'], breach: ['brecha · AEPD', 'breach · AEPD', 'breach'], false_positive: ['falso positivo', 'false positive', 'fp'], resolved: ['resuelto', 'resolved', 'fp'], recovered: ['recuperado', 'recovered', 'fp'], quiet: ['sin novedades 24 h', 'quiet for 24 h', 'fp']};
 const AGENT = {active: ['activo', 'active', 'badge-ok'], silent: ['sin señal', 'silent', 'badge-warn'], waiting: ['esperando', 'waiting', '']};
 const CASE = {open: ['en curso', 'in progress', 'badge-warn'], approved: ['aprobado, sin notificar', 'approved, not notified', 'badge-warn'], notified: ['notificado', 'notified', 'badge-ok'], dismissed: ['no se notifica', 'not notifiable', '']};
+const STEP = {open: ['abierto', 'opened'], save: ['borrador guardado', 'draft saved'], approve: ['aprobado', 'approved'], notified: ['notificado', 'notified'], dismiss: ['no se notifica', 'not notifiable'], imported: ['importado', 'imported']};
 const FIELD = {
   nature: ['Naturaleza de la violación', 'Nature of the breach'], data_types: ['Categorías de datos', 'Categories of data'], subjects: ['Nº aproximado de interesados', 'Approximate number of people'],
   records: ['Nº aproximado de registros', 'Approximate number of records'], consequences: ['Posibles consecuencias', 'Likely consequences'], measures: ['Medidas adoptadas o propuestas', 'Measures taken or proposed'], dpo: ['Contacto DPO', 'DPO contact'],
@@ -70,6 +78,12 @@ function clock(deadline) {
   return (r < 0 ? '−' : '') + `${p(a / 3600)}:${p(a / 60 % 60)}:${p(a % 60)}`;
 }
 const clockEl = c => `<span class="mono" data-deadline="${c.deadline}">${clock(c.deadline)}</span>`;
+// Names come from the server as an e-mail, or as one of these words.
+const WHO = {rules: ['reglas', 'rules'], local: ['comando local', 'local command'], ai: ['IA', 'AI'], unknown: ['desconocido', 'unknown'], 'Deleted user': ['Usuario eliminado', 'Deleted user']};
+const who = n => n ? w(WHO, n) : '—';
+const F = (id, label, type = 'text', more = '') => `<div class="field"><label for="${id}">${label}</label><input id="${id}" type="${type}" required ${more}></div>`;
+const PW = () => F('acPw', L('Tu contraseña actual', 'Your current password'), 'password', 'autocomplete="current-password"');
+const CODE = () => F('acCode', L('Código de la app o de recuperación', 'Code from the app or a recovery code'), 'text', 'autocomplete="one-time-code" maxlength="20"');
 const openCases = () => S.incidents.filter(i => ['open', 'approved'].includes(i.status)).sort((a, b) => a.deadline - b.deadline);
 const openTickets = () => S.tickets.filter(t => t.stage !== 'closed');
 const active = () => S.agents.filter(a => a.status === 'active');
@@ -89,7 +103,6 @@ const SECS = {
   guia: ['✦', 'Guía & IA', 'Guide & AI', 'Cómo empezar', 'How to start'],
   ajustes: ['⚙', 'Ajustes', 'Settings', 'Tu cuenta y registro de actividad', 'Your account and activity log'],
   dispositivos: ['▣', 'Mis dispositivos', 'My devices', 'Navegadores recordados', 'Remembered browsers'],
-  planes: ['◆', 'Planes', 'Plans', 'Planes previstos', 'Planned plans'],
 };
 function shell() {
   document.documentElement.lang = lang;
@@ -101,7 +114,7 @@ function shell() {
 }
 function go(k) {
   if (!SECS[k]) return;
-  sec = k; $('#side').classList.remove('open'); if (k === 'dispositivos') { devices = null; loadDevices(); } shell(); render(true); $('#content').scrollTop = 0;
+  sec = k; $('#side').classList.remove('open'); if (k === 'dispositivos') { devices = null; loadDevices(); } PARTS.forEach(p => p.onOpen?.(k)); shell(); render(true); $('#content').scrollTop = 0;
 }
 
 // --- dashboard
@@ -276,19 +289,20 @@ const PAGES = {
     return `<div class="card" style="margin-bottom:14px"><h3>${L('Cómo empezar en 4 pasos', 'Start in 4 steps')}</h3>
       ${step(1, L('Añade un agente', 'Add an agent'), L('En <b class="hl">Agentes</b>, da un nombre a tu servidor. Recibes un archivo de configuración con su clave.', 'In <b class="hl">Agents</b>, name your server. You get a configuration file with its key.'))}
       ${step(2, L('Ponlo en tu servidor', 'Put it on your server'), L('Copia <span class="mono">ontagio_agent.py</span> y <span class="mono">agent.json</span>. Solo necesita Python 3.', 'Copy <span class="mono">ontagio_agent.py</span> and <span class="mono">agent.json</span>. It only needs Python 3.'))}
-      ${step(3, L('Mira qué se envía', 'See what is sent'), '<span class="mono">python3 ontagio_agent.py agent.json --show</span>')}${step(4, L('Arráncalo', 'Start it'), '<span class="mono">python3 ontagio_agent.py agent.json</span>')}</div>
-      <div class="card"><h3>${L('Conecta tu IA (MCP)', 'Connect your AI (MCP)')} <span class="pill2">${L('aún no disponible', 'not available yet')}</span></h3><p class="cap">${L('Tu IA podrá leer el estado y los casos, y preparar borradores. Las decisiones seguirán siendo tuyas.', 'Your AI will be able to read the state and the cases, and prepare drafts. The decisions stay yours.')}</p></div>`; },
+      ${step(3, L('Mira qué se envía', 'See what is sent'), '<span class="mono">python3 ontagio_agent.py agent.json --show</span>')}${step(4, L('Arráncalo', 'Start it'), '<span class="mono">python3 ontagio_agent.py agent.json</span>')}</div>`; },
   ajustes: () => `<div class="grid g2"><form class="card" id="settings"><h3>${L('Cuenta', 'Account')}</h3><div class="field"><label for="fOrg">${L('Empresa', 'Company')}</label><input id="fOrg" value="${esc(S.org.name)}" maxlength="100" required></div>
       <div class="field"><label>Email</label><div class="mono">${esc(S.user.email)}</div></div><div class="field"><label for="fDpo">${L('Contacto DPO (para la AEPD)', 'DPO contact (for the AEPD)')}</label><input id="fDpo" value="${esc(S.org.dpo)}" maxlength="200" placeholder="dpo@…"></div><button class="btn sm">${L('Guardar', 'Save')}</button></form>
     <div class="card"><h3>${L('Seguridad y datos', 'Security and data')}</h3>${frow(L('Sesión', 'Session'), L('12 horas', '12 hours'))}${frow(L('Segundo paso', 'Second step'), `<span id="factor">${S.user.totp ? L('app de autenticación', 'authenticator app') : L('aprobación por email', 'approval by e-mail')}</span>`)}${frow(L('Eventos guardados', 'Events kept'), L('30 días', '30 days'))}${frow(L('Tickets, casos y registro', 'Tickets, cases and log'), L('sin borrado automático', 'no automatic deletion'))}
       <div class="row" style="margin-top:12px">${acct('password', L('Cambiar contraseña', 'Change password'))}${acct('email', L('Cambiar email', 'Change e-mail'))}${S.user.totp ? acct('recovery', L('Códigos de recuperación nuevos', 'New recovery codes')) + (S.user.role === 'customer' ? acct('totp-off', L('Quitar la app', 'Remove the app')) : '') : acct('totp-start', L('Usar app de autenticación', 'Use an authenticator app'))}</div></div></div>
-    <div class="card scroll" style="margin-top:14px"><h3>${L('Registro de actividad', 'Activity log')}</h3><table><tbody>${S.audit.map(a => `<tr><td class="faint">${date(a.ts)}</td><td>${a.actor === 'rules' ? L('reglas', 'rules') : esc(a.actor)}</td><td class="mono">${esc(a.action)}</td><td class="mono">${esc(a.target)}</td></tr>`).join('')}</tbody></table></div>`,
-  planes: () => { const p = (n, e, l, hot) => `<div class="price ${hot ? 'hot' : ''}"><div class="pn">${n}</div><div class="pp">€${e}<small>${L('/mes', '/month')}</small></div><ul>${l.map(x => `<li>${x}</li>`).join('')}</ul></div>`;
-    return `<div class="note amber" style="margin-bottom:14px">${L('Precios y contenido previstos. Aún no se puede contratar.', 'Planned prices and content. Sign-up is not open yet.')}</div><div class="grid g3">
-      ${p('Básico', 5, [L('Monitorización y alertas', 'Monitoring and alerts'), L('Panel y mapa', 'Board and map'), L('Sin responsabilidad legal', 'No legal responsibility')])}
-      ${p('AEPD', 149, [L('Todo lo del Básico', 'Everything in Básico'), L('Casos con reloj de 72 h', 'Cases with the 72 h clock'), L('Borrador para la AEPD', 'Draft for the AEPD')], true)}
-      ${p('DORA', 390, [L('Todo lo del AEPD', 'Everything in AEPD'), L('Plazos DORA', 'DORA deadlines'), L('Para entidades financieras', 'For financial entities')])}</div>`; },
+    <div class="card scroll" style="margin-top:14px"><h3>${L('Registro de actividad', 'Activity log')}</h3><table><tbody>${S.audit.map(a => `<tr><td class="faint">${date(a.ts)}</td><td>${who(a.actor)}</td><td class="mono">${esc(a.action)}</td><td class="mono">${esc(a.target)}</td></tr>`).join('')}</tbody></table></div>`,
 };
+
+// --- the parts that live in files of their own (web/parts/). What each may export is described in parts/README.md.
+const state = () => S;
+const kit = {L, $, $$, esc, api, toast, fail, after, dialog: (...a) => dialog(...a), closeDialog: () => dlg.close(), state, lang: () => lang, w, pill, who, date, ago, stat, frow, empty, F, PW, CODE, RULE, SEV, render: () => render(true), refresh: () => refresh(true), go, download};
+const PARTS = [people, alerts, ai, mcp, response, plans].map(make => make(kit));
+for (const p of PARTS) { Object.assign(SECS, p.sections); Object.assign(PAGES, p.pages); }
+const cards = k => PARTS.map(p => p.cards?.[k]?.() || '').join('');
 
 // --- dialogs
 const dlg = $('#dlg');
@@ -297,7 +311,7 @@ function ticketDialog(n) {
   const t = S.tickets.find(x => x.number === n); if (!t) return;
   const b = (a, l, ghost = 'ghost') => `<button class="btn ${ghost} sm" data-tact="${a}" data-n="${n}">${l}</button>`;
   const local = new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 16);
-  dialog(`Ticket #${n} · ${w(RULE, t.rule)}`, findings(t) + frow(L('Nivel', 'Level'), t.stage === 'closed' ? `${L('cerrado por', 'closed by')} ${t.closed_by === 'rules' ? L('reglas', 'rules') : esc(t.closed_by)} · ${date(t.closed_at)}` : t.stage) +
+  dialog(`Ticket #${n} · ${w(RULE, t.rule)}`, findings(t) + frow(L('Nivel', 'Level'), t.stage === 'closed' ? `${L('cerrado por', 'closed by')} ${who(t.closed_by)} · ${date(t.closed_at)}` : t.stage) +
     (t.incident ? `<button class="btn sm" data-case="${t.incident}" style="margin-top:10px">${L('Ver caso', 'See case')} #${t.incident}</button>` : '') +
     (t.stage === 'closed' ? '' : `<div class="row" style="margin-top:14px">${b('resolved', L('Cerrar: resuelto', 'Close: resolved'))}${b('false_positive', L('Cerrar: falso positivo', 'Close: false positive'))}${t.stage !== 'L3' ? b('escalate', L('Subir a L3', 'Move to L3')) : ''}${t.verdict ? '' : b('risk', L('Marcar como riesgo', 'Mark as risk'))}</div>
     ${t.incident ? '' : `<div class="note amber" style="margin-top:14px"><b>${L('¿Hay datos personales afectados?', 'Are personal data affected?')}</b><p style="margin:6px 0">${L('Abre un caso de brecha. El plazo de 72 h cuenta desde el momento en que tu empresa lo supo.', 'Open a breach case. The 72 h count from the moment your company knew about it.')}</p>
@@ -307,11 +321,12 @@ function caseDialog(n) {
   const c = S.incidents.find(x => x.number === n); if (!c) return;
   const live = ['open', 'approved'].includes(c.status), long = ['nature', 'consequences', 'measures'];
   dialog(`${L('Caso', 'Case')} #${n} · ${L('borrador art. 33 RGPD', 'GDPR Art. 33 draft')}`, `<div class="row" style="margin-bottom:10px">${pill(CASE, c.status)}${live ? `<span class="cd">${clockEl(c)}</span>` : ''}</div>
-    ${frow(L('Hora de conocimiento', 'Time of awareness'), date(c.aware_at))}${c.approved_at ? frow(L('Aprobado', 'Approved'), `${esc(c.approved_by)} · ${date(c.approved_at)}`) : ''}${c.notified_at ? frow(L('Notificado', 'Notified'), date(c.notified_at)) : ''}${c.dismiss_reason ? frow(L('Motivo para no notificar', 'Reason not to notify'), esc(c.dismiss_reason)) : ''}
+    ${frow(L('Hora de conocimiento', 'Time of awareness'), date(c.aware_at))}${c.approved_at ? frow(L('Aprobado', 'Approved'), `${who(c.approved_by)} · ${date(c.approved_at)}`) : ''}${c.notified_at ? frow(L('Notificado', 'Notified'), date(c.notified_at)) : ''}${c.dismiss_reason ? frow(L('Motivo para no notificar', 'Reason not to notify'), esc(c.dismiss_reason)) : ''}
     ${c.missing.length ? `<div class="frow"><span>${L('Pendiente', 'Pending')}</span><span class="pend" style="text-align:right">${c.missing.map(k => w(FIELD, k)).join(', ')}</span></div>` : ''}
     <form id="caseForm" data-n="${n}" style="margin-top:12px">${Object.keys(c.fields).map(k => `<div class="field"><label for="f_${k}">${w(FIELD, k)}</label>${long.includes(k) ? `<textarea id="f_${k}" maxlength="4000" ${live ? '' : 'readonly'}>${esc(c.fields[k])}</textarea>` : `<input id="f_${k}" maxlength="4000" value="${esc(c.fields[k])}" ${live ? '' : 'readonly'}>`}</div>`).join('')}
     <div class="row">${live ? `<button class="btn sm">${L('Guardar borrador', 'Save draft')}</button>` : ''}<button type="button" class="btn ghost sm" data-cact="pdf" data-n="${n}">⤓ PDF</button>
       ${c.status === 'open' ? `<button type="button" class="btn ghost sm" data-cact="approve" data-n="${n}">${L('Aprobar', 'Approve')}</button>` : ''}${c.status === 'approved' ? `<button type="button" class="btn ghost sm" data-cact="notified" data-n="${n}">${L('Ya lo he notificado a la AEPD', 'I have notified the AEPD')}</button>` : ''}</div></form>
+    <details id="history"><summary class="muted">${L('Historial del caso (no se puede cambiar)', 'Case history (cannot be changed)')}</summary>${c.history.map(h => `<div class="frow"><span>${date(h.ts)} · ${w(STEP, h.action)}${h.note ? ': ' + esc(h.note) : ''}</span><span>${who(h.by)}</span></div>`).join('')}</details>
     ${live ? `<p class="cap" style="margin-top:12px">${L('Ontagio no envía nada: la notificación la presentas tú en la sede electrónica de la AEPD. Puedes notificar con datos pendientes y completarlos después (art. 33.4).', 'Ontagio sends nothing: you file the notification yourself at the AEPD online office. You may notify with pending data and complete it later (Art. 33(4)).')}</p>
       <details><summary class="muted">${L('No hay que notificar', 'It does not have to be notified')}</summary><div class="field" style="margin-top:8px"><label for="reason">${L('Motivo (queda documentado, art. 33.5)', 'Reason (it is documented, Art. 33(5))')}</label><textarea id="reason"></textarea></div><button class="btn ghost sm" data-cact="dismiss" data-n="${n}">${L('Cerrar sin notificar', 'Close without notifying')}</button></details>` : ''}`);
 }
@@ -329,9 +344,6 @@ function agentConfig(name, kind, token) {
 }
 
 // --- account
-const F = (id, label, type = 'text', more = '') => `<div class="field"><label for="${id}">${label}</label><input id="${id}" type="${type}" required ${more}></div>`;
-const PW = () => F('acPw', L('Tu contraseña actual', 'Your current password'), 'password', 'autocomplete="current-password"');
-const CODE = () => F('acCode', L('Código de la app o de recuperación', 'Code from the app or a recovery code'), 'text', 'autocomplete="one-time-code" maxlength="20"');
 const recoveryHtml = codes => `<div class="note amber">${L('<b>Guarda estos códigos ahora</b>, fuera de este equipo. No se vuelven a mostrar. Cada uno sirve una vez si pierdes la app.', '<b>Keep these codes now</b>, away from this computer. They are not shown again. Each works once if you lose the app.')}</div><pre class="code" id="recovery" style="margin:12px 0">${codes.join('\n')}</pre>`;
 const qrHtml = r => `<p class="cap">${L('Escanea esta imagen con tu app de autenticación, o escribe la clave.', 'Scan this picture with your authenticator app, or type the key.')}</p><div style="text-align:center"><img src="${r.picture}" alt="QR" width="190" height="190" style="border-radius:8px"></div><pre class="code" id="secret" style="margin:10px 0">${esc(r.secret)}</pre>`;
 function acctDialog(a) {
@@ -372,10 +384,10 @@ function casePdf(c) {
 }
 
 // --- events
-const after = (p, msg) => p.then(async () => { if (msg) toast(msg); await refresh(true); }).catch(fail);
 document.addEventListener('click', e => {
   const q = s => e.target.closest(s); let b;
   const menu = $('#addmenu'); if (menu && !q('[data-act=add]')) { menu.classList.remove('open'); $('[data-act=add]')?.setAttribute('aria-expanded', 'false'); }
+  if (PARTS.some(p => p.onClick?.(e, q))) return;
   if (b = q('[data-sec]')) go(b.dataset.sec);
   else if (b = q('[data-l]')) { lang = b.dataset.l; localStorage.setItem('ontagio-lang', lang); if (S) { shell(); render(true); } else if (step) showStep(); else showLogin(); }
   else if (q('#burger')) $('#side').classList.toggle('open');
@@ -416,6 +428,7 @@ document.addEventListener('click', e => {
 });
 document.addEventListener('submit', e => {
   e.preventDefault(); const f = e.target;
+  if (PARTS.some(p => p.onSubmit?.(f))) return;
   if (f.id === 'loginForm') { const b = $('button', f); b.disabled = true; api('login', {email: $('#email').value, password: $('#password').value, lang}).then(nextStep).catch(fail).finally(() => { b.disabled = false; }); }
   if (f.id === 'codeForm') api(step.step === 'setup' ? 'login/setup' : 'login/verify', {code: $('#code').value}).then(nextStep).catch(stepFail);
   if (f.id === 'forgotForm') api('forgot', {email: $('#email').value, lang}).then(() => { showLogin(); toast(L('Si la cuenta existe, te hemos enviado un enlace.', 'If the account exists, we sent you a link.')); }).catch(fail);
@@ -440,7 +453,7 @@ function render(full) {
   scene?.run(false);
   const c = $('#content');
   if (!full && c.contains(document.activeElement) && document.activeElement.matches('input,textarea')) return;      // somebody is typing
-  const html = `<section class="sec on">${PAGES[sec]()}</section>`;
+  const html = `<section class="sec on">${PAGES[sec]()}${cards(sec)}</section>`;
   if (html !== renderedPage || full) { c.innerHTML = html; renderedPage = html; }
 }
 async function refresh(full) { S = await api('state'); offset = S.now - Date.now() / 1000; render(full); }
