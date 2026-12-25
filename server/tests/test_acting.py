@@ -5,7 +5,7 @@ import asyncio
 
 import pytest
 
-from ontagio import people
+from ontagio import billing, people
 from test_people import MARTA, Crew, w          # noqa: F401
 from test_signin import PW
 
@@ -32,6 +32,8 @@ OTHERWISE = {
     "/api/logout": "deletes only the own session",
     "/api/mcp/tokens": "sign-in role: door.still() locks the active person",
     "/api/people": "sign-in role: confirmed(), then _may() after the company's lock", f"/api/people/{N}/deactivate": "sign-in role: confirmed(), then _may() after the company's lock",
+    "/api/billing/checkout": "sign-in role: door.still() locks the active person", "/api/billing/cancel": "sign-in role: door.still() locks the active person",
+    "/api/billing/test/{ref}": "sign-in role: locked_user()", "/billing/webhook": "the payment provider, no person: only a signed message counts",
     "/ingest": "an agent, no person: ingest.handle() refuses a revoked one",
     "/mcp": "an AI key, no person; it only reads: owner() is asked again after the body",
 }
@@ -123,6 +125,20 @@ async def test_ninety_at_once(w, monkeypatch):          # noqa: F811
     await asyncio.sleep(.2)
     await w.end("ana@one.test")
     assert {s for s, _ in await asyncio.gather(*jobs)} <= {200, 401} and after(w, me) == []
+
+
+async def test_nor_a_payment(w):            # noqa: F811
+    b = w.ctx.billing
+    b.mode, b.provider = "test", billing.Mock("", "http://ontagio.test")
+    c, me = await w.person("ana@one.test"), w.id["ana@one.test"]
+    url = (await w.post(c, "billing/checkout", plan="aepd", password=PW))[1]["url"]
+    async with w.db.door() as con:
+        await people.deactivate_user(con, w.keys, me, "local")
+        jobs = [asyncio.create_task(w.post(c, p, **body)) for p, body in (("billing/test/" + url.split("#")[1], {"result": "paid", "n": 0}), ("billing/checkout", {"plan": "aepd", "password": PW}))]
+        await asyncio.sleep(.5)
+        assert not any(j.done() for j in jobs)
+    assert [await j for j in jobs] == [(401, {"error": "signed_out"}), (400, {"error": "bad_password"})]
+    assert w.con.execute("SELECT plan FROM orgs WHERE id=1").fetchone() == ("basico",) and w.n("billing_events") == 0 and w.n("billing_checkouts") == 1
 
 
 @pytest.mark.parametrize("path,body,answer", [

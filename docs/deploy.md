@@ -179,6 +179,7 @@ start: **never change or lose that part.** All others are in `config/ontagio.exa
 | `alerts` | `operator_email`: your address, for failed backups and restarts. `telegram_token` only if you want Telegram | `docs/alerts.md`, 2 and 3 |
 | `triage` | Leave it off. First the open legal points | `docs/decisions.md`, S5 |
 | `mcp` | Nothing. `origins` only for a web page that asks by itself | `docs/mcp.md` |
+| `billing` | Leave `mode` at `off`. With `test`, customers switch plans without paying; `live` does not exist and stops the start | `docs/payments.md` |
 
 Keep passwords in this file and not in environment variables: the services here do not get any. After each change:
 
