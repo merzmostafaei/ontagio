@@ -8,7 +8,7 @@ DEFAULTS = {
     "base_url": "",                 # the address people open, for links in e-mails; empty: http://localhost:<port>
     "timezone": "Europe/Madrid",
     # Written by Ontagio itself the first time it starts its database.
-    "database": {"port": 0, "super_password": "", "owner_password": "", "login_password": "", "app_password": "", "staff_password": ""},
+    "database": {"port": 0, "super_password": "", "owner_password": "", "login_password": "", "app_password": ""},
     # Empty host: messages are only saved as files in server/data/mail/.
     "mail": {"host": "", "port": 587, "security": "starttls", "user": "", "password": "", "from": ""},
 }
