@@ -27,8 +27,9 @@ layer for this path only: the ingest port can then be closed to the internet.
 - Debian or Ubuntu on both sides, and `sudo`. Keep a second SSH session open while you change a firewall.
 - Choose a network that neither side uses. The examples use `10.77.0.0/24`, Ontagio at `10.77.0.1`.
 - **The HTTPS proxy needs a second listener**, on `10.77.0.1:8443`, that passes only `POST /ingest` to
-  `127.0.0.1:8090`. It needs a certificate for a name such as `ingest.ontagio.example`. These proxy files are not here;
-  they belong to the deployment task. The proxy must start after the tunnel, or it cannot open that address.
+  `127.0.0.1:8090`. It needs a certificate for a name such as `ingest.ontagio.example`. The files for Caddy are ready in
+  `deploy/server/wireguard/`; how to use them: `docs/deploy.md`, "Optional: WireGuard". The proxy must start after the tunnel, or it cannot
+  open that address.
 - When every agent uses the tunnel, you can refuse `/ingest` on the public port 443 in the proxy. Not before.
 - Open UDP 51820 to the server, in the server's firewall and in the Hetzner Cloud firewall if you use one.
 

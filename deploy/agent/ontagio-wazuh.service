@@ -1,0 +1,52 @@
+# OPTIONAL: the Ontagio intake for Wazuh, ON THE CLIENT'S SERVER. How to install, check, update and remove it: README.md in this folder.
+[Unit]
+Description=Ontagio intake for Wazuh (only reads)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=exec
+User=ontagio-wazuh
+Group=ontagio-wazuh
+# Which alerts it may read is decided by the groups of the user ontagio-wazuh, or by SupplementaryGroups= in a file
+# of your own (Wazuh in Docker), not here.
+# The settings with the key, and beside them the queue of events that are not sent yet. Only this user can read them.
+StateDirectory=ontagio-wazuh
+StateDirectoryMode=0700
+WorkingDirectory=/var/lib/ontagio-wazuh
+ExecStart=/usr/bin/python3 -B /opt/ontagio-agent/ontagio_wazuh.py /var/lib/ontagio-wazuh/wazuh.json
+Restart=always
+RestartSec=30
+MemoryMax=300M
+UMask=0077
+
+# It may read, write only in its own folder, and talk to the network. Nothing else.
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectClock=yes
+ProtectHostname=yes
+ProtectControlGroups=yes
+ProtectKernelLogs=yes
+ProtectKernelModules=yes
+ProtectKernelTunables=yes
+ProtectProc=invisible
+# AF_UNIX: name look-ups through systemd-resolved.
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+RemoveIPC=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged @resources
+SystemCallErrorNumber=EPERM
+
+[Install]
+WantedBy=multi-user.target
