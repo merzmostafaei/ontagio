@@ -48,6 +48,16 @@ Handed on to later tasks:
 - S10: warn the staff about `mismatch`, `unknown_checkout` and `second_payment` of S11.
 - S12: full licence texts in `web/vendor/LICENSES.txt`.
 
+### After S10 is committed: corrections from the last review of S2 (branch `s12c-fixes`)
+
+They touch `db.py`, `app.py`, `signin.py` and `people.py`, which S10 is editing, so they wait. Proofs: the reviewer's `test_round3.py`.
+
+1. **MEDIUM.** Somebody who floods Ontagio with big messages from an agent key cannot be deactivated from the console: 12 of 12 tries in 40 s got "busy".
+   `/ingest` gets its own turn (one per company, taken before the others); a big message is stored in parts of about 100 events, and `revoked` is checked in each;
+   a deactivation waits longer for the lock (about 8 s) than an invitation. Test: it succeeds within a few seconds during the flood, also from the staff app.
+2. **LOW.** "No, it's not me" can lose its ticket when the company is busy. Answer first; raise the ticket in the background and try again for some minutes. The same for `_guessing()`.
+3. **LOW.** "Busy, nothing was done" is not true for an app or recovery code: it is already used up. Ask for the company's turn once before `confirmed()`, and correct the text.
+
 Rules for every task: own ports and own PostgreSQL test cluster; a time limit on every test run; what a run starts, it stops, also after a failure;
 browser checks one at a time (shared lock); no test is skipped or weakened. Migration numbers: S1 0001, S2 0002, S4 0004, S5 0005, S6 0006, S9 0009, S10 0010, S11 0011.
 
