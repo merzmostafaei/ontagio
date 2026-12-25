@@ -2,6 +2,7 @@ import json
 import os
 import subprocess
 import sys
+import time
 
 import ontagio_agent as oa
 import pytest
@@ -106,9 +107,11 @@ def test_only_https_away_from_this_machine():
 JOURNALCTL = '''#!{python}
 """Stands in for journalctl. Entries are numbers 1..total; the cursor is the number."""
 import json, os, sys, time
-mode, total = open({conf!r}).read().split()
-total, args = int(total), sys.argv[1:]
-assert args[:2] == ["-u", "ssh.service"]
+args = sys.argv[1:]
+assert args[0] == "-u"
+own = {conf!r} + "-" + args[1]
+mode, total = open(own if os.path.exists(own) else {conf!r}).read().split()
+total = int(total)
 after = int(args[args.index("--after-cursor") + 1][1:]) if "--after-cursor" in args else total - 1
 def entry(i):
     sys.stdout.write(json.dumps({{"__CURSOR": f"c{{i}}", "__REALTIME_TIMESTAMP": str((1700000000 + i) * 10**6),
@@ -143,8 +146,8 @@ def journal(tmp_path, monkeypatch):
     monkeypatch.setenv("PATH", f"{program.parent}:{os.environ['PATH']}")
     monkeypatch.setattr(oa, "SECONDS", 2)
 
-    def set_(mode, total):
-        conf.write_text(f"{mode} {total}")
+    def set_(mode, total, unit=""):
+        (tmp_path / f"mode-{unit}" if unit else conf).write_text(f"{mode} {total}")
     set_("good", 1)
     return set_
 
@@ -322,3 +325,126 @@ print(sum(n), resource.getrusage(resource.RUSAGE_SELF).ru_maxrss // 1024)
     done = subprocess.run([sys.executable, "-c", code, os.path.dirname(oa.__file__), str(tmp_path / "state.json")], capture_output=True, text=True, timeout=60)
     n, mb = map(int, done.stdout.split())
     assert n == 100000 and mb < 100, done.stderr
+
+
+SIP = "NOTICE[1] res_pjsip/pjsip_distributor.c: Request 'REGISTER' from '<sip:100@h>' failed for '198.51.100.23:5071' (callid: x) - No matching endpoint found\n"
+
+
+@pytest.mark.parametrize("order", [("sip", "ssh"), ("ssh", "sip"), ("sip", "ssh", "lab"), ("lab", "sip", "ssh"), ("ssh", "lab", "sip"), ("sip", "sip2", "ssh")])
+def test_a_flood_in_one_log_hides_no_other(tmp_path, journal, order):
+    """More new lines in every round than a round can read; and in the journal of ssh and in a small file one line each."""
+    files = {n: tmp_path / f"{n}.log" for n in order if n != "ssh"}
+    for f in files.values():
+        f.write_text("")
+    logs = [{"journal": "ssh.service", "parser": "ssh", "service": "ssh"} if n == "ssh" else {"file": str(files[n]), "parser": "lab" if n == "lab" else "asterisk", "service": n} for n in order]
+    a = reader(tmp_path, logs=logs)
+    a.step()
+
+    def flood():
+        for n, f in files.items():
+            if n != "lab":
+                with f.open("a") as out:
+                    out.write(SIP * 4600)
+    for turn in range(1, 5):                                # whichever log this round begins with
+        flood()
+        journal("good", 1 + turn)
+        if "lab" in files:
+            with files["lab"].open("a") as out:
+                out.write(LINE)
+        a.step()
+        kinds = [e["kind"] for e in a.got]
+        assert a.more and kinds.count("ssh.failed") == turn and kinds.count("session.start") == turn * ("lab" in files) and kinds.count("sip.failed") > turn * 1000
+    while a.more:
+        a.step()
+    assert [e["kind"] for e in a.got].count("sip.failed") == 4 * 4600 * len([n for n in files if n != "lab"]) and len({e["uid"] for e in a.got}) == len(a.got)
+
+
+def test_the_server_is_away_during_a_flood(tmp_path, journal):
+    log = tmp_path / "sip.log"
+    log.write_text("")
+    a = reader(tmp_path, logs=[{"file": str(log), "parser": "asterisk", "service": "asterisk"}, {"journal": "ssh.service", "parser": "ssh", "service": "ssh"}])
+    a.step()
+    send, a.send = a.send, lambda msg: (_ for _ in ()).throw(OSError("away"))
+    log.write_text(SIP * 20000)
+    for n in range(2, 9):
+        journal("good", n)
+        with pytest.raises(OSError):
+            a.step()
+    assert len(a.queue) == oa.MAX_QUEUE - oa.KEEP_FREE
+    a.send = send
+    a.step()
+    a.step()
+    assert seconds_of(a.got) == list(range(2, 9))
+
+
+def test_a_flood_alone_uses_the_whole_round(tmp_path, journal):
+    """In every second round the quiet log comes first and leaves its share."""
+    log = tmp_path / "sip.log"
+    log.write_text("")
+    a = reader(tmp_path, logs=[{"file": str(log), "parser": "asterisk", "service": "asterisk"}, {"journal": "ssh.service", "parser": "ssh", "service": "ssh"}])
+    a.step()
+    log.write_text(SIP * 30000)
+    a.step()
+    a.step()
+    assert len(a.got) == 4500 + 2250
+
+
+def test_the_bytes_of_a_round_are_shared(tmp_path, monkeypatch):
+    monkeypatch.setattr(oa, "MAX_READ", 40000)
+    names = ("a", "b", "c")
+    for n in names:
+        (tmp_path / n).write_text("")
+    a = reader(tmp_path, logs=[{"file": str(tmp_path / n), "parser": "lab", "service": n} for n in names])
+    a.step()
+    long = LINE[:-1] + " " + "x" * 20000 + "\n"             # longer than the share, and still one line
+    (tmp_path / "a").write_text(LINE * 3000)
+    (tmp_path / "b").write_text(long * 3 + "half a line " * 1500)
+    (tmp_path / "c").write_text(LINE)
+    a.step()
+    assert {e["service"] for e in a.got} == set(names) and len(a.got) < 1000
+    rounds = 0
+    while a.more:
+        a.step()
+        rounds += 1
+        assert rounds < 30
+    assert [len([e for e in a.got if e["service"] == n]) for n in names] == [3000, 3, 1]
+
+
+def test_slow_journals_share_the_time(tmp_path, journal, monkeypatch):
+    """Three that hang and a good one: a round ends in time, the good one arrives, and the three are reported, but only after their full time."""
+    monkeypatch.setattr(oa, "SECONDS", .8)
+    monkeypatch.setattr(oa, "ROUND_SECONDS", 1.6)
+    units = [f"u{i}.service" for i in range(4)]
+    a = reader(tmp_path, logs=[{"journal": u, "parser": "ssh", "service": u} for u in units])
+    a.step()
+    for u in units[:3]:
+        journal("hangs", 1, u)
+    journal("good", 5, units[3])
+    for turn in range(12):
+        began = time.monotonic()
+        a.step()
+        assert time.monotonic() - began < 3
+        if turn == 3:
+            assert seconds_of(a.got) == [2, 3, 4, 5] and a.state["unread"] == {u: 1 for u in units[:3]}
+    assert sorted(e["service"] for e in a.got if e["kind"] == "service.down") == [f"log: {u}" for u in units[:3]]
+
+
+def test_two_logs_of_one_service_share_the_ticket(tmp_path):
+    a = agent(tmp_path, logs=[{"file": n, "parser": "lab", "service": "lab"} for n in "ab"] + [{"file": "c", "parser": "lab", "service": "other"}])
+
+    def said():
+        out = [(e["kind"], e["service"]) for e in a.queue]
+        a.queue.clear()
+        return out
+    for _ in range(3):
+        for n in "abc":
+            a.watch(n, "other" if n == "c" else "lab", "x")
+    assert set(said()) == {("service.down", "log: lab"), ("service.down", "log: other")}
+    a.watch("a", "lab", "")
+    assert said() == [] and a.state["unread"] == {"b": 3, "c": 3}               # b still cannot be read, so the ticket stays
+    a.watch("b", "lab", None)
+    a.watch("a", "lab", "x")
+    a.watch("b", "lab", "")
+    assert said() == [("service.up", "log: lab")]                               # one failure of a is no report
+    a.watch("c", "other", "")
+    assert said() == [("service.up", "log: other")]

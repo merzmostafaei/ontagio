@@ -137,7 +137,7 @@ class Intake(oa.Agent):
 
     def lines(self):
         """New lines, a limited part each time."""
-        out, problem = self.tail(self.path_in, self.room())
+        out, problem, _ = self.tail(self.path_in, self.room())
         self.watch(self.path_in, "wazuh", problem)
         return out
 

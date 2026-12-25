@@ -26,9 +26,10 @@ import urllib.request
 VERSION = "0.1.1"
 MAX_QUEUE = 5000
 KEEP_FREE = 500                 # of the queue, for what is not read from a log
-MAX_LINES = 5000                # of one log in one round
-MAX_READ = 4 * 1024 * 1024
-SECONDS = 20
+MAX_LINES = 5000                # of all logs in one round
+MAX_READ = 4 * 1024 * 1024      # the same in bytes; also the longest line
+SECONDS = 20                    # for one journal
+ROUND_SECONDS = 40              # for all of them, so that signs of life keep coming
 
 # --- log lines -> events. A remote person controls parts of these lines (user names, SIP headers), so the address is
 # --- taken only from the place where the program itself writes it.
@@ -81,16 +82,16 @@ def run(*cmd):
         return ""
 
 
-def stream(cmd):
-    """The lines of a program while it writes them. It gets SECONDS; OSError says what went wrong, after the lines that did come."""
+def stream(cmd, seconds):
+    """The lines of a program while it writes them. OSError (TimeoutError after `seconds`) says what went wrong, after the lines that did come."""
     with tempfile.TemporaryFile() as err:
         p = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=err)
         try:
-            rest, skip, end = b"", False, time.monotonic() + SECONDS
+            rest, skip, end = b"", False, time.monotonic() + seconds
             while True:
                 left = end - time.monotonic()
                 if left <= 0 or not select.select([p.stdout], [], [], left)[0]:
-                    raise OSError(f"{cmd[0]} did not finish in {SECONDS} seconds")
+                    raise TimeoutError(f"{cmd[0]} did not finish in {seconds} seconds")
                 block = os.read(p.stdout.fileno(), 65536)
                 if not block:
                     break
@@ -104,7 +105,7 @@ def stream(cmd):
             try:
                 code = p.wait(max(1, end - time.monotonic()))
             except subprocess.TimeoutExpired:
-                raise OSError(f"{cmd[0]} did not finish in {SECONDS} seconds") from None
+                raise TimeoutError(f"{cmd[0]} did not finish in {seconds} seconds") from None
             if code:
                 err.seek(0)
                 raise OSError(f"{cmd[0]} ended with {code}: {err.read(200).decode('utf-8', 'replace').strip()}")
@@ -122,10 +123,14 @@ def inode(path):
         return None
 
 
-def part(f, ino, pos, limit):
-    """(lines, position after them, is there more). At most `limit` whole lines of an open file."""
+def part(f, ino, pos, limit, size):
+    """(lines, position after them, is there more). At most `limit` whole lines and about `size` bytes of an open file."""
     f.seek(pos)
-    block, out = f.read(MAX_READ), []
+    block, out, begin = f.read(size), [], pos
+    full = len(block) == size
+    if b"\n" not in block:                                          # one line longer than our share is still a line
+        block += f.read(MAX_READ - len(block))
+        block = block[:block.find(b"\n") + 1 or None]
     end = block.rfind(b"\n") + 1
     if not end and len(block) == MAX_READ:                          # one endless line: skip it
         end = len(block)
@@ -134,7 +139,7 @@ def part(f, ino, pos, limit):
             return out, pos, True
         out.append((f"{ino}:{pos}:{hashlib.sha256(line).hexdigest()[:16]}", None, line.decode("utf-8", "replace").rstrip()))
         pos += len(line)
-    return out, pos, len(block) == MAX_READ
+    return out, pos, full and pos > begin
 
 
 class Agent:
@@ -147,6 +152,7 @@ class Agent:
             self.state = {}
         self.queue = self.state.setdefault("queue", [])
         self.cpu, self.more, self.problems = None, False, {}       # more: a log has lines that we have not read yet
+        self.turn = 0
 
     def save(self):
         fd, tmp = tempfile.mkstemp(dir=os.path.dirname(os.path.abspath(self.path)))      # mode 0600
@@ -164,14 +170,26 @@ class Agent:
     # --- logs. Each round reads a limited part, and never more than there is room for: what is not read yet waits in the log
     # --- itself. `state` holds how far we are, together with the events that came of it, so nothing is lost and nothing skipped.
     def read_logs(self):
-        self.more = False
-        for s in self.c.get("logs", []):
-            name = s.get("journal") or s["file"]
-            limit = self.room()
-            if limit <= 0:
+        """Room, bytes and time are divided among the logs still to be read, so a flood in one never hides another; what a quiet log
+        leaves goes to those after it. Each round begins with another log, and the first journal of a round may take its full time."""
+        self.more, logs = False, self.c.get("logs", [])
+        start = self.turn % len(logs) if logs else 0
+        logs, self.turn = logs[start:] + logs[:start], self.turn + 1
+        size, end, first = MAX_READ, time.monotonic() + ROUND_SECONDS, True
+        for i, s in enumerate(logs):
+            name, rest = s.get("journal") or s["file"], len(logs) - i
+            room = self.room()
+            if room <= 0:
                 self.more = True
                 break
-            lines, problem = self.journal(s["journal"], limit) if "journal" in s else self.tail(s["file"], limit)
+            limit, share = max(1, room // rest), max(1, size // rest)
+            if "journal" in s:
+                left = (end - time.monotonic()) / sum("journal" in x for x in logs[i:])
+                lines, problem, used = self.journal(s["journal"], limit, share, SECONDS if first else max(.1, min(SECONDS, left)))
+                first = False
+            else:
+                lines, problem, used = self.tail(s["file"], limit, share)
+            size -= used
             self.watch(name, s["service"], problem)
             for key, ts, line in lines:
                 hit = PARSERS[s["parser"]](line)
@@ -182,7 +200,10 @@ class Agent:
         return min(MAX_LINES, MAX_QUEUE - KEEP_FREE - len(self.queue))
 
     def watch(self, name, service, problem):
-        """A log that cannot be read must not look like a quiet one: a line in our own log, and from the third time in a row a ticket."""
+        """A log that cannot be read must not look like a quiet one: a line in our own log, and from the third time in a row a ticket.
+        Logs of the same service share the ticket. problem None: not known this time, so nothing changes."""
+        if problem is None:
+            return
         bad = self.state.setdefault("unread", {})
         if problem:
             bad[name] = bad.get(name, 0) + 1
@@ -193,16 +214,17 @@ class Agent:
                 self.add("service.down", f"log: {service}")
         elif name in bad:
             print(f"can read {name} again", file=sys.stderr, flush=True)
-            if bad.pop(name) >= 3:
+            same = [s.get("journal") or s["file"] for s in self.c.get("logs", []) if s["service"] == service]
+            if bad.pop(name) >= 3 and not any(bad.get(n, 0) >= 3 for n in same):
                 self.add("service.up", f"log: {service}")
             self.problems.pop(name, None)
 
-    def journal(self, unit, limit):
-        """(lines, problem). The position moves with every line, so whatever ends the reading, the next round goes on from there."""
+    def journal(self, unit, limit, most, seconds):
+        """(lines, problem, bytes read). The position moves with every line, so whatever ends the reading, the next round goes on from there."""
         cursors = self.state.setdefault("cursors", {})
         where = ["--after-cursor", cursors[unit]] if unit in cursors else ["-n", "1"]
-        out, first, n, size, moved, problem = [], unit not in cursors, 0, 0, False, ""
-        source = stream(["journalctl", "-u", unit, "-o", "json", "--no-pager", *where])
+        out, first, n, size, moved, problem, late = [], unit not in cursors, 0, 0, False, "", False
+        source = stream(["journalctl", "-u", unit, "-o", "json", "--no-pager", *where], seconds)
         try:
             for raw in source:
                 n, size = n + 1, size + len(raw)
@@ -214,41 +236,47 @@ class Agent:
                         out.append((cursors[unit], at, message))
                 except (ValueError, KeyError, TypeError):
                     problem = "journalctl wrote something that is not a journal entry"
-                if n >= limit or size >= MAX_READ:
+                if n >= limit or size >= most:
                     break
         except OSError as exc:
-            problem = str(exc)
+            problem, late = str(exc), isinstance(exc, TimeoutError)
         finally:
             source.close()
         # Slow or interrupted, but further than before: not a problem, only more to read.
-        self.more = self.more or moved and (n >= limit or size >= MAX_READ or bool(problem))
-        return out, "" if moved else problem
+        self.more = self.more or moved and (n >= limit or size >= most or bool(problem))
+        if late and seconds < SECONDS and not moved:                # it did not have its full time; that comes when it is the first
+            problem = None
+        return out, "" if moved else problem, size
 
-    def tail(self, path, limit):
-        """(lines, problem). After a rotation the rest of the old file comes first."""
-        files, out = self.state.setdefault("files", {}), []
+    def tail(self, path, limit, most=MAX_READ):
+        """(lines, problem, bytes read). After a rotation the rest of the old file comes first."""
+        files, out, used = self.state.setdefault("files", {}), [], 0
         try:
             with open(path, "rb") as f:
                 st = os.fstat(f.fileno())
                 old = files.get(path)
                 if old is None:                                     # first time: only what comes from now on
                     files[path] = [st.st_ino, st.st_size]
-                    return out, ""
+                    return out, "", 0
                 rotated = self.rotated(path, old) if old[0] != st.st_ino else None
                 if rotated:
                     with open(rotated, "rb") as g:
-                        out, pos, more = part(g, old[0], old[1], limit)
+                        out, pos, more = part(g, old[0], old[1], limit, most)
+                    used = pos - old[1]
                     if more:
                         files[path], self.more = [old[0], pos], True
-                        return out, ""
+                        return out, "", used
                 pos = old[1] if old[0] == st.st_ino and old[1] <= st.st_size else 0        # rotated or emptied
-                if len(out) < limit:
-                    lines, pos, more = part(f, st.st_ino, pos, limit - len(out))
-                    out, self.more = out + lines, self.more or more
+                if len(out) < limit and used < most:
+                    begin = pos
+                    lines, pos, more = part(f, st.st_ino, pos, limit - len(out), most - used)
+                    out, used, self.more = out + lines, used + pos - begin, self.more or more
+                else:
+                    self.more = True
                 files[path] = [st.st_ino, pos]
         except OSError as exc:
-            return out, exc.strerror or "error"
-        return out, ""
+            return out, exc.strerror or "error", used
+        return out, "", used
 
     def rotated(self, path, old):
         """Where the file that we were reading is now, or None."""
