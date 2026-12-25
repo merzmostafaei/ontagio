@@ -518,6 +518,22 @@ def test_settle_and_the_model_agree():
         assert got["plan_of"] == (running or (0 if any(e[1] == 1 for e in line) else None)), line
 
 
+async def test_a_payment_that_counted_is_not_shown_as_late(w):
+    """Payments of t3 and t1 and the end of t2 arrive as t3, t1, t2. The one of t1 paid for the subscription; nobody should give it back."""
+    c = await w.person()
+    ref = await w.buy(c)
+    for kind, ago in (("payment.succeeded", 10), ("payment.succeeded", 30)):
+        await w.hook(w.event(ref, kind, ago=ago))
+
+    async def shown():
+        history = (await (await c.get("/api/state")).json())["billing"]["history"]
+        return [(h["type"], h["result"]) for h in history if h["type"] != "checkout"]          # the newest first
+    assert await shown() == [("payment.succeeded", "applied"), ("payment.succeeded", "old")]
+    await w.hook(w.event(ref, "subscription.ended", ago=20))
+    assert await shown() == [("payment.succeeded", "ended"), ("subscription.ended", "applied"), ("payment.succeeded", "applied")]
+    assert w.account() == ("basico", "cancelled", False) and w.results() == ["applied", "old", "applied"]          # what is stored stays
+
+
 async def test_random_stories(w):
     """After every single message, in every order: state, plan, period, cancellation and the history shown are those of the model."""
     rnd, base, company = random.Random(11), datetime.now(timezone.utc).replace(microsecond=0) - timedelta(hours=1), 0
@@ -532,7 +548,11 @@ async def test_random_stories(w):
         ids = [w.con.execute("INSERT INTO billing_checkouts(org_id,user_id,ref,plan,amount,currency,expires) VALUES(%s,%s,%s,%s,%s,'EUR',now()+interval '1 hour') RETURNING id",
                              (org, u["id"], f"chk_{company}_{i}", billing.LEVEL[i], 1000 + i)).fetchone()[0] for i in range(checkouts)]
         w.con.execute("INSERT INTO billing_accounts(org_id,state,checkout_id) VALUES(%s,'waiting',%s)", (org, ids[-1]))
-        arrived, cancelled, wrong = [], set(), []
+        arrived, cancelled, wrong, late = [], set(), [], set()
+
+        def stands(events):
+            running, state, period, said = model(events, ids[-1])
+            return (running, state, period, running or any(e[1] == 1 for e in events)), said
         for number, (kind, i, second) in steps:
             at, name = base + timedelta(seconds=second), f"evt_{company}_{number}"
             running = model(arrived, ids[-1])[0]
@@ -552,7 +572,11 @@ async def test_random_stories(w):
                 if bad:
                     wrong.append((*shown, "mismatch"))
                 else:
+                    before, _ = stands(arrived)
                     arrived.append((at, billing.TYPES.index(kind), name, ids[i], period))
+                    after, now_said = stands(arrived)
+                    if now_said[name] == "applied" and after == before and any(e[3] == ids[i] and e[0] > at for e in arrived):
+                        late.add(name)
             running, state, period, said = model(arrived, ids[-1])
             current = running or ids[-1]
             plan = billing.LEVEL[ids.index(running)] if running else "basico" if any(e[1] == 1 for e in arrived) else "dora"
@@ -560,7 +584,10 @@ async def test_random_stories(w):
                                  ).fetchone() == (plan, state, current, period, current in cancelled, u["id"] if current in cancelled else None), steps
             async with w.db.tenant(org) as con:
                 page = await billing.state(w.ctx, con, u)
-            history = [(h["type"], h["at"], h["plan"], h["amount"], h["result"].replace("old", "applied")) for h in page["history"] if h["type"] != "checkout"]
+            history = [(h["type"], h["at"], h["plan"], h["amount"], h["result"]) for h in page["history"] if h["type"] != "checkout"]
+            for e in arrived:               # "came late": only while a newer one of its kind, or a newer payment, counts
+                if e[2] in late and said[e[2]] == "applied" and any(o[3] == e[3] and o[0] > e[0] and o[1] in (1, e[1]) and said[o[2]] in ("applied", "old") for o in arrived):
+                    said[e[2]] = "old"
             expected = [(billing.TYPES[e[1]], e[0], billing.LEVEL[ids.index(e[3])], 1000 + ids.index(e[3]), said[e[2]]) for e in arrived] + wrong
             assert sorted(history) == sorted(expected) and page["account"]["state"] == state and page["plan"] == plan, steps
             seen.update([state, *said.values()])
@@ -574,7 +601,7 @@ async def test_random_stories(w):
             steps = list(enumerate(story))
             for order in itertools.permutations(steps) if orders is None else [rnd.sample(steps, size) for _ in range(orders)]:
                 await play(order, checkouts)
-    assert all(seen[k] > 2 for k in ("none", "waiting", "active", "past_due", "cancelled", "applied", "ended", "second_payment", "not_current", "cancelled while running")), seen
+    assert all(seen[k] > 2 for k in ("none", "waiting", "active", "past_due", "cancelled", "applied", "old", "ended", "second_payment", "not_current", "cancelled while running")), seen
 
 
 async def test_a_plan_that_was_never_paid_is_left_alone(w):

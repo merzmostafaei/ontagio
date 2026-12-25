@@ -374,4 +374,4 @@ Lock 7011 (payments of one company) is taken after a person's row and never toge
 
 Known limits: a deactivated company keeps its subscription; at a real provider it would go on paying. The mock does not renew it. In `test` mode a
 renewal happens by itself every month. A backup from before a payment does not know that payment.
-The payment history shows what each message means today, with all the others; when a late one changes what a payment counts for, the activity log gets a line.
+The payment history shows what each message means today, with all the others ("came late" only while the newer message that made it so still counts itself); when a late one changes what a payment counts for, the activity log gets a line.
