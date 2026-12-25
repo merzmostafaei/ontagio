@@ -88,7 +88,6 @@ def who(column):
 
 
 async def company(con, org, role):
-    o = await one(con, "SELECT id,name FROM orgs WHERE id=%s", (org,))
     tickets = await rows(con, "SELECT t.id,t.number,t.rule,t.severity,t.stage,t.verdict,t.count,t.first_ts,t.last_ts,t.data,t.closed_at,COALESCE(a.name,'Ontagio') AS agent,"
                          f"CASE WHEN t.stage<>'closed' THEN '' WHEN t.closed_by IS NULL THEN 'rules' ELSE {who('t.closed_by')} END AS closed_by "
                          "FROM tickets t LEFT JOIN agents a ON a.org_id=t.org_id AND a.id=t.agent_id WHERE t.org_id=%s ORDER BY t.stage='closed',t.last_ts DESC LIMIT 200", (org,))
@@ -106,6 +105,9 @@ async def company(con, org, role):
         breaches = [i | {"deadline": i["aware_at"] + AEPD, "fields": {k: i["fields"].get(k, "") for k in cases.FIELDS}} for i in await rows(
             con, "SELECT i.number,i.status,i.aware_at,i.fields,i.approved_at,i.notified_at,i.dismiss_reason,t.number AS ticket,t.rule FROM incidents i "
             "JOIN tickets t ON t.org_id=i.org_id AND t.id=i.ticket_id WHERE i.org_id=%s ORDER BY i.number DESC LIMIT 100", (org,))]
+    # Asked last: if the access ended while we read, the lists above are not complete.
+    if not (o := await one(con, "SELECT id,name FROM orgs WHERE id=%s", (org,))):
+        raise LookupError
     return o | {"tickets": tickets, "agents": agents, "events": events, "cases": breaches}
 
 
@@ -222,8 +224,10 @@ def make_app(ctx, *, secure_cookie=False, letters=None):
     async def members(request):
         me, org = admin(request), number(request)
         async with db.looking(me, org, "people", "admin") as con:
-            out = await one(con, "SELECT id,slug,name,deactivated_at,slug=%s AS ontagio FROM orgs WHERE id=%s", (people.STAFF_ORG, org))
-            out["people"] = await rows(con, "SELECT id,email,name,role,created,joined_at,deactivated_at,erased_at FROM users WHERE org_id=%s ORDER BY deactivated_at IS NOT NULL,id LIMIT 500", (org,))
+            found = await rows(con, "SELECT id,email,name,role,created,joined_at,deactivated_at,erased_at FROM users WHERE org_id=%s ORDER BY deactivated_at IS NOT NULL,id LIMIT 500", (org,))
+            if not (out := await one(con, "SELECT id,slug,name,deactivated_at,slug=%s AS ontagio FROM orgs WHERE id=%s", (people.STAFF_ORG, org))):
+                raise LookupError           # as in company()
+            out["people"] = found
         async with db.door() as con:
             left = await people.cases_left(con, org)
         out["cases_left"] = {"n": left["n"], "deadline": left["aware_at"] and left["aware_at"] + AEPD}

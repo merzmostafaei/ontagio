@@ -7,7 +7,7 @@ from datetime import timedelta
 import psycopg
 import pytest
 
-from ontagio import auth, cases, people, pg, signin
+from ontagio import auth, cases, people, pg, signin, staff
 from ontagio.__main__ import add_user
 from ontagio.db import audit, lock_org, one, rows
 from test_people import MARTA, Crew
@@ -723,6 +723,22 @@ async def test_without_the_right_there_is_no_wait(w):
         rs = await asyncio.gather(*(w.post(x, f"companies/{n}/tickets/1", action="escalate") for x in (c, admin) for n in (2, 999) for _ in range(4)))
         assert rs == [(404, {"error": "not_found"})] * 16 and time.monotonic() - began < 1.5 and not w.inner.changing.used
         assert (await w.post(op, "companies/1/tickets/1", action="escalate"))[0] == 200
+
+
+@pytest.mark.parametrize("part", ["company", "people"])
+async def test_the_access_ends_while_a_page_is_read(w, monkeypatch, part):
+    """Not a 500, no half page, and no line in the log about an opening that did not happen."""
+    email, path = (L1, "companies/1") if part == "company" else (ADMIN, "admin/companies/1")
+    c, real, before = await w.at_work(email), staff.rows, len(w.lines(1))
+
+    async def slow(con, sql, args=()):
+        if "FROM tickets t" in sql or "joined_at" in sql:
+            w.con.execute("UPDATE staff_assignments SET ended_at=now() WHERE ended_at IS NULL")
+            if part == "people":
+                w.con.execute("UPDATE users SET role='staff' WHERE email=%s", (ADMIN,))
+        return await real(con, sql, args)
+    monkeypatch.setattr(staff, "rows", slow)
+    assert await w.get(c, path) == (404, {"error": "not_found"}) and len(w.lines(1)) == before
 
 
 async def test_guessing_a_colleagues_codes_raises_a_ticket(w):
