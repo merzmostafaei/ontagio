@@ -1,0 +1,544 @@
+"""Plans and payment with the mock provider: who may, what counts, and every way to cheat that we could think of."""
+import asyncio
+import copy
+import json
+import logging
+import re
+import socket
+import subprocess
+import time
+from pathlib import Path
+
+import psycopg
+import pytest
+from aiohttp.test_utils import TestServer
+
+from ontagio import billing, config, totp
+from ontagio.__main__ import add_user
+from ontagio.app import make_app
+from ontagio.db import rows
+from ontagio.web_tools import Ctx
+from test_signin import PW, World
+
+ROOT = Path(billing.__file__).resolve().parents[2]
+
+
+class Shop(World):
+    """Company One: a customer, another one and a viewer. Company Two: a customer. billing.mode is test."""
+    def __init__(self, db, root):
+        super().__init__(db, root)
+        self.use(mode="test")
+
+    def use(self, demo=False, **settings):
+        cfg = config.defaults()
+        cfg["billing"] = copy.deepcopy(cfg["billing"]) | settings
+        self.ctx = Ctx(self.db, self.keys, cfg, self.mailer, self.door, demo)
+        self.server = TestServer(make_app(self.ctx, background=False))
+        self.shop = self.ctx.billing
+
+    async def ready(self):
+        self.id = {}
+        for org, mail, role in (("One", "a@one.test", "customer"), ("One", "a2@one.test", "customer"), ("One", "v@one.test", "viewer"), ("Two", "b@two.test", "customer")):
+            u = await add_user(self.db, org, mail, mail, PW, role)
+            self.id[mail] = (u["org_id"], u["id"])
+        self.one, self.two = self.id["a@one.test"][0], self.id["b@two.test"][0]
+        return self
+
+    async def person(self, mail="a@one.test"):
+        return await self.enter(await self.browser(), mail)
+
+    async def buy(self, c, plan="aepd", **more):
+        status, r = await self.post(c, "billing/checkout", **({"plan": plan, "password": PW} | more))
+        assert status == 200, r
+        return r["url"].partition("#")[2]
+
+    async def choose(self, c, ref, result="paid", n=0):
+        return await self.post(c, f"billing/test/{ref}", result=result, n=n)
+
+    def event(self, ref, kind="payment.succeeded", ago=0, id=None, **change):
+        """What a provider would send for this checkout, changed as the test likes."""
+        org, plan, amount, currency = self.con.execute("SELECT org_id,plan,amount,currency FROM billing_checkouts WHERE ref=%s", (ref,)).fetchone() or (self.one, "aepd", 14900, "EUR")
+        o = {"checkout": ref, "org": org, "plan": plan, "amount": amount, "currency": currency, "period_end": time.time() + 30 * 86400}
+        return {"id": id or f"evt_{time.time_ns()}", "type": kind, "created": time.time() - ago, "data": {"object": o | change}}
+
+    async def hook(self, m, header=None, raw=None, c=None, **sign):
+        raw = json.dumps(m).encode() if raw is None else raw
+        headers = {} if header == "" else {billing.HEADER: header or billing.sign(self.shop.provider.secret, raw, **sign)}
+        r = await (c or await self.browser()).post("/billing/webhook", data=raw, headers=headers)
+        return r.status
+
+    def account(self, org=None):
+        """(plan of the company, state, cancelled?)"""
+        return self.con.execute("SELECT o.plan,COALESCE(a.state,'none'),a.cancel_at IS NOT NULL FROM orgs o LEFT JOIN billing_accounts a ON a.org_id=o.id WHERE o.id=%s", (org or self.one,)).fetchone()
+
+    def results(self):
+        return [r[0] for r in self.con.execute("SELECT result FROM billing_events ORDER BY id")]
+
+    def audits(self):
+        return [r[0] for r in self.con.execute("SELECT action FROM audit WHERE action LIKE 'billing.%' ORDER BY id")]
+
+    def everything(self):
+        return [self.con.execute(f"SELECT * FROM {t} ORDER BY 1").fetchall() for t in ("orgs", "billing_checkouts", "billing_events", "billing_accounts", "audit")]
+
+    async def view(self, c):
+        return (await (await c.get("/api/state")).json())["billing"]
+
+
+@pytest.fixture
+async def w(db, root):
+    shop = await Shop(db, root).ready()
+    yield shop
+    for c in shop.clients:
+        await c.close()
+    await shop.door.drain()
+
+
+# --- the way it should go
+
+async def test_buy_renew_fail_cancel(w):
+    c = await w.person()
+    s = await w.view(c)
+    assert s["plan"] == "basico" and s["account"] == {"state": "none"} and s["history"] == [] and s["may"] and s["test_ref"] is None
+    ref = await w.buy(c)
+    assert w.account() == ("basico", "waiting", False)                          # starting changes no plan
+    seen = await (await c.get(f"/api/billing/test/{ref}")).json()
+    assert (seen["plan"], seen["amount"], seen["currency"], seen["page"], seen["n"]) == ("aepd", 14900, "EUR", "open", 0)
+    assert await w.choose(c, ref) == (200, {"result": "applied"})
+    assert w.account() == ("aepd", "active", False)
+    s = await w.view(c)
+    assert 27 * 86400 < s["account"]["period_end"] - time.time() < 32 * 86400 and [h["type"] for h in s["history"]] == ["payment.succeeded", "checkout"]
+    first = s["account"]["period_end"]
+    assert await w.choose(c, ref, "failed", 1) == (200, {"result": "applied"})
+    assert w.account() == ("aepd", "past_due", False)                           # nothing is switched off
+    assert await w.choose(c, ref, "paid", 2) == (200, {"result": "applied"})
+    assert w.account() == ("aepd", "active", False) and (await w.view(c))["account"]["period_end"] > first + 27 * 86400
+    assert await w.post(c, "billing/cancel", password=PW) == (200, {})
+    assert w.account() == ("aepd", "active", True)                              # until the paid period is over
+    assert await w.choose(c, ref, "paid", 3) == (400, {"error": "checkout_closed"}) and (await w.view(c))["test_ref"] is None       # nobody takes another payment
+    await billing.tick(w.ctx)
+    assert w.account() == ("aepd", "active", True)
+    w.con.execute("UPDATE billing_accounts SET period_end=now()-interval '1 minute'")
+    await billing.tick(w.ctx)
+    assert w.account() == ("basico", "cancelled", True)
+    assert w.audits() == ["billing.checkout", "billing.paid", "billing.payment_failed", "billing.paid", "billing.cancel", "billing.ended"]
+    again = await w.buy(c, "dora")                                              # and a new one is possible
+    assert again != ref and (await w.choose(c, again))[0] == 200 and w.account() == ("dora", "active", False)
+
+
+async def test_a_failed_first_payment(w):
+    c = await w.person()
+    ref = await w.buy(c)
+    assert await w.choose(c, ref, "failed") == (200, {"result": "applied"})
+    assert w.account() == ("basico", "none", False) and await w.choose(c, ref, "paid", 1) == (400, {"error": "checkout_closed"})
+    assert await w.buy(c) != ref
+
+
+async def test_time_renews_what_was_not_cancelled(w):
+    c = await w.person()
+    ref = await w.buy(c)
+    await w.choose(c, ref)
+    w.con.execute("UPDATE billing_accounts SET period_end=now()-interval '1 minute'")
+    await asyncio.gather(billing.tick(w.ctx), billing.tick(w.ctx))
+    assert w.results() == ["applied"] * 2 and w.account() == ("aepd", "active", False)
+    await billing.tick(w.ctx)
+    assert len(w.results()) == 2
+    # an unpaid one is left alone, for as long as it takes
+    await w.choose(c, ref, "failed", 2)
+    w.con.execute("UPDATE billing_accounts SET period_end=now()-interval '90 days'")
+    await billing.tick(w.ctx)
+    assert w.account() == ("aepd", "past_due", False)
+    await w.post(c, "billing/cancel", password=PW)
+    await billing.tick(w.ctx)
+    assert w.account() == ("basico", "cancelled", True)
+
+
+# --- who may
+
+async def test_viewer_staff_and_strangers(w):
+    a, v, b, nobody = await w.person(), await w.person("v@one.test"), await w.person("b@two.test"), await w.browser()
+    ref = await w.buy(a)
+    no = (403, {"error": "not_allowed"})
+    assert await w.post(v, "billing/checkout", plan="aepd", password=PW) == no and await w.post(v, "billing/cancel", password=PW) == no and await w.choose(v, ref) == no
+    s = await w.view(v)
+    assert s["may"] is False and s["test_ref"] is None and s["account"]["state"] == "waiting" and ref not in json.dumps(s)
+    assert (await w.post(nobody, "billing/checkout", plan="aepd", password=PW))[0] == 401 and (await w.choose(nobody, ref))[0] == 401 and (await w.post(nobody, "billing/cancel"))[0] == 401
+    assert (await nobody.get(f"/api/billing/test/{ref}")).status == 401
+    # another company's checkout does not exist
+    assert await w.choose(b, ref) == (404, {"error": "not_found"}) and (await b.get(f"/api/billing/test/{ref}")).status == 404
+    assert (await w.view(b))["history"] == [] and await w.post(b, "billing/cancel", password=PW) == (400, {"error": "nothing_to_cancel"})
+    assert (await a.post("/api/billing/checkout", json={"plan": "aepd", "password": PW})).status == 403       # another site cannot send it
+    assert w.account() == ("basico", "waiting", False) and w.results() == []
+    w.con.execute("UPDATE users SET role='admin' WHERE email='a2@one.test'")
+    staff = {"id": w.id["a2@one.test"][1], "org_id": w.one, "role": "admin"}
+    for job in (w.shop.checkout(staff, {"plan": "aepd", "password": PW}, ""), w.shop.cancel(staff, {"password": PW}, "")):
+        with pytest.raises(billing.Refused, match="not_allowed"):
+            await job
+
+
+async def test_the_right_is_looked_up_at_the_last_moment(w, monkeypatch):
+    c = await w.person()
+    real_confirmed = billing.Billing.confirmed
+
+    async def demoted(self, u, body, ip):
+        pw = await real_confirmed(self, u, body, ip)
+        w.con.execute("UPDATE users SET role='viewer' WHERE email='a@one.test'")
+        return pw
+    monkeypatch.setattr(billing.Billing, "confirmed", demoted)
+    assert await w.post(c, "billing/checkout", plan="aepd", password=PW) == (403, {"error": "not_allowed"}) and w.account()[1] == "none"
+
+
+async def test_password_and_app_code(w):
+    c = await w.person()
+    for wrong in ({}, {"password": "wrong"}, {"password": None}):
+        assert await w.post(c, "billing/checkout", plan="aepd", **wrong) == (400, {"error": "bad_password"})
+    assert w.con.execute("SELECT count(*) FROM billing_checkouts").fetchone()[0] == 0
+    ref = await w.buy(c)
+    await w.choose(c, ref)
+    secret, me = totp.new_secret(), w.id["a@one.test"][1]
+    w.con.execute("UPDATE users SET totp=%s WHERE id=%s", (w.keys.seal(secret, me), me))
+    assert await w.post(c, "billing/cancel", password="wrong") == (400, {"error": "bad_password"})
+    assert await w.post(c, "billing/cancel", password=PW) == (400, {"error": "wrong_code"}) and w.account()[2] is False
+    code = totp.code_at(secret, int(time.time() // totp.STEP))
+    assert await w.post(c, "billing/cancel", password=PW, code=code) == (200, {}) and w.account()[2] is True
+    assert await w.post(c, "billing/cancel", password=PW, code=totp.code_at(secret, int(time.time() // totp.STEP) + 1)) == (400, {"error": "already_cancelled"})
+
+
+# --- the browser cannot choose the price
+
+async def test_the_server_decides_the_price(w):
+    c = await w.person()
+    ref = await w.buy(c, "dora", amount=1, cents=1, currency="USD", org=w.two, org_id=w.two)
+    assert w.con.execute("SELECT org_id,plan,amount,currency FROM billing_checkouts").fetchall() == [(w.one, "dora", 39000, "EUR")]
+    await w.post(c, f"billing/test/{ref}", result="paid", n=0, plan="aepd", amount=1, org=w.two)
+    assert w.account() == ("dora", "active", False) and w.account(w.two) == ("basico", "none", False)
+    for plan in ("gratis", "", None, 1, ["aepd"], {"id": "aepd"}, "AEPD"):
+        assert await w.post(c, "billing/checkout", plan=plan, password=PW) == (400, {"error": "unknown_plan"})
+    assert await w.post(c, "billing/checkout", plan="aepd", password=PW) == (400, {"error": "already_paying"})
+    for bad in ({"result": "applied", "n": 0}, {"result": "paid"}, {"result": "paid", "n": True}, {"result": "paid", "n": 2}, {"result": "paid", "n": -1}):
+        assert await w.post(c, f"billing/test/{ref}", **bad) == (400, {"error": "unknown_action"})
+    assert len(w.results()) == 1
+
+
+async def test_double_clicks(w):
+    c = await w.person()
+    refs = set(await asyncio.gather(*(w.buy(c) for _ in range(5))))
+    assert len(refs) == 1 and w.audits() == ["billing.checkout"]
+    ref = refs.pop()
+    got = await asyncio.gather(*(w.choose(c, ref, r) for r in ("paid", "paid", "failed", "paid", "failed")))
+    assert sorted(r["result"] for _, r in got) == ["applied"] + ["repeated"] * 4 and len(w.results()) == 1
+    end = w.con.execute("SELECT period_end FROM billing_accounts").fetchone()
+    await w.choose(c, ref)                                                      # the same page once more, later
+    assert w.con.execute("SELECT period_end FROM billing_accounts").fetchone() == end
+
+
+async def test_double_cancel(w):
+    c = await w.person()
+    await w.choose(c, await w.buy(c))
+    got = await asyncio.gather(*(w.post(c, "billing/cancel", password=PW) for _ in range(4)))
+    assert sorted(s for s, _ in got) == [200, 400, 400, 400] and w.audits().count("billing.cancel") == 1
+
+
+async def test_a_checkout_ends_and_there_is_a_limit(w):
+    c = await w.person()
+    ref = await w.buy(c)
+    w.con.execute("SET session_replication_role=replica")
+    w.con.execute("UPDATE billing_checkouts SET expires=now()-interval '1 second'")
+    w.con.execute("SET session_replication_role=origin")
+    assert await w.choose(c, ref) == (400, {"error": "checkout_closed"}) and (await w.view(c))["account"]["state"] == "none"
+    assert await w.buy(c) != ref
+    for i in range(billing.CHECKOUTS_PER_HOUR - 2):
+        await w.buy(c, ("basico", "dora")[i % 2])
+    assert await w.post(c, "billing/checkout", plan="aepd", password=PW) == (429, {"error": "too_many_checkouts"})
+
+
+# --- the messages of the provider
+
+async def test_forged_messages_change_nothing(w):
+    ref, secret = await w.buy(await w.person()), w.shop.provider.secret
+    before, m = w.everything(), w.event(ref)
+    raw, t = json.dumps(m).encode(), int(time.time())
+    good = billing.sign(secret, raw).partition("v1=")[2]
+    for header in ("", "x", f"t={t}", f"v1={good}", f"t={t},v1=", f"t={t},v0={good}", f"t={t},v1={good[:-1]}", f"t={t},v1={'0' * 64}", f"t={t},v1=é", f"t={t + 1},v1={good}",
+                   f"t={t},t={t},v1={good}", f"t=٣,v1={good}", f"t=-1,v1={good}", f"t={'9' * 400},v1={good}", billing.sign("x" * 32, raw), billing.sign("", raw)):
+        assert await w.hook(m, header) == 400, header
+    changed = json.dumps(m | {"type": "subscription.ended"}).encode()
+    assert await w.hook(None, billing.sign(secret, raw), changed) == 400 and await w.hook(None, billing.sign(secret, raw), raw + b" ") == 400
+    assert w.everything() == before
+    # with more than one signature, one good one is enough: that is how a secret is changed without a gap
+    assert await w.hook(m, f"t={t},v1={'0' * 64},v0=x,v1={billing.sign(secret, raw, t).partition('v1=')[2]},destination=y") == 200
+    assert w.account() == ("aepd", "active", False)
+    with pytest.raises(billing.BadMessage):
+        billing.verify("", raw, billing.sign("", raw))                          # without a secret nothing is good
+
+
+def test_the_signature_is_the_documented_one():
+    """The value was computed with openssl: printf '1700000000.{"a":1}' | openssl dgst -sha256 -hmac test_secret"""
+    out = subprocess.run(["openssl", "dgst", "-sha256", "-hmac", "test_secret"], input=b'1700000000.{"a":1}', capture_output=True, timeout=10).stdout.decode().split()[-1]
+    assert billing.sign("test_secret", b'{"a":1}', 1700000000) == f"t=1700000000,v1={out}"
+
+
+async def test_old_and_future_messages(w):
+    ref = await w.buy(await w.person())
+    m, before = w.event(ref), w.everything()
+    for t in (time.time() - 310, time.time() + 310, 0):
+        assert await w.hook(m, t=t) == 400
+    assert await w.hook(w.event(ref, ago=-4000)) == 400                         # signed now, but it claims to be from the future
+    assert w.everything() == before
+    assert await w.hook(m, t=time.time() - 280) == 200 and w.account()[1] == "active"
+
+
+async def test_broken_and_oversized_messages(w):
+    ref = await w.buy(await w.person())
+    before, m = w.everything(), w.event(ref)
+    for raw in (b"", b"x", b"[]", b"null", b"\xff\xfe", b"[" * 60000, b'{"type":1}', b'{"type":"payment.succeeded"}', b'{"type":"payment.succeeded","data":{"object":[]}}'):
+        assert await w.hook(None, raw=raw) == 400, raw[:40]
+    for change in ({"amount": "14900"}, {"amount": 14900.0}, {"amount": True}, {"amount": -1}, {"org": "1"}, {"org": None}, {"currency": "eur"}, {"currency": None}, {"plan": "a\0"}, {"plan": 1},
+                   {"checkout": "../x"}, {"checkout": None}, {"period_end": None}, {"period_end": float("nan")}, {"period_end": 1e300}, {"period_end": time.time() - 9999}):
+        assert await w.hook(w.event(ref, **change)) == 400, change
+    for change in ({"id": None}, {"id": "x" * 121}, {"id": "a b"}, {"created": "now"}, {"created": float("inf")}, {"data": None}):
+        assert await w.hook(m | change) == 400, change
+    assert await w.hook(m | {"more": "x" * billing.MAX_BODY}) == 413
+    c = await w.browser()
+
+    async def pieces():                                                         # no length given beforehand
+        for _ in range(20):
+            yield b" " * 8192
+    assert (await c.post("/billing/webhook", data=pieces())).status == 413
+    assert (await c.get("/billing/webhook")).status == 405
+    assert w.everything() == before
+
+
+async def test_unknown_kinds_are_accepted_and_ignored(w):
+    ref = await w.buy(await w.person())
+    before = w.everything()
+    for kind in ("invoice.created", "customer.deleted", "payment.succeeded "):
+        assert await w.hook(w.event(ref, kind)) == 200
+    assert await w.hook(None, raw=b'{"type":"something.new"}') == 200
+    assert w.everything() == before
+
+
+async def test_replays_do_nothing(w):
+    c = await w.person()
+    ref = await w.buy(c)
+    m = w.event(ref)
+    raw = json.dumps(m).encode()
+    header = billing.sign(w.shop.provider.secret, raw)
+    assert await w.hook(None, header, raw) == 200
+    before = w.everything()
+    for _ in range(3):
+        assert await w.hook(None, header, raw) == 200                           # caught on the way and sent again
+    assert await w.hook(m, t=time.time() - 5) == 200                            # sent again by the provider, with a new signature
+    assert await w.hook(w.event(ref, "subscription.ended", id=m["id"])) == 200  # another text under a used number
+    assert w.everything() == before
+
+
+async def test_simultaneous_messages(w):
+    ref = await w.buy(await w.person())
+    c, m = await w.browser(), w.event(ref)
+    assert await asyncio.gather(*(w.hook(m, c=c) for _ in range(8))) == [200] * 8
+    assert w.results() == ["applied"] and w.audits().count("billing.paid") == 1
+    # different ones, in any order: the newest wins
+    many = [w.event(ref, "payment.failed" if i % 2 else "payment.succeeded", ago=100 - i, id=f"evt_x{i}") for i in range(12)] + [w.event(ref, "payment.failed", id="evt_last")]
+    assert await asyncio.gather(*(w.hook(x, c=c) for x in reversed(many))) == [200] * 13
+    assert w.account() == ("aepd", "past_due", False)
+
+
+async def test_wrong_order(w):
+    a, b = await w.person(), await w.person("b@two.test")
+    ref = await w.buy(a)
+    await w.hook(w.event(ref, ago=10))
+    await w.hook(w.event(ref, "payment.failed", ago=20))
+    assert w.account() == ("aepd", "active", False) and w.results() == ["applied", "old"]
+    await w.hook(w.event(ref, "subscription.ended", ago=5))
+    await w.hook(w.event(ref, ago=7))                                           # an earlier payment that comes after the end
+    await w.hook(w.event(ref, ago=1))                                           # and one that says it is newer: an ended one stays ended
+    assert w.account() == ("basico", "cancelled", False) and w.results()[2:] == ["applied", "old", "ended"]
+    # the same second: the order of arrival does not matter
+    for org, c, order in ((w.one, a, (0, 1)), (w.two, b, (1, 0))):
+        ref, at = await w.buy(c), time.time()
+        two = [w.event(ref, k, id=f"evt_{org}_{k[8:]}") | {"created": at} for k in ("payment.failed", "payment.succeeded")]
+        for i in order:
+            await w.hook(two[i])
+        assert w.account(org) == ("aepd", "active", False)
+
+
+async def test_a_message_must_match_our_checkout(w):
+    a, b = await w.person(), await w.person("b@two.test")
+    ref, other = await w.buy(a), await w.buy(b, "basico")
+    for change in ({"org": w.two}, {"plan": "dora"}, {"plan": "basico"}, {"amount": 1}, {"amount": 14901}, {"amount": 0}, {"currency": "USD"}, {"plan": "dora", "amount": 39000}):
+        for kind in ("payment.succeeded", "payment.failed", "subscription.ended"):
+            assert await w.hook(w.event(ref, kind, **change)) == 200
+    assert set(w.results()) == {"mismatch"} and len(w.results()) == 24
+    assert w.account() == ("basico", "waiting", False) and w.account(w.two) == ("basico", "waiting", False)
+    org, details = w.con.execute("SELECT org_id,details FROM audit WHERE action='billing.message_refused' ORDER BY id LIMIT 1").fetchone()
+    assert org == w.one and details == {"reason": "mismatch", "different": ["org"]}
+    assert (await w.view(a))["history"][0]["result"] == "mismatch" and len((await w.view(b))["history"]) == 1
+    # one that we never started
+    assert await w.hook(w.event("chk_never_started")) == 200 and w.results()[-1] == "unknown_checkout"
+    assert w.account() == ("basico", "waiting", False)
+    assert await w.hook(w.event(other)) == 200 and w.account(w.two) == ("basico", "active", False) and w.account() == ("basico", "waiting", False)
+
+
+async def test_two_open_checkouts(w):
+    c = await w.person()
+    first = await w.buy(c)
+    second = await w.buy(c, "dora")
+    assert await w.choose(c, first) == (400, {"error": "checkout_closed"})
+    await w.hook(w.event(first, "payment.failed"))
+    assert w.account() == ("basico", "waiting", False) and w.results() == ["not_current"]
+    await w.hook(w.event(first))                                                # a real provider may still take the money: then it counts
+    assert w.account() == ("aepd", "active", False)
+    await w.hook(w.event(second))
+    assert w.account() == ("aepd", "active", False) and w.results()[-1] == "second_payment"
+    await w.hook(w.event(second, "subscription.ended"))                         # the end of the other one does not end this one
+    assert w.account() == ("aepd", "active", False) and w.results()[-1] == "not_current"
+
+
+async def test_a_late_payment_after_the_end_is_not_cancelled(w):
+    c = await w.person()
+    left_open = await w.buy(c, "dora")
+    await w.choose(c, await w.buy(c))
+    await w.post(c, "billing/cancel", password=PW)
+    w.con.execute("UPDATE billing_accounts SET period_end=now()-interval '1 minute'")
+    await billing.tick(w.ctx)
+    await w.hook(w.event(left_open))
+    assert w.account() == ("dora", "active", False)
+
+
+async def test_a_price_change_leaves_running_ones_alone(w):
+    c = await w.person()
+    ref = await w.buy(c)
+    await w.choose(c, ref)
+    w.shop.prices["aepd"] = 19900
+    assert await w.choose(c, ref, "paid", 1) == (200, {"result": "applied"})
+    assert (await w.view(c))["account"]["amount"] == 14900
+
+
+# --- off, test, live, and the settings
+
+async def test_off_is_the_default(w):
+    assert config.defaults()["billing"]["mode"] == "off" and config.defaults()["billing"]["webhook_secret"] == ""
+    w.use()
+    c = await w.person()
+    s = await w.view(c)
+    assert set(s) == {"mode", "currency", "tax", "plans"} and s["mode"] == "off" and [(p["id"], p["cents"]) for p in s["plans"]] == [("basico", 500), ("aepd", 14900), ("dora", 39000)]
+    no = (404, {"error": "not_available"})
+    assert await w.post(c, "billing/checkout", plan="aepd", password=PW) == no and await w.post(c, "billing/cancel", password=PW) == no and await w.choose(c, "chk_x") == no
+    for method, path in (("GET", "/api/billing/test/chk_x"), ("GET", "/billing/test"), ("POST", "/billing/webhook")):
+        r = await c.request(method, path, headers={"X-Ontagio": "1"})
+        assert (r.status, await r.json()) == no
+    await billing.tick(w.ctx)
+    assert w.shop.provider is None and w.con.execute("SELECT count(*) FROM billing_checkouts").fetchone()[0] == 0
+
+
+async def test_demo_is_always_a_test(w):
+    w.use(demo=True)
+    assert w.shop.mode == "test" and (await (await w.browser()).get("/billing/test")).status == 200
+
+
+def test_live_is_refused():
+    cfg = config.defaults()["billing"]
+    with pytest.raises(SystemExit, match="not built"):
+        billing.check(cfg | {"mode": "live"})
+
+
+async def test_live_stops_the_server(w):
+    for demo in (False, True):
+        with pytest.raises(SystemExit, match="not built"):
+            w.use(demo=demo, mode="live")
+
+
+@pytest.mark.parametrize("change", [
+    {"mode": ""}, {"mode": True}, {"mode": ["test"]}, {"webhook_secret": "short"}, {"webhook_secret": None}, {"currency": "eur"}, {"currency": "JPY"}, {"currency": None},
+    {"tax": {"es": "", "en": "x"}}, {"tax": {"es": "x", "en": 1}}, {"plans": []}, {"plans": None}, {"plans": [{"id": "aepd", "cents": 14900}] * 3},
+    *({"plans": [{"id": "basico", "cents": x}, {"id": "aepd", "cents": 14900}, {"id": "dora", "cents": 39000}]} for x in (0, -500, 5.0, "500", True, None, 99, 10**8)),
+    {"plans": [{"id": "basico", "cents": 500, "free": True}, {"id": "aepd", "cents": 14900}, {"id": "dora", "cents": 39000}]}])
+def test_wrong_settings_stop_the_start(change):
+    with pytest.raises(SystemExit, match="config: billing"):
+        billing.check(config.defaults()["billing"] | change)
+
+
+async def test_prices_and_order_come_from_the_settings(w):
+    w.use(mode="test", currency="USD", plans=[{"id": "dora", "cents": 12345}, {"id": "aepd", "cents": 200}, {"id": "basico", "cents": 100}])
+    c = await w.person()
+    assert [p["id"] for p in (await w.view(c))["plans"]] == ["dora", "aepd", "basico"]
+    ref = await w.buy(c, "dora")
+    assert (await (await c.get(f"/api/billing/test/{ref}")).json())["amount"] == 12345
+
+
+def test_what_a_plan_includes():
+    assert billing.includes("basico", "monitoring") and billing.includes("dora", "cases") and not billing.includes("basico", "cases")
+    assert not billing.includes("dora", "dora_deadlines")                       # planned, so nobody has it
+    assert not billing.includes("unknown", "monitoring")
+    # no other part of the program locks anything behind a plan
+    for f in Path(billing.__file__).parent.glob("*.py"):
+        assert f.name == "billing.py" or "billing.includes" not in f.read_text()
+
+
+# --- the database, the records, the secret and the network
+
+async def test_rights_in_the_database(w):
+    a, b = await w.person(), await w.person("b@two.test")
+    await w.choose(a, await w.buy(a))
+    await w.buy(b)
+    await w.hook(w.event("chk_never_started"))
+    tables, denied = ("billing_checkouts", "billing_events", "billing_accounts"), psycopg.errors.InsufficientPrivilege
+    async with w.db.tenant(w.one) as con:
+        for t in tables:
+            assert {r["org_id"] for r in await rows(con, f"SELECT org_id FROM {t}")} == {w.one}
+    async with w.db.app.connection() as con:
+        for t in tables:
+            assert await rows(con, f"SELECT * FROM {t}") == []
+    for t in tables:
+        for sql in (f"INSERT INTO {t}(org_id) VALUES({w.one})", f"UPDATE {t} SET org_id=org_id", f"DELETE FROM {t}", f"TRUNCATE {t}"):
+            with pytest.raises(denied):
+                async with w.db.tenant(w.one) as con:
+                    await con.execute(sql)
+        for right in ("DELETE", "TRUNCATE"):
+            assert not w.con.execute("SELECT has_table_privilege('ontagio_login',%s,%s)", (t, right)).fetchone()[0]
+    for t in tables[:2]:
+        assert not w.con.execute("SELECT has_any_column_privilege('ontagio_login',%s,'UPDATE')", (t,)).fetchone()[0]
+        for sql in (f"UPDATE {t} SET amount=1", f"DELETE FROM {t}"):
+            with pytest.raises(psycopg.Error, match="append only"):
+                w.con.execute(sql)
+
+
+async def test_no_personal_data_no_secret_no_outside(w, caplog, monkeypatch):
+    caplog.set_level(logging.DEBUG)
+    asked, real = [], socket.socket.connect
+
+    def connect(self, address):
+        asked.append(address)
+        return real(self, address)
+    monkeypatch.setattr(socket.socket, "connect", connect)
+    c = await w.person()
+    ref = await w.buy(c)
+    await w.choose(c, ref)
+    await w.hook(w.event(ref), "t=1,v1=0")
+    await w.hook(w.event(ref, amount=5))
+    await w.post(c, "billing/cancel", password=PW)
+    await billing.tick(w.ctx)
+    page = await (await c.get("/api/state")).text()
+    secret = w.shop.provider.secret
+    stored = str([w.con.execute(f"SELECT * FROM {t}").fetchall() for t in ("billing_checkouts", "billing_events", "billing_accounts")]) + str(
+        w.con.execute("SELECT actor,action,target,details FROM audit WHERE action LIKE 'billing.%'").fetchall())
+    ours = "\n".join(r.getMessage() for r in caplog.records if r.name == "ontagio")          # the server switches the other log (each request) off
+    assert len(secret) >= 43 and secret not in caplog.text and secret not in stored and secret not in page and secret not in repr(w.shop.provider)
+    assert "wrong signature" in ours and ref not in ours and "@" not in stored and PW not in stored
+    assert all(not isinstance(a, tuple) or a[0] in ("127.0.0.1", "::1", "localhost") for a in asked)
+    assert not re.search(r"ClientSession|urllib|http\.client|requests|import socket|https://", Path(billing.__file__).read_text())
+    w.use(mode="test")
+    assert w.shop.provider.secret != secret                                     # a new one at every start
+
+
+async def test_the_pages_say_test_and_ask_for_no_card(w):
+    c = await w.browser()
+    text = await (await c.get("/billing/test")).text() + await (await c.get("/static/billing-test.js")).text()
+    assert "PRUEBA · TEST" in text and "<input" not in text and "nothing is charged" in text and "no se cobra nada" in text
+    assert "PRUEBA" in (ROOT / "web/parts/plans.js").read_text()
+
+
+def test_the_proxy_lets_the_paths_through():
+    line = next(x for x in (ROOT / "deploy/server/Caddyfile").read_text().splitlines() if "path / /link" in x)
+    assert "/billing/webhook" in line.split() and "/billing/test" in line.split()
+
