@@ -407,7 +407,7 @@ async def test_nobody_listens(make, api, root):
 
 
 async def test_pauses_grow(make, api, root):
-    ctx, c, token = await ready(make)
+    ctx, c, token = await ready(make, at_once=1)                        # one after the other, so that the failures can be counted
     ai, api.reply, lengths = ctx.triage, status(500), []
     for n in range(12):
         await fault(c, token, n * 5, service=f"s{n}")
@@ -436,7 +436,11 @@ async def test_a_refused_key_pauses_at_once(make, api, root):
     for n in range(4):
         await fault(c, token, n * 5, service=f"s{n}")
     await rest(ctx)
-    assert len(api.got) == 1
+    asked = len(api.got)
+    assert 1 <= asked <= ctx.cfg["triage"]["at_once"] == 2             # a second question may already be on its way; three failures would be needed otherwise
+    await tick(ctx)
+    await rest(ctx)
+    assert len(api.got) == asked and (await state(c))["triage"]["paused"]
 
 
 async def test_each_company_decides_for_itself(make, api, root):
