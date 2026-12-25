@@ -84,9 +84,10 @@ This is a reading of the licences, not legal advice. All of them allow commercia
 - **MIT, BSD, Apache, PSF:** keep the copyright and licence text when you pass the software on. The Python packages bring theirs along.
 - **LGPL (psycopg):** used unchanged, as a library, on our own server: nothing more to do. If Ontagio is ever handed to a client to
   install, pass on the licence and let them replace the library; the present form, separate packages, allows that.
-- **Open point:** a browser that loads the page gets a copy of the files in `web/vendor/`. MIT and OFL ask for the licence texts with
-  each copy. three and jspdf carry a notice in the file, but the full texts are not in the repository. Add them as
-  `web/vendor/LICENSES.txt`.
+- **In the page:** a browser that loads it gets a copy of the files in `web/vendor/`. MIT and OFL ask for the licence texts with each copy:
+  they are in `web/vendor/LICENSES.txt`, also those of the small parts built into jspdf. After changing a library, change that file too.
+- **Open point:** `web/world.json`, the outlines of the countries, came with the owner's design files. Nothing there says who made it or
+  under which licence. Ask whoever made the design, or replace it with data of a known source, for example Natural Earth (public domain).
 - The agent on a client's server uses only Python itself.
 
 ## How to do it again
