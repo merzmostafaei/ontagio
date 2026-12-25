@@ -107,6 +107,17 @@ async function board(browser) {
 async function cases(browser) {
   const {pw, mails} = await demoServer(CASES); let p = await open(browser, CASES, wide, false), dl; await login(p, 'demo@example.com', pw, mails);
   for (const s of ['agentes', 'vpn', 'incidentes', 'tickets', 'guia', 'ajustes', 'planes']) { await p.click(`[data-sec=${s}]`); await p.waitForTimeout(80); await p.screenshot({path: join(shots, s + '.png')}); }
+  await p.click('[data-sec=ajustes]'); check('AI help is off at first', (await p.textContent('#aiState')) === 'desactivada');
+  await p.click('[data-ai-switch=on]'); await until('AI help is switched on', async () => (await p.textContent('#aiState')) === 'activada');
+  await p.locator('#aiCard').screenshot({path: join(shots, 'ai-settings.png')});
+  await p.click('[data-sec=tickets]');
+  await until('the ticket shows a simulated suggestion', async () => {
+    await p.reload(); await p.waitForSelector('#app:not([hidden])'); await p.click('[data-sec=tickets]'); await p.click('.kc:has-text("Errores repetidos")');
+    return /Sugerencia de la IA\s*SIMULADO[^]*Decide una persona/.test(await p.textContent('#aiBox', {timeout: 1000})); });
+  await p.click('#aiBox summary'); await p.click('[data-ai-sent]'); await until('the page shows what was sent', async () => (await p.textContent('#aiSent')).includes('service_errors'));
+  await p.locator('#dlg').screenshot({path: join(shots, 'ai-ticket.png')}); await p.click('[data-act=close]');
+  await p.click('#lang [data-l=en]'); await p.click('.kc:has-text("Repeated service")'); check('the suggestion in English', (await p.textContent('#aiBox')).includes('A person decides.')); await p.click('[data-act=close]');
+  await p.click('[data-sec=ajustes]'); await p.locator('#aiCard').screenshot({path: join(shots, 'ai-settings-en.png')}); await p.click('#lang [data-l=es]');
   await p.click('[data-sec=guia]'); await p.click('[data-mcp=new]'); await p.fill('#mcpName', 'IA <b>x</b>'); await p.fill('#acPw', pw); await p.click('#mcpForm button.btn'); await p.waitForSelector('#mcpToken');
   const key = await p.textContent('#mcpToken'), ask = () => fetch(`http://localhost:${CASES}/mcp`, {method: 'POST', headers: {'Content-Type': 'application/json', Authorization: 'Bearer ' + key, 'MCP-Protocol-Version': '2025-11-25'},
     body: JSON.stringify({jsonrpc: '2.0', id: 1, method: 'tools/call', params: {name: 'get_overview'}})});
@@ -150,9 +161,10 @@ async function real(browser) {
 from pathlib import Path
 from ontagio import pg
 from ontagio.db import DB
-from ontagio.__main__ import add_user
+from ontagio.__main__ import add_user, server_key
 c = pg.Cluster(Path(os.environ['ONTAGIO_DATA']), fast=True).start()
 c.prepare('ontagio_check')
+server_key(c, 'ontagio_check', c.folder)          # as add-user does: only while there is nobody
 async def go():
     db = await DB(c, 'ontagio_check').open()
     await add_user(db, 'Check', '${mail}', 'Check', '${pass}')

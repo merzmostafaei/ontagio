@@ -5,6 +5,7 @@ Each file exports one function: `export default kit => ({...})`. app.js calls it
 - `sections`: `{key: [icon, title_es, title_en, subtitle_es, subtitle_en]}` adds an entry to the menu.
 - `pages`: `{key: () => html}` the page of that entry.
 - `cards`: `{key: () => html}` html added at the end of any page, for example `ajustes` (settings) or `guia`.
+- `ticket(t)`: html inside the window of one ticket.
 - `onOpen(key)`: a page was opened; load what it needs, then `kit.render()`.
 - `onClick(event, q)`: `q(selector)` is `event.target.closest(selector)`. Return true if it was yours. Called before app.js looks.
 - `onSubmit(form)`: the same for forms (give the form an id of your own).

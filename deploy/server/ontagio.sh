@@ -6,7 +6,7 @@ HERE=$(dirname "$(readlink -f "$0")")
 . "$HERE/lib.sh"
 require_target
 case "${1:-}" in
-    ''|-*) die "usage: ontagio add-staff | add-user | reset-2fa | reset-password | check-log | backup | restore /full/path" ;;
+    ''|-*) die "usage: ontagio add-staff | add-user | reset-2fa | reset-password | check-log | backup | restore /full/path | new-key" ;;
     serve|stop) die "use: systemctl start ontagio, or systemctl stop ontagio" ;;
     restore) case "${2:-}" in /*) ;; *) die "give the full path of the backup" ;; esac ;;
 esac

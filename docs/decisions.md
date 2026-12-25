@@ -37,6 +37,20 @@ the mailbox controls the account. The authenticator app closes this.
 | S1.8 | Restore fills a new database first and then swaps the names; the one before is kept as `ontagio_before_<time>` | A bad backup must not cost the good data. Old ones have to be removed by hand | `Cluster.restore` |
 | S1.9 | The import leaves out sessions, sign-ins in progress and e-mail links: everybody signs in again. Log lines by an address that no longer belongs to anybody become "unknown" | They live for minutes or hours; the old file keeps everything | `sqlite_import.py` |
 | S1.10 | Demo data is made again at every start | Nothing in it is worth keeping | `fresh_demo` |
+| S1.11 | Wrong passwords count per address (8 in 10 minutes; an IPv6 /64 is one address), per IPv6 /48 (24) and, much higher, per account (100). There is no separate counter for e-mail and address together: the one per address has the same limit and always comes first | A stranger who knows only the e-mail must not lock out its owner. **What remains:** somebody with very many addresses can still reach the 100 and block an account for as long as it goes on. A customer gets in with a remembered browser; staff have none | `login()`, `NET_LIMIT`, `ACCOUNT_LIMIT` |
+| S1.12 | A browser remembered for the account has its own counter (8) and is not stopped by the other limits, nor by guessed codes | It has already been approved, and it still needs the password | `login()` |
+| S1.13 | Password-reset messages: 3 per account and hour, counted apart from the 10 others | Anybody can ask for them | `RESETS_PER_HOUR` |
+| S1.14 | At most 30 wrong second factors per account and day, besides 10 in ten minutes. Reaching it opens one high ticket a day, `second_factor_guessing`. The count starts again with `reset-2fa`, `reset-password` and a password change; after a reset by e-mail only without an app. With an app a change does it once a day, or somebody with an open session and the password could change it again and again for new guesses | Whoever gets there has the right password. The owner can be stopped for a day in a new browser; that is better than an open door | `FAILS_PER_DAY` |
+| S1.15 | The note of a wrong password is written after the answer; the counters in memory count before it | Known and unknown addresses must take the same time. A crash in that moment can lose the note, not a normal stop | `_login_failed` |
+| S1.16 | The counters are in memory (at most 50000 keys, the oldest go first) and start again with the server | Simple and fast; wrong codes are counted in the database | `auth.Throttle` |
+| S1.17 | `server.key` is made only for a database without users and log lines. If it is missing or does not fit (authenticator secrets; without any, the line that begins the log), the server, the local commands and a restore stop and change nothing. `check-log` still runs, to name the line. A key lost for good: `new-key`, which asks for a typed sentence, removes all apps and begins the log's chain again; `restore --key-lost` for a backup without its key | A new key would silently lock out everybody with an app and make the log unreadable as proof | `server_key()` |
+| S1.18 | The import checks the old sign-in log first and refuses a changed one. `--accept-broken-log` copies it all the same, and the new log says so. Every import is a line in the new log | The new chain would otherwise make an old change look genuine | `sqlite_import.run` |
+| S1.19 | References to users are not tied to the company (`user_id` → `users(id)`) | Ontagio's own staff act in the records of many companies and belong to none of them. The app role could therefore write the number of a stranger into its own records, and learn that a number exists, nothing else | composite keys, if staff ever get an account per company |
+| S1.20 | Row security is there for a forgotten filter in our own code. **It does not stop somebody who can run any SQL as `ontagio_app`**: that person can set `app.org_id` | PostgreSQL has no secret the app role could not set itself. Against injection the queries use parameters only | one role per company |
+| S1.21 | Programs and connections accept only SCRAM | Another program on our port must never be handed a password in clear text | `Cluster.args`, `Cluster.run` |
+
+Order of the locks: person (`FOR NO KEY UPDATE`), then sign-ins, links and devices, then 7004 (e-mail change), then 7003 (sign-in log), last.
+Never `FOR UPDATE` on `users` or `orgs`: every record refers to them. The company lock 7002 is never taken together with these.
 
 ## S8: WireGuard (templates only)
 
@@ -83,6 +97,36 @@ Known limit: Wazuh was not run. The mapping was checked against the official 4.1
 | 12.10 | 5 failed checks in a row restart Ontagio; skipped during deployments and backups | It must not fight an update | `LIMIT` in `health.sh` |
 | 12.11 | Caddy comes from its own package source | The worker judged Ubuntu's version too old; not looked up | `docs/deploy.md`, step 4 |
 | 12.12 | `MemoryDenyWriteExecute` is left out of the unit | PostgreSQL's JIT needs it | `ontagio.service` |
+
+## S5: AI triage
+
+Off until three things are true: `triage.enabled` in the settings file, a key (there as `triage.api_key` or in the variable `ONTAGIO_AI_KEY`),
+and a customer user of that company has switched it on. **The real API has never been called; everything was tested with an invented server.**
+
+| # | Decision | Why | To change it |
+|---|---|---|---|
+| 5.1 | Model `claude-haiku-5-5`, 0.10 USD per million tokens in and 0.50 out, checked in the Claude docs on 2026-12-25 | The cheapest current Claude model, and made for sorting | `model`, `input_price`, `output_price`, `price_checked` in group `triage`. Whole millionths of a dollar. Always change model and prices together. If the Anthropic workspace is fixed to the USA, set prices 10% higher |
+| 5.2 | A direct HTTPS call with aiohttp, no SDK | One small request; no new dependency. No redirects, no proxy variables, no second try | `Triage.call()` |
+| 5.3 | Sent: rule, severity, number of events, minutes, kind of service, part of the day (local time). The service name is mapped to a fixed list, otherwise "other" | No text from a client's server can reach the model, so nobody can give it orders | `facts()`, `SERVICES` |
+| 5.4 | The answer has only fixed words, **no free text** | Nothing to misuse, and the page shows it in both languages | `SCHEMA`, `REASONS` |
+| 5.5 | "Raise" is done at once and recorded with "AI"; "looks harmless" is only shown | More caution is allowed without a person, less is not. A raised ticket is no longer closed by the rules after 24 quiet hours: a person must close it | `RAISE` |
+| 5.6 | The database refuses, in a transaction marked `app.part = 'ai'`, everything except raising a ticket's stage | A mistake in the program must not close a ticket or touch a case. It is a guard against mistakes, not against somebody who controls the program: that would need a database role of its own | `ai_limits()` in `0005_ai_triage.sql` |
+| 5.7 | Limits per calendar month (UTC): 5 USD for the installation, 1 USD per company | Small and safe; one question costs well under 0.001 USD | `month_cap`, `org_month_cap` |
+| 5.8 | The highest possible cost is reserved before the call. It is given back only if the real use is known, or after a 4xx answer or when no connection was made | Rather count too much than too little | `reserve()`, `call()` |
+| 5.9 | One question per ticket and state, also when it failed; again at 10 times more events. Not after a person marked it as risk | Cost, and no hammering during a fault | `AGAIN` |
+| 5.10 | 3 failures in a row pause all questions for 1 minute, then 2, 4 ... up to 1 hour. A refused key or "too many requests" pauses at once. The pause is forgotten at a restart | Simple; the spending limit still holds | `FAILURES`, `PAUSE` |
+| 5.11 | Only role `customer` can switch it on or off, not `viewer` and not Ontagio's staff. If it is switched off while a question is on its way, the answer is thrown away | It is the company's own decision about its data | `switch()` |
+| 5.12 | Switching on also asks about the L1 tickets that are open at that moment; the page says so | Otherwise nothing would be seen for days | `reserve()` |
+| 5.13 | The demo invents the answer, marks it SIMULATED and never opens a connection. There too it starts switched off | It shows the real way in | `ask()` |
+
+**Open legal points, before the first real company switches it on:**
+- A data processing agreement with Anthropic must be accepted and kept.
+- International transfer: on 2026-12-25 Anthropic's own API offered storage only in the USA and processing only "global" or "USA", not EU-only. The basis for the transfer has to be checked.
+- Anthropic must be listed as a (sub)processor in Ontagio's contract and privacy texts, and customers told before.
+- How long Anthropic keeps requests must be checked and written into the explanation on the settings page.
+- Whether these facts are personal data at all: they name nobody, but together with a company and a time they might. We treat them as if they were.
+
+Known limits: how good the suggestions are is unknown. Only `service_errors` and `disk_high` open L1 tickets today, so the AI sees only those.
 
 ## S6: MCP server for the customer's AI
 

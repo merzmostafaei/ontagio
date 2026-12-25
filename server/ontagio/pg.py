@@ -64,7 +64,7 @@ class Cluster:
 
     def run(self, name, *args, **more):
         """The password goes through the environment, never on the command line, where other users could see it."""
-        env = {**os.environ, "PGPASSWORD": self.set["super_password"], "LC_ALL": "C"}
+        env = {**os.environ, "PGPASSWORD": self.set["super_password"], "PGREQUIREAUTH": "scram-sha-256", "LC_ALL": "C"}
         done = subprocess.run([self.program(name), *map(str, args)], env=env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                               stderr=subprocess.PIPE, text=True, start_new_session=True, **more)
         if done.returncode:
@@ -156,7 +156,8 @@ class Cluster:
     # --- databases
     def args(self, database, role):
         key = {SUPER: "super_password", OWNER: "owner_password", LOGIN: "login_password", APP: "app_password"}[role]
-        return {"host": "127.0.0.1", "port": self.set["port"], "dbname": database, "user": role, "password": self.set[key], "application_name": "ontagio"}
+        return {"host": "127.0.0.1", "port": self.set["port"], "dbname": database, "user": role, "password": self.set[key], "application_name": "ontagio",
+                "require_auth": "scram-sha-256"}           # another program on our port must not be handed the password
 
     def connect(self, database, role):
         return psycopg.connect(**self.args(database, role), autocommit=True)
@@ -207,8 +208,8 @@ class Cluster:
         self.run("pg_restore", "--list", part)          # a file that cannot be read is no backup
         part.rename(file)
 
-    def restore(self, file, stamp, database=REAL):
-        """Into a new database first; only if that works do the names change. The one before is kept."""
+    def restore(self, file, stamp, database=REAL, check=lambda con: None):
+        """Into a new database first; only if that works, and `check` accepts it, do the names change. The one before is kept."""
         if self.exists(database) and self.users_of(database):
             raise SystemExit("Stop Ontagio first.")
         new, before = f"{database}_new_{stamp}", f"{database}_before_{stamp}"
@@ -217,6 +218,8 @@ class Cluster:
             self.run("pg_restore", "-h", "127.0.0.1", "-p", self.set["port"], "-U", SUPER, "-d", new, "--exit-on-error", "--single-transaction", file)
             with self.connect(new, OWNER) as con:
                 migrate(con)
+            with self.connect(new, SUPER) as con:
+                check(con)
         except BaseException:
             with self.connect("postgres", SUPER) as con:            # only the half-filled one that we made a moment ago
                 con.execute(sql.SQL("DROP DATABASE {}").format(sql.Identifier(new)))

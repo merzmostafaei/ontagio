@@ -3,10 +3,14 @@ import json
 import os
 import signal
 import socket
+import struct
 import subprocess
+import threading
 import time
+import urllib.error
 import urllib.request
 
+import psycopg
 import pytest
 
 from homes import free_port, home       # noqa: F401
@@ -94,3 +98,63 @@ def test_another_cluster_never_replaces_the_passwords(home, monkeypatch, tmp_pat
     with pytest.raises(SystemExit, match="another database"):
         pg.Cluster(tmp_path, fast=True).start()
     assert (home.folder / "settings.local.json").read_text() == before
+
+
+def test_the_note_of_a_failed_sign_in_is_saved_before_the_end(home, monkeypatch):
+    port = free_port()
+    p = home.start("serve", "--demo", "--port", port)
+    try:
+        wait_for(port, p)
+        for _ in range(3):
+            r = urllib.request.Request(f"http://127.0.0.1:{port}/api/login", b'{"email":"demo@example.com","password":"wrong"}', {"X-Ontagio": "1", "Content-Type": "application/json"})
+            with pytest.raises(urllib.error.HTTPError, match="401"):
+                urllib.request.urlopen(r, timeout=10)
+    finally:
+        p.send_signal(signal.SIGTERM)                   # at once after the answers
+        p.wait(15)
+    c = home.cluster(monkeypatch).start()
+    try:
+        with c.connect(pg.DEMO, pg.SUPER) as con:
+            assert con.execute("SELECT count(*) FROM auth_log WHERE action='login.failed'").fetchone()[0] == 3
+    finally:
+        assert c.stop_if_idle()
+
+
+def test_a_false_server_on_our_port_never_gets_a_password(home, monkeypatch):
+    """It asks for the password in clear text, as any program that took our port could."""
+    got = []
+
+    def answer(c):
+        with c:
+            c.settimeout(5)
+            while True:
+                n = struct.unpack("!I", c.recv(4))[0]
+                if struct.unpack("!I", c.recv(n - 4)[:4])[0] not in (80877103, 80877104):
+                    break
+                c.sendall(b"N")                         # no TLS, no GSS
+            c.sendall(b"R" + struct.pack("!II", 8, 3))
+            got.append(c.recv(500))
+
+    def listen(s):
+        while True:
+            try:
+                answer(s.accept()[0])
+            except struct.error:
+                pass
+            except OSError:
+                return
+
+    c = home.cluster(monkeypatch)
+    c.set = {"super_password": "INVENTED", "owner_password": "INVENTED", "login_password": "INVENTED", "app_password": "INVENTED"}
+    with socket.create_server(("127.0.0.1", 0)) as s:
+        t = threading.Thread(target=listen, args=(s,), daemon=True)
+        t.start()
+        c.set["port"] = s.getsockname()[1]
+        for role in (pg.SUPER, pg.OWNER, pg.LOGIN, pg.APP):
+            with pytest.raises(psycopg.OperationalError, match="authentication method requirement"):
+                c.connect("x", role)
+        with pytest.raises(SystemExit, match="authentication method requirement"):
+            c.run("pg_dump", "-h", "127.0.0.1", "-p", c.set["port"], "-U", pg.SUPER, "x")
+        s.shutdown(socket.SHUT_RDWR)
+        t.join(5)
+    assert len(got) == 5 and not any(got)
