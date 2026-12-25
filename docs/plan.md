@@ -53,7 +53,10 @@ Handed on to later tasks:
 Pushed to GitHub (private): main with everything up to S12d, tag `s12c-fixes-done`. Rule of the owner: every finished part is committed, checked for secrets and pushed at once;
 unfinished work only on its own branch; never by force.
 
-1. S12: last independent security review of the whole (main at 4f2d3e8). Correct its findings on branch `s12e-final`; all tests, browser check and secrets check on main; push.
+1. S12: the last independent security review of the whole is done (main 6708e4b): good enough for a test server, not for real customers. Corrections, two workers, no shared files:
+   - `s12e-server`: HIGH the address filter of the staff app in the Caddyfile does nothing; a restore makes withdrawn access valid again; a long log backlog blinds the agent.
+   - `s12f-cases`: the rules overwrite a person's "breach" or "risk"; requests without a session are answered late and without limits; a dismissed case can be opened again.
+   Then read the diffs, a second look by the reviewer, all tests, browser check and secrets check on main; tag; push.
 2. `docs/report.md` in simple Persian, shown to the owner; remove clean worktrees; nothing left running.
 
 ### Done: corrections from the last reviews of S2 and S11 (S12c)
