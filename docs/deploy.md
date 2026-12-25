@@ -326,6 +326,9 @@ set --
 
 Never remove `ontagio` itself. Ontagio must be running for this.
 
+A restore that was killed in the middle (power cut, `kill -9`) changes nothing, but leaves a half-filled database `ontagio_new_DATE_TIME`, also with
+personal data. After such an accident look at the list above and, when no restore is running, remove it in the same way with its own name.
+
 ## 12. Update
 
 Your computer: make a new archive with a new name (step 5) and copy it. Server:
