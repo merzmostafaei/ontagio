@@ -32,7 +32,7 @@ from here on the tags are `s01-postgresql`, `s02-deletion`, ...
 | S7 | Wazuh intake adapter | sample alerts become the right events; unknown and broken alerts are counted, not sent; no raw text leaves; Docker files checked by `docker compose config`, not run | done, `s07-wazuh`. Wazuh itself never run |
 | S8 | WireGuard templates and docs | templates parse; no real key in them; nothing on this laptop's network changes | done, `s08-wireguard`. Never run on a real machine. S12 must add the proxy listener for it |
 | S9 | Response console, dry-run | no code path runs a command; approval by a second step; every request, approval and refusal logged | done, `s09-response`. Simulation only |
-| S10 | Staff app: roles, least privilege | separate app and cookie; each role sees only what it may; access tests between companies; customers refused, staff refused in the customer console | built and committed (171641d, `s10-staff`), read by the lead; NOT merged: waits for the security review and the lead's full test run |
+| S10 | Staff app: roles, least privilege | separate app and cookie; each role sees only what it may; access tests between companies; customers refused, staff refused in the customer console | done, `s10-staff-app`. Sent back once after the security review (7 corrections). 668 passed, 1 skipped, 86 browser checks on main; an update and the way back were rehearsed with the real programs |
 | S11 | Payments, mock provider | prices in the settings; signed test webhooks, replay refused; plan changes only from a verified event; no real provider call | done, `s11-payments`. Mock only, off by default. Sent back twice after security reviews (5 and 5 corrections); the last ones were checked by the lead only: include in the final review |
 | S12 | Security, secrets, dependency review; browser check ES and EN; deployment files, `docs/deploy.md` | review findings fixed or listed; all checks pass; deployment files checked without running them here | S12a and S12b (`s12b-deploy`) merged; the final reviews come last |
 
@@ -48,17 +48,15 @@ Handed on to later tasks:
 - S10: warn the staff about `mismatch`, `unknown_checkout` and `second_payment` of S11.
 - S12: full licence texts in `web/vendor/LICENSES.txt`.
 
-### To resume (2026-12-25, 15:30)
+### To resume (2026-12-25, 16:10)
 
-Pushed to GitHub (private): main 248c7a4 with 13 tags, and the branches `s10-staff` (171641d) and `s12c-fixes` (a7d846e). The owner's rule since then: every finished part is committed, checked for secrets and pushed at once;
+Pushed to GitHub (private): main with S10 and 14 tags, branches `s10-staff`, `s12c-fixes` (a7d846e). Rule of the owner: every finished part is committed, checked for secrets and pushed at once;
 unfinished work only on its own branch; never by force.
 
-1. S10: the lead's full run passed (650 passed, 1 skipped, 83 browser checks, secrets clean). The security review is done: 7 findings, sent back to the worker (one commit each).
-   HIGH: the new role's password in the settings file stops a rollback; the staff could close a ticket so that the company can no longer call it a breach.
-   LOW: old MCP keys of staff accounts, lock before right in `acting_for()`, a 500, `staff.js` served by the console, three busy companies. Then read the diff, run all again, merge; tag `s10-staff-app`; push.
-2. S12c (`s12c-fixes`, a7d846e, pushed): all four corrections done; 657 passed, 1 skipped, 83 browser checks (worker's run); read by the lead; second review by another worker goes on.
-   Merge after S10 (join the corrected `s10-staff` first), all tests again, tag, push.
-3. S12: last look at the whole, licence texts, browser check ES and EN, the two mail and proxy notes under "Handed on".
+1. S12c (`s12c-fixes`): the four corrections are done; the second review sent it back for two more (memory of waiting agent messages; one place in the line per person). Then join main, read the diff,
+   all tests, merge, tag `s12c-fixes-done`, push.
+2. S12d (`s12d-licences`): licence texts, committed; merge together with S12c. Open: nobody knows where `web/world.json` comes from.
+3. S12: last independent look at the whole; all tests, browser check and secrets check on main.
 4. `docs/report.md` in simple Persian, shown to the owner; remove clean worktrees; nothing left running.
 
 ### After S10 is committed: corrections from the last review of S2 (branch `s12c-fixes`)
