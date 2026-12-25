@@ -385,9 +385,16 @@ async def state(ctx, con, user):
     started = await rows(con, "SELECT id,'checkout' AS type,created AS at,plan,amount,currency,'applied' AS result FROM billing_checkouts WHERE org_id=%s", (org,))
     events = await rows(con, "SELECT event,checkout_id,type,at,period_end,plan,amount,currency,result FROM billing_events WHERE org_id=%s", (org,))
     _, said = settle([e for e in events if e["result"] != "mismatch"], max((c["id"] for c in started), default=0))
+    last = {}                               # (checkout, type): the time of the newest message that counts
+    for e in events:
+        if said.get(e["event"]) == "applied":
+            k = e["checkout_id"], e["type"]
+            last[k] = max(e["at"], last.get(k, e["at"]))
     for e in events:                        # what it means today, not on the day it came
         mine = said.get(e["event"], "mismatch")
-        e["result"] = "old" if mine == "applied" and e["result"] == "old" else mine
+        if mine == "applied" and e["result"] == "old" and any(last.get((e["checkout_id"], t), e["at"]) > e["at"] for t in ("payment.succeeded", e["type"])):
+            mine = "old"                    # only as long as what made it old still counts itself
+        e["result"] = mine
     history = [{k: h[k] for k in ("type", "at", "plan", "amount", "currency", "result")} for h in sorted(started + events, key=lambda h: h["at"], reverse=True)[:50]]
     return out | {"may": may, "plan": (await one(con, "SELECT plan FROM orgs WHERE id=%s", (org,)))["plan"], "account": a, "history": history,
                   "test_ref": ref if may and a["state"] in ("waiting", "active", "past_due") and not a["cancel_at"] else None}

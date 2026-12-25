@@ -210,12 +210,14 @@ def make_app(ctx, *, secure_cookie=False, letters=None):
             raise Refused("not_allowed", 403)
         return request[USER]
 
-    async def proven(request, sentence=None):
+    async def proven(request, sentence=None, org=None, ending=False):
+        """org: the company whose lock is needed next; without it, the one of the person in the path."""
         me, b = admin(request), await body_of(request)
         if sentence and b.get("typed") != sentence:
             raise Refused("confirmation_needed")
-        await people.confirmed(door, me, b, request[IP])
-        return me, b.get("typed")
+        org = org or await org_of(number(request))
+        await people.confirmed(door, me, b, request[IP], org, ending)
+        return me, b.get("typed"), org
 
     async def org_of(user_id):
         async with db.door() as con:
@@ -236,15 +238,15 @@ def make_app(ctx, *, secure_cookie=False, letters=None):
 
     @routes.post(f"/api/admin/companies/{N}/assign/{U}")
     async def assign(request):
-        me, _ = await proven(request)
-        async with door.work(company=number(request)) as con:
+        me, _, _ = await proven(request, org=number(request))
+        async with door.work(company=number(request), who=me["id"]) as con:
             await people.assign(con, number(request), number(request, "u"), me["id"])
         return answer({})
 
     @routes.post(f"/api/admin/companies/{N}/unassign/{U}")
     async def unassign(request):
-        me, _ = await proven(request)
-        async with door.work(company=number(request)) as con:
+        me, _, _ = await proven(request, org=number(request))
+        async with door.work(company=number(request), who=me["id"]) as con:
             await people.unassign(con, number(request), number(request, "u"), me["id"])
         return answer({})
 
@@ -255,23 +257,23 @@ def make_app(ctx, *, secure_cookie=False, letters=None):
             o = await one(con, "SELECT slug FROM orgs WHERE id=%s", (number(request),))
         if not o:
             raise LookupError
-        me, typed = await proven(request, people.deactivate_sentence(o["slug"]))
-        async with door.work(company=number(request)) as con:
+        me, typed, org = await proven(request, people.deactivate_sentence(o["slug"]), number(request), ending=True)
+        async with door.work(company=org, ending=True, who=me["id"]) as con:
             return answer(await people.deactivate_org(con, door.keys, number(request), me["id"], typed))
 
     @routes.post(f"/api/admin/users/{N}/deactivate")
     async def end_person(request):
         n = number(request)
-        me, _ = await proven(request, people.end_sentence(n))
-        async with door.work(company=await org_of(n)) as con:
+        me, _, org = await proven(request, people.end_sentence(n), ending=True)
+        async with door.work(company=org, ending=True, who=me["id"]) as con:
             await people.deactivate_user(con, door.keys, n, me["id"])
         return answer({})
 
     @routes.post(f"/api/admin/users/{N}/erase")
     async def erase_person(request):
         n = number(request)
-        me, typed = await proven(request, people.erase_sentence(n))
-        async with door.work(company=await org_of(n)) as con:
+        me, typed, org = await proven(request, people.erase_sentence(n))
+        async with door.work(company=org, who=me["id"]) as con:
             email = (await one(con, "SELECT email FROM users WHERE id=%s", (n,)))["email"]
             await people.erase_user(con, door.keys, n, me["id"], typed)
         return answer({"letters": await people.drop_letters(db, letters, email) if letters else 0})

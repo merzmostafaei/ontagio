@@ -34,7 +34,7 @@ OTHERWISE = {
     "/api/people": "sign-in role: confirmed(), then _may() after the company's lock", f"/api/people/{N}/deactivate": "sign-in role: confirmed(), then _may() after the company's lock",
     "/api/billing/checkout": "sign-in role: door.still() locks the active person", "/api/billing/cancel": "sign-in role: door.still() locks the active person",
     "/api/billing/test/{ref}": "sign-in role: locked_user()", "/billing/webhook": "the payment provider, no person: only a signed message counts",
-    "/ingest": "an agent, no person: ingest.handle() refuses a revoked one",
+    "/ingest": "an agent, no person: ingest.take() refuses a revoked one",
     "/mcp": "an AI key, no person; it only reads: owner() is asked again after the body",
 }
 

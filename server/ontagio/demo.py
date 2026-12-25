@@ -56,8 +56,8 @@ async def seed(db, user):
             "host": name, "os": "Debian 13", "cpu": 38, "ram": 61, "disks": [{"mount": "/", "percent": 44}],
             "ports": [{"port": p, "process": x, "public": pub} for p, x, pub in ports],
             "services": [{"name": s, "up": up} for s, up in services], "location": loc, "destinations": dest}}
+        await ingest.take(db, {"id": aid, "org_id": org_id}, json.dumps(body).encode())
         async with db.tenant(org_id) as con:
-            await ingest.handle(con, {"id": aid, "org_id": org_id}, json.dumps(body).encode())
             # A demo agent has no program behind it that could go silent.
             await con.execute("UPDATE agents SET last_seen=%s WHERE id=%s", (ago(-10 * 365 * 86400), aid))
     async with db.tenant(org_id) as con:

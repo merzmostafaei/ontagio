@@ -72,8 +72,12 @@ S2 takes it before all of them.
 | S2.13 | Ending a company also ends its reminders of the 72 hours. The command says so, and shows before the typed sentence how many breach cases are not finished and how much of the 72 hours the oldest has left | Alerts must stop, but the clock of Art. 33 does not. **Finish those cases first** | `deactivate_org()`, function `cases_left()` in the database: one number and one time, no right to the cases |
 | S2.14 | A response request that needed a second person when it was made keeps needing one, also if that person is deactivated afterwards. It can still be refused or left to expire | Otherwise somebody deactivates the only colleague who could say no and approves the own request | column `responses.needs_second`, which the console cannot change |
 | S2.15 | Events of a deactivated company are still deleted after 30 days. Nothing else of it changes: no new tickets, no closing, no alerts | They hold IP addresses, and the order to keep names tickets, cases and the log, not raw events | `tick()` in `rules.py` |
-| S2.16 | **One busy company cannot stop the others.** In the sign-in role only ONE connection at a time waits for a company's lock, for at most 3 seconds, and each company has one place in the line for it. In the console's role a company has at most 3 of the 6 connections. The turn is taken before the connection. Whoever waits too long gets "busy, nothing was done"; an agent keeps its events and sends them again; the clean-up skips that company until the next round | An agent's big message holds its company's lock for seconds. Four invitations of that company then held all connections over which everybody's session is checked | `Turns`, `tenant()`, `company_door()` in `db.py`; `test_turns.py` |
+| S2.16 | **One busy company cannot stop the others.** In the sign-in role only ONE connection at a time waits for a company's lock, for at most 3 seconds (a deactivation: 8), and each company has one place in the line for it, and one more for deactivations, so that invitations cannot stand before them. Behind that place each person has only one request at a time, so nobody can fill it alone, and one company never has more than two in the common line, however many of its people ask. A deactivation of a number that does not exist, or is already deactivated, is refused before that. In the console's role a company has at most 3 of the 6 connections. The turn is taken before the connection. Whoever waits too long gets "busy, nothing was done"; an agent keeps its events and sends them again; the clean-up skips that company until the next round | An agent's big message holds its company's lock for seconds. Four invitations of that company then held all connections over which everybody's session is checked | `Turns`, `tenant()`, `company_door()` in `db.py`; `test_turns.py` |
 | S2.17 | A second `tenant()` of the same company inside an open one is an error, always | Three such requests would wait for each other | `tenant()` in `db.py` |
+| S2.18 | **An agent cannot protect a person from being deactivated.** One message at a time per company; another one waits at most 8 seconds and then gets 503, and the agent keeps its events. A message is stored in parts of 100 events, each a transaction of its own that asks again whether agent and company are active | Somebody with an agent key and four big messages running could not be deactivated: up to three stood in line for the lock with 2 to 3 seconds each | `take()`, `PART` in `ingest.py`; `messages` in `db.py` |
+| S2.19 | The tickets "somebody denied a sign-in" and "somebody guesses codes" are opened in the background. The answer comes as soon as the denial itself is saved. A busy company is tried again for about 6 minutes, and once more when the program stops | The denial was saved, then the ticket failed with "busy" and nobody ever saw one | `ticket()`, `close()`, `TICKET_GAPS` in `signin.py`. If it cannot be opened, or a stop cuts it off, a line in the program's log names company and ticket, never the person; after a crash there is not even that. The sign-in log always has the event |
+| S2.20 | After the password and before the app or recovery code, the company's lock is asked for once and given back | "Busy" used up a code, and a recovery code exists only once. In the short time after that look it can still happen; the text on the page says so. A decision on a response already asks before (its first check), and payments do not need this lock | `confirmed()` in `people.py`, `proven()` in `staff.py` |
+| S2.21 | **Messages of agents cannot fill the memory.** Of one company at most 12 messages are in memory (one at work, 11 waiting; unread they are small, and a company with a dozen servers must not hear "busy" when all send at once), of all companies together 60; the next one gets 503 before its body is read, and the agent keeps its events. A body has 15 seconds to arrive. It is parsed only when its turn has come, and only version, events and snapshot are kept | Parsed, 512 KiB can take 23 MiB. 40 such messages with one key took 500 MiB while they waited | `bodies`, `all_bodies` in `db.py`; `/ingest` in `app.py`; `read()`, `BODY_SECONDS` in `ingest.py` |
 
 **What erasing empties:** `users` name, e-mail, password, board layout, language, app and setup codes; `mcp_tokens.name`; `orgs.dpo` if it holds the
 person's e-mail or full name (then a new contact must be entered). `mail_links.data`, `devices`, `challenges`, `sessions` and `recovery_codes` were
@@ -111,12 +115,28 @@ active person with a session that was good when it was sent. If the reason was a
 too, the console's database role would need to see sessions, which S1.1 does not want.
 
 **For another program with its own connections (staff app, S10):** run `deactivate_user`, `erase_user` and `deactivate_org` inside
-`db.company_door(org)` or `door.work(company=org)`, never in plain `door()`. For a user number ask `people.org_of()` first, in a short `door()` of its own.
-`Refused("busy", 503)` means: nothing was done, try again. The turns count inside one program; each program has its own pool, so that is enough.
+`db.company_door(org)` or `door.work(company=org)`, never in plain `door()`; add `who=` (the number of the person who asks), and `ending=True` for a deactivation. For a user number ask `people.org_of()` first, in a short `door()` of its own.
+`Refused("busy", 503)` means: nothing was done, try again; only a code typed in the same request may be used up. The turns count inside one program; each program has its own pool, so that is enough.
 The local commands use plain `door()` and wait as long as it takes.
 
-Known limits: while one company is very busy, its own people may read "busy" when they invite or deactivate somebody. With several very busy companies at once
-an invitation or deactivation can wait up to 10 seconds in line and then also get "busy"; signing in is not affected.
+**What parts mean for a message:** the snapshot is stored with the first one, the last sign of life with each. If it ends in the middle (revoked, busy, the server stops),
+the earlier parts stay. Sent again, their events are known by their number and count in no ticket twice; the end result is the same as in one piece. The rules
+see the events in the order of their times, as before. Between two parts a person can close a ticket; the rest of the message may then open a new one, as a second message would.
+One program that sends big messages without a pause makes the other agents of the SAME company wait, or takes all 12 places; they keep their events. Revoke its key.
+
+**The most memory that messages can take:** about 130 MiB, calculated from measured sizes. 60 bodies of 512 KiB, twice while they arrive (60 MiB); one message being parsed,
+never two at the same moment (23 MiB); and of up to 60 companies the cleaned events of one message each (0.7 MiB each). The small network buffers of open connections come on top.
+With more than 60 messages at the same moment some agents get 503 and try again in their next round (15 seconds): raise `all_bodies` when there are that many.
+
+Known limit: five companies that each keep 12 slow messages open hold all 60 places, and then the agents of everybody get 503 until they stop. The agents keep their events,
+signing in and the pages are not affected. The program's log then says, at most once a minute, which companies hold the most places (numbers only): revoke those keys.
+
+**No `MemoryMax` or `MemoryHigh` in `ontagio.service`:** PostgreSQL runs in the same unit. At a hard limit the kernel may kill one of its processes, and then PostgreSQL ends all
+connections and recovers; its file cache counts too. `MemoryHigh` slows down everything in the unit, also a transaction that holds a lock. The program limits itself instead,
+and 4 GB (`docs/deploy.md`) leave room. For a real limit PostgreSQL would first need a unit of its own.
+
+Known limits: while one company is very busy, its own people may read "busy" when they invite or deactivate somebody; several colleagues who ask for deactivations at the same time stand one behind the other. With several very busy companies at once
+an invitation or deactivation can wait up to 20 seconds in line and then also get "busy"; signing in is not affected.
 A message that was already being sent at that moment still arrives; its link is dead. If somebody else typed the Telegram code for the
 person who left, Ontagio cannot know it: unlink the chat by hand. Counters of wrong passwords in memory hold the e-mail address until they are replaced or the server restarts.
 
@@ -373,4 +393,4 @@ Lock 7011 (payments of one company) is taken after a person's row and never toge
 
 Known limits: a deactivated company keeps its subscription; at a real provider it would go on paying. The mock does not renew it. In `test` mode a
 renewal happens by itself every month. A backup from before a payment does not know that payment.
-The payment history shows what each message means today, with all the others; when a late one changes what a payment counts for, the activity log gets a line.
+The payment history shows what each message means today, with all the others ("came late" only while the newer message that made it so still counts itself); when a late one changes what a payment counts for, the activity log gets a line.

@@ -5,7 +5,7 @@ tickets, cases, approvals and logs stay as they were. Erasing then empties the n
 
 For the staff app and the local commands: deactivate_user, erase_user and deactivate_org. Each needs
 - a transaction of the sign-in role in which nothing but the company has been locked yet. In a server that is `db.company_door(org)`
-  or `door.work(company=org)`, never plain `door()`; both may answer Refused("busy", 503). org_of() gives the company of a user
+  or `door.work(company=org)`, for a deactivation with ending=True, and with who=, never plain `door()`; both may answer Refused("busy", 503). org_of() gives the company of a user
   number, in a short transaction of its own before. A local command has its own connections and may wait longer: `db.door()`;
 - `who`: "local" for a command on the server, or the number of the person who does it. They check themselves what that person may
   do; the caller has already asked for password and app code, in a transaction of its own that has ended (confirmed()).
@@ -218,9 +218,14 @@ async def tick(ctx):
 
 
 # --- the customer's own page
-async def confirmed(door, me, body, ip):
-    """Password, and app code if it is on; for the staff it must be on. A transaction of its own: a wrong code is written to the log, and after the log nothing may be locked."""
+async def confirmed(door, me, body, ip, company, ending=False):
+    """Password, and app code if it is on; for the staff it must be on. A transaction of its own: a wrong code is written to the log, and after the log nothing may be locked.
+    company, ending: what door.work() will be asked for next. A code works only once, so first a look whether that company is busy just now."""
     pw = await door.confirm(me, body, ip)
+    if me.get("has_totp") or me["role"] in signin.STAFF:
+        async with door.db.company_door(company, ending, me["id"]) as con:
+            if not await one(con, signin.ACTIVE + "u.id=%s", (me["id"],)):          # deactivated while we waited
+                raise Refused("not_allowed", 403)
     async with door.work() as con:
         u = await door.still(con, me, pw)
         if u["totp"] or u["role"] in signin.STAFF:
@@ -234,9 +239,9 @@ async def invite(door, me, body, ip, per_day):
         raise Refused("name_needed")
     if role not in ROLES:
         raise Refused("bad_role")
-    await confirmed(door, me, body, ip)
     org, lang = me["org_id"], "en" if body.get("lang") == "en" else "es"
-    async with door.work(company=org) as con:
+    await confirmed(door, me, body, ip, org)
+    async with door.work(company=org, who=me["id"]) as con:
         await _may(con, me["id"], org)
         if (await one(con, "SELECT count(*) AS n FROM auth_log WHERE org_id=%s AND action IN ('user.invited','user.invite_refused') AND ts>%s", (org, ago(86400))))["n"] >= per_day:
             raise Refused("too_many_invitations", 429)
@@ -267,8 +272,14 @@ def setup(app, ctx):
 
     async def deactivate(request):
         me, n = customer(request), int(request.match_info["n"])
-        await confirmed(door, me, await body_of(request), request[IP])
-        async with door.work(company=me["org_id"]) as con:
+        async with door.db.door() as con:           # only a look, so that nonsense never stands in line for the lock; deactivate_user() asks again
+            u = await one(con, "SELECT deactivated_at FROM users WHERE id=%s AND org_id=%s", (n, me["org_id"]))
+        if not u:
+            raise LookupError
+        if u["deactivated_at"]:
+            raise Refused("already_deactivated")
+        await confirmed(door, me, await body_of(request), request[IP], me["org_id"], ending=True)
+        async with door.work(company=me["org_id"], ending=True, who=me["id"]) as con:
             await deactivate_user(con, door.keys, n, me["id"])
         return answer({})
 
