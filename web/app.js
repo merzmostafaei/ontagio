@@ -34,6 +34,7 @@ const ERR = {
   totp_required: ['Tu cuenta necesita la app de autenticación', 'Your account needs the authenticator app'],
   open_incident: ['Este ticket tiene un caso de brecha abierto. Ciérralo primero.', 'This ticket has an open breach case. Finish it first.'],
   bad_aware_at: ['Indica una hora válida, no futura', 'Enter a valid time, not in the future'], reason_needed: ['Escribe el motivo (mínimo 10 letras)', 'Write the reason (10 letters or more)'],
+  busy: ['Ahora hay mucho trabajo y no se ha hecho nada. Prueba en unos segundos.', 'It is busy right now and nothing was done. Try again in a few seconds.'],
   not_allowed: ['Tu cuenta solo puede mirar', 'Your account can only look'],
   name_needed: ['Falta el nombre', 'The name is missing'], already_breach: ['Este ticket ya tuvo un caso de brecha', 'This ticket already had a breach case'],
 };

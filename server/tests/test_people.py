@@ -716,3 +716,13 @@ def test_commands(home, monkeypatch):               # noqa: F811
     out = home.run("deactivate-org", text="C Uno\ndeactivate company c-uno\n")
     assert "1 active people, no open breach cases" in out and "1 people, 0 agents. Breach cases not finished: 0." in out
     assert "intact" in home.run("check-log")
+
+
+async def test_guessed_codes_open_no_ticket_for_a_closed_company(w):
+    user = {"id": w.id[MARTA], "org_id": w.org[MARTA]}
+    await w.door._guessing(user)
+    assert w.n("tickets", "rule='second_factor_guessing'") == 1
+    w.con.execute("DELETE FROM tickets")
+    await w.close_company("one")
+    await w.door._guessing(user)
+    assert w.n("tickets") == 0

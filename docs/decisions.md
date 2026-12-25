@@ -72,6 +72,8 @@ S2 takes it before all of them.
 | S2.13 | Ending a company also ends its reminders of the 72 hours. The command says so, and shows before the typed sentence how many breach cases are not finished and how much of the 72 hours the oldest has left | Alerts must stop, but the clock of Art. 33 does not. **Finish those cases first** | `deactivate_org()`, function `cases_left()` in the database: one number and one time, no right to the cases |
 | S2.14 | A response request that needed a second person when it was made keeps needing one, also if that person is deactivated afterwards. It can still be refused or left to expire | Otherwise somebody deactivates the only colleague who could say no and approves the own request | column `responses.needs_second`, which the console cannot change |
 | S2.15 | Events of a deactivated company are still deleted after 30 days. Nothing else of it changes: no new tickets, no closing, no alerts | They hold IP addresses, and the order to keep names tickets, cases and the log, not raw events | `tick()` in `rules.py` |
+| S2.16 | **One busy company cannot stop the others.** In the sign-in role only ONE connection at a time waits for a company's lock, for at most 3 seconds, and each company has one place in the line for it. In the console's role a company has at most 3 of the 6 connections. The turn is taken before the connection. Whoever waits too long gets "busy, nothing was done"; an agent keeps its events and sends them again; the clean-up skips that company until the next round | An agent's big message holds its company's lock for seconds. Four invitations of that company then held all connections over which everybody's session is checked | `Turns`, `tenant()`, `company_door()` in `db.py`; `test_turns.py` |
+| S2.17 | A second `tenant()` of the same company inside an open one is an error, always | Three such requests would wait for each other | `tenant()` in `db.py` |
 
 **What erasing empties:** `users` name, e-mail, password, board layout, language, app and setup codes; `mcp_tokens.name`; `orgs.dpo` if it holds the
 person's e-mail or full name (then a new contact must be entered). `mail_links.data`, `devices`, `challenges`, `sessions` and `recovery_codes` were
@@ -102,11 +104,18 @@ deleted at the deactivation, like the Telegram chat. The local command also remo
 - whether an erasure may be refused or limited for records needed for legal claims (Art. 17(3))
 
 What `acting()` does not look at is the session itself. If somebody signs out, signs out everywhere, or changes or resets the password, a request that
-passed the session check before that can still finish: at most the few seconds it waits for a lock or a connection (15 s for a connection). It is still the act of an
+passed the session check before that can still finish: at most the time it waits for its turn, a connection and the lock (up to 15 s each for the first two). It is still the act of an
 active person with a session that was good when it was sent. If the reason was a stolen session, look at the log for that minute. To close this
 too, the console's database role would need to see sessions, which S1.1 does not want.
 
-Known limits: a message that was already being sent at that moment still arrives; its link is dead. If somebody else typed the Telegram code for the
+**For another program with its own connections (staff app, S10):** run `deactivate_user`, `erase_user` and `deactivate_org` inside
+`db.company_door(org)` or `door.work(company=org)`, never in plain `door()`. For a user number ask `people.org_of()` first, in a short `door()` of its own.
+`Refused("busy", 503)` means: nothing was done, try again. The turns count inside one program; each program has its own pool, so that is enough.
+The local commands use plain `door()` and wait as long as it takes.
+
+Known limits: while one company is very busy, its own people may read "busy" when they invite or deactivate somebody. With several very busy companies at once
+an invitation or deactivation can wait up to 10 seconds in line and then also get "busy"; signing in is not affected.
+A message that was already being sent at that moment still arrives; its link is dead. If somebody else typed the Telegram code for the
 person who left, Ontagio cannot know it: unlink the chat by hand. Counters of wrong passwords in memory hold the e-mail address until they are replaced or the server restarts.
 
 ## S4: alerts and the mail account

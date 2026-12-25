@@ -3,10 +3,12 @@
 Nothing is ever deleted that a record refers to. Deactivating ends everything a person could still use and keeps the number, so
 tickets, cases, approvals and logs stay as they were. Erasing then empties the name and the address.
 
-For the staff app and the local commands: deactivate_user, erase_user and deactivate_org. Each needs a transaction of the sign-in
-role (`db.door()` or `door.work()`) in which nothing has been locked yet, and `who`: "local" for a command on the server, or the
-number of the person who does it. They check themselves what that person may do; the caller has already asked for password and app
-code, in a transaction of its own that has ended (confirmed()).
+For the staff app and the local commands: deactivate_user, erase_user and deactivate_org. Each needs
+- a transaction of the sign-in role in which nothing but the company has been locked yet. In a server that is `db.company_door(org)`
+  or `door.work(company=org)`, never plain `door()`; both may answer Refused("busy", 503). org_of() gives the company of a user
+  number, in a short transaction of its own before. A local command has its own connections and may wait longer: `db.door()`;
+- `who`: "local" for a command on the server, or the number of the person who does it. They check themselves what that person may
+  do; the caller has already asked for password and app code, in a transaction of its own that has ended (confirmed()).
 
 Order of the locks: the company (7002) FIRST, then the person or, by number, the people; then their sessions and the rest, 7004 or
 7044, and the sign-in log (7003) last. So an invitation, a ticket, a response and a deactivation in one company wait for each other,
@@ -39,7 +41,7 @@ async def _may(con, who, org_id=None):
         raise LookupError
 
 
-async def _org_of(con, user_id):
+async def org_of(con, user_id):
     u = await one(con, "SELECT org_id FROM users WHERE id=%s", (user_id,))
     if not u:
         raise LookupError
@@ -71,7 +73,7 @@ async def _end(con, keys, org_id, people, who, whole=False):
 
 async def deactivate_user(con, keys, user_id, who):
     """By Ontagio's admin, a local command, or a customer for the own company. There is no way back; the address can register again."""
-    org_id = await _org_of(con, user_id)
+    org_id = await org_of(con, user_id)
     await _may(con, who, org_id)
     await lock_org(con, org_id)
     await _may(con, who, org_id)                # again: while we waited, that person may have been deactivated
@@ -94,7 +96,7 @@ async def erase_user(con, keys, user_id, who, typed):
     await _may(con, who)
     if typed != erase_sentence(user_id):
         raise Refused("confirmation_needed")
-    org_id = await _org_of(con, user_id)
+    org_id = await org_of(con, user_id)
     await lock_org(con, org_id)
     await _may(con, who)
     u = await one(con, "SELECT * FROM users WHERE id=%s FOR NO KEY UPDATE", (user_id,))
@@ -167,8 +169,11 @@ async def tick(ctx):
     async with ctx.db.door() as con:
         orgs = [r["org_id"] for r in await rows(con, "SELECT DISTINCT org_id FROM users WHERE joined_at IS NULL AND deactivated_at IS NULL AND created<%s", (ago(signin.OPEN_SECONDS),))]
     for org in orgs:
-        async with ctx.door.work() as con:
-            await end_invitations(con, ctx.door.keys, org)
+        try:
+            async with ctx.door.work(company=org) as con:
+                await end_invitations(con, ctx.door.keys, org)
+        except Refused:                     # busy: the next round comes in 30 seconds
+            pass
 
 
 # --- the customer's own page
@@ -190,8 +195,7 @@ async def invite(door, me, body, ip, per_day):
         raise Refused("bad_role")
     await confirmed(door, me, body, ip)
     org, lang = me["org_id"], "en" if body.get("lang") == "en" else "es"
-    async with door.work() as con:
-        await lock_org(con, org)
+    async with door.work(company=org) as con:
         await _may(con, me["id"], org)
         if (await one(con, "SELECT count(*) AS n FROM auth_log WHERE org_id=%s AND action IN ('user.invited','user.invite_refused') AND ts>%s", (org, ago(86400))))["n"] >= per_day:
             raise Refused("too_many_invitations", 429)
@@ -223,7 +227,7 @@ def setup(app, ctx):
     async def deactivate(request):
         me, n = customer(request), int(request.match_info["n"])
         await confirmed(door, me, await body_of(request), request[IP])
-        async with door.work() as con:
+        async with door.work(company=me["org_id"]) as con:
             await deactivate_user(con, door.keys, n, me["id"])
         return answer({})
 

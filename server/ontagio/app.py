@@ -259,8 +259,11 @@ async def tick(ctx, retention_days=30):
     async with ctx.db.door() as con:
         orgs = [r["id"] for r in await rows(con, "SELECT id FROM orgs")]
     for org in orgs:
-        async with ctx.db.tenant(org) as con:
-            await rules.tick(con, org, retention_days)
+        try:
+            async with ctx.db.tenant(org) as con:
+                await rules.tick(con, org, retention_days)
+        except cases.Refused:               # busy: this company waits for the next round, the others do not
+            log.warning("company %s is busy: its clean-up waits", org)
     await features.tick(ctx)
 
 

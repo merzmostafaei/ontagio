@@ -338,9 +338,12 @@ async def tick(ctx):
     async with ctx.db.door() as con:
         orgs = [r["id"] for r in await rows(con, "SELECT id FROM orgs WHERE deactivated_at IS NULL")]
     for org in orgs:
-        async with ctx.db.tenant(org) as con:
-            await lock_org(con, org)
-            await expire(con, org)
+        try:
+            async with ctx.db.tenant(org) as con:
+                await lock_org(con, org)
+                await expire(con, org)
+        except Refused:                     # busy: the next round comes in 30 seconds
+            pass
 
 
 def setup(app, ctx):

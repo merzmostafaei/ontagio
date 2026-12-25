@@ -92,6 +92,12 @@ async def locked_user(con, user_id):
     return await one(con, ACTIVE + "u.id=%s FOR NO KEY UPDATE OF u", (user_id,))
 
 
+async def still_open(con, org):
+    """Takes the company's lock. It may have been deactivated meanwhile, and then it gets no new tickets."""
+    await lock_org(con, org)
+    return await one(con, "SELECT 1 FROM orgs WHERE id=%s AND deactivated_at IS NULL", (org,))
+
+
 class SignIn:
     """Order of the locks, always: the person's row, then sign-ins in progress, links and devices, then 7004, then the log
     (7003). After the log nothing else is locked; the references to a person and a company share their locks.
@@ -105,11 +111,11 @@ class SignIn:
 
     # --- helpers
     @contextlib.asynccontextmanager
-    async def work(self):
-        """One transaction. Messages leave only after it is saved."""
+    async def work(self, company=None):
+        """One transaction. Messages leave only after it is saved. company: also takes the lock of that company (db.company_door)."""
         letters, guessed = [], []
         try:
-            async with self.db.door() as con:
+            async with self.db.company_door(company) if company else self.db.door() as con:
                 con.outbox, con.guessed = letters, guessed
                 yield con
         except Refused as exc:
@@ -164,8 +170,7 @@ class SignIn:
         try:
             org, key = user["org_id"], f"{user['id']}:{now():%Y-%m-%d}"
             async with self.db.tenant(org) as con:
-                await lock_org(con, org)
-                if not await one(con, "SELECT 1 FROM tickets WHERE org_id=%s AND dedupe=%s", (org, f"second_factor_guessing:0:{key}")):
+                if await still_open(con, org) and not await one(con, "SELECT 1 FROM tickets WHERE org_id=%s AND dedupe=%s", (org, f"second_factor_guessing:0:{key}")):
                     await rules.raise_ticket(con, org, None, "second_factor_guessing", key, "high", now(), FAILS_PER_DAY, {"service": "ontagio", "user_id": user["id"]})
         except Exception:
             log.exception("no ticket for guessed codes")
@@ -411,8 +416,7 @@ class SignIn:
                 out = {"done": "password" if kind == "r" else "joined"}
         if out == {"done": "no"}:
             async with self.db.tenant(u["org_id"]) as con:
-                await lock_org(con, u["org_id"])
-                if await one(con, "SELECT 1 FROM orgs WHERE id=%s AND deactivated_at IS NULL", (u["org_id"],)):          # it may have ended meanwhile
+                if await still_open(con, u["org_id"]):
                     await rules.raise_ticket(con, u["org_id"], None, "signin_denied", str(u["id"]), "high", now(), 1, {"service": "ontagio", "user_id": u["id"]})
         return out
 
