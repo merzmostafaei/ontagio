@@ -13,7 +13,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 LIMIT = 170             # seconds for everything
 AT_ONCE = 4
-SLOW = ("test_key.py", "test_people.py", "test_backup.py", "test_signin.py", "test_triage.py", "test_commands.py")
+SLOW = ("test_key.py", "test_people.py", "test_backup.py", "test_signin.py", "test_triage.py", "test_deploy.py", "test_commands.py")
 sys.path.insert(0, str(HERE.parent))
 
 

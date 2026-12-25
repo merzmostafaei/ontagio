@@ -639,18 +639,33 @@ async def test_the_hourly_limit(w):
 async def test_ingest_does_not_wait_for_a_slow_channel(w):
     c = await w.client("a@one.test")
     await on(c)
-    w.box.once = lambda *a: time.sleep(1.2)
+    sending, go_on, sent = threading.Event(), threading.Event(), []
+
+    def once(*a):                       # a mail server that does not answer until the test lets it
+        sending.set()
+        assert go_on.wait(30)
+        sent.append(a)
+    w.box.once = once
     r = await (await c.post("/api/agents", json={"name": "h", "platform": "x"}, headers=H)).json()
-    t = time.time()
-    for i in range(3):
-        events = [{"uid": f"event-{i}-{n:05d}", "kind": k, "service": "ssh", "ts": time.time(), "src_ip": f"203.0.113.{i}"} for n, k in enumerate(["ssh.failed"] * 6 + ["ssh.accepted"])]
-        x = await c.post("/ingest", json={"events": events}, headers={"Authorization": "Bearer " + r["token"]})
-        assert (await x.json())["stored"] == 7
-        await w.db.settle()
-    assert time.time() - t < 1.2 and w.con.execute("SELECT count(*) FROM tickets").fetchone()[0] == 3
-    # and no transaction is open while it waits
-    assert w.con.execute("SELECT count(*) FROM pg_stat_activity WHERE usename='ontagio_app' AND state='idle in transaction'").fetchone()[0] == 0
+    try:
+        for i in range(3):
+            events = [{"uid": f"event-{i}-{n:05d}", "kind": k, "service": "ssh", "ts": time.time(), "src_ip": f"203.0.113.{i}"} for n, k in enumerate(["ssh.failed"] * 6 + ["ssh.accepted"])]
+            x = await c.post("/ingest", json={"events": events}, headers={"Authorization": "Bearer " + r["token"]})
+            assert (await x.json())["stored"] == 7
+            await w.db.settle()
+        assert w.con.execute("SELECT count(*) FROM tickets").fetchone()[0] == 3
+        assert await asyncio.to_thread(sending.wait, 10) and not sent
+        # And no transaction is open while it waits. Short ones of the search for new alerts may still be ending; one that is
+        # held during the sending would never go away, because the sending has no end here.
+        end = time.time() + 5
+        while w.con.execute("SELECT count(*) FROM pg_stat_activity WHERE datname=current_database() AND usename='ontagio_app' AND state LIKE 'idle in transaction%'").fetchone()[0]:
+            assert time.time() < end, "a transaction stays open during the sending"
+            await asyncio.sleep(.05)
+        assert not sent
+    finally:
+        go_on.set()
     await w.ctx.alerts.settle()
+    assert sent
 
 
 # --- one company and another

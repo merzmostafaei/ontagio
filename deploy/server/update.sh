@@ -26,7 +26,7 @@ finish() {
         stopped) say "nothing was changed; starting $OLD again"; systemctl start ontagio ;;
         switched) go_back ;;
     esac
-    [ "$STEP" = done ] || [ "$code" -ne 0 ] || code=1
+    [ "$STEP" = finished ] || [ "$code" -ne 0 ] || code=1
     exit "$code"
 }
 
@@ -54,6 +54,6 @@ STEP=switched
 switch_to "$NEW"
 systemctl start ontagio
 wait_healthy || exit 1
-STEP=done
+STEP=finished
 echo "$OLD" > "$OPT/previous"
 say "release $NEW works. The earlier one, $OLD, stays installed for rollback.sh."

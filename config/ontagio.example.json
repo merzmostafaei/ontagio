@@ -12,5 +12,9 @@
     "_help": "AI help with L1 tickets (Claude API). Needs enabled=true and a key, here or in the variable ONTAGIO_AI_KEY; each company must also switch it on. See docs/decisions.md, S5, first.",
     "enabled": false,
     "api_key": ""
-  }
+  },
+  "_response": "own_addresses: the public addresses or networks of this Ontagio server; nobody may ask to block them. minutes: how long a request waits for approval.",
+  "response": {"own_addresses": [], "minutes": 30},
+  "_mcp": "docs/mcp.md. per_minute: requests per key. origins: other web pages that may send requests, for example https://ai.your-domain.es; normally none.",
+  "mcp": {"per_minute": 60, "origins": []}
 }

@@ -13,11 +13,11 @@ You decide or buy:
 
 | What | Notes |
 |---|---|
-| Server | Hetzner Cloud **CX23** (2 vCPU, 4 GB, 40 GB), **Ubuntu 24.04 LTS**, in Nuremberg, Falkenstein or Helsinki |
+| Server | Hetzner Cloud **CX23** (2 vCPU, 4 GB, 40 GB), **Ubuntu 24.04 LTS**, in Nuremberg or Helsinki |
 | Domain | Any registrar. One name for the console, for example `console.your-domain.es` |
 | Your fixed address | SSH is open only to it. Without a fixed address, use the Hetzner web console or your provider's range |
 | Mail account (SMTP) | Customers confirm a new device by e-mail. How to choose it and what to fill in: `docs/alerts.md`. Without it messages are only saved as files on the server, and only people with an authenticator app can sign in without your help |
-| Uptime monitor | Something outside the server that opens `/healthz`. In the EU if possible |
+| Uptime monitor | Something outside the server that opens `/healthz` and warns about the end of the certificate. In the EU if possible |
 | Password manager | For the server key, the backup key and the recovery codes |
 
 **Data protection.** Ontagio holds IP addresses, names and breach cases. Before real data:
@@ -42,7 +42,7 @@ a VAT number for EU trade).
 | | Without VAT | With 21 % VAT |
 |---|---|---|
 | CX23 with IPv4 | 5.99 | 7.25 |
-| Hetzner backups, 7 daily copies (20 % of the server's price without IPv4) | 1.10 | 1.33 |
+| Hetzner backups, 7 daily copies (20 % of 5.49, the server's price without IPv4) | 1.10 | 1.33 |
 | Domain, about 12 a year (**estimate**; it depends on the ending and the registrar) | 1.00 | 1.21 |
 | **Total** | **8.09** | **9.79** |
 | Optional: Storage Box BX11, 1 TB, for the encrypted copy | 3.20 | 3.87 |
@@ -53,7 +53,8 @@ a VAT number for EU trade).
 - Not included: mail account, uptime monitor, your time.
 - Sources: [CX and CAX](https://www.hetzner.com/cloud/cost-optimized/), [CPX and backups](https://www.hetzner.com/cloud/regular-performance/),
   [Storage Box](https://www.hetzner.com/storage/storage-box/). The page gives "from 1.098" for backups; that it is 20 % comes from
-  a search result for Hetzner's cloud page. A .es name at INWX was listed at about 6.50 dollars a year by [domainoffer.net](https://domainoffer.net/tld/es/inwx),
+  a search result for Hetzner's cloud page, and it fits: 20 % of 5.49. **Not confirmed:** the price in the order form, the 0.50 for
+  IPv4 alone, a set-up fee for the Storage Box (its page has such a line, without an amount), and when a plan can be ordered again. A .es name at INWX was listed at about 6.50 dollars a year by [domainoffer.net](https://domainoffer.net/tld/es/inwx),
   not by INWX itself.
 
 ## 2. Create the server, DNS and the outer firewall
@@ -80,7 +81,9 @@ Compare the host key with the one in the Hetzner web console. Then, on the serve
 
 ```sh
 apt update && apt full-upgrade
+[ ! -e /var/run/reboot-required ] || reboot    # then connect again
 hostname; ip -br address                       # really the new server?
+timedatectl                                    # "System clock synchronized: yes": the codes of the apps need the right time
 install -d -m 755 /etc/ontagio-server
 cp /etc/machine-id /etc/ontagio-server/target  # "this machine is the Ontagio server"
 ```
@@ -101,11 +104,15 @@ EOF
 sshd -t && systemctl reload ssh                # sshd -t must print nothing
 apt install unattended-upgrades
 dpkg-reconfigure -plow unattended-upgrades     # answer Yes
+cat > /etc/apt/apt.conf.d/52ontagio <<'EOF'
+Unattended-Upgrade::Automatic-Reboot "true";
+Unattended-Upgrade::Automatic-Reboot-Time "04:30";
+EOF
+unattended-upgrade --dry-run                   # must end without an error
 ```
 
-In `/etc/apt/apt.conf.d/50unattended-upgrades` set `Unattended-Upgrade::Automatic-Reboot "true";` and
-`Automatic-Reboot-Time "04:30";`. An update of the package `postgresql` does not restart Ontagio's own database: run
-`systemctl restart ontagio` afterwards, or once a month.
+Security updates of Ubuntu now come by themselves, and the server restarts at 04:30 when one needs it (the server's own time,
+see `timedatectl`; the backup is at 02:30). What they do not cover is in step 14, "Once a month".
 
 ## 4. Install Caddy
 
@@ -119,7 +126,8 @@ chmod o+r /usr/share/keyrings/caddy-stable-archive-keyring.gpg /etc/apt/sources.
 apt update && apt install caddy
 ```
 
-Automatic updates do not cover this source by default. Run `apt upgrade` once a month.
+Automatic updates do not cover this source by default: step 14, "Once a month".
+Our `Caddyfile` was checked with Caddy 2.11.9 (`caddy validate`, on 2026-12-25), not served by it.
 
 ## 5. Install Ontagio
 
@@ -139,11 +147,18 @@ On the server:
 cd /root && sha256sum ontagio-1.0.0.tar.gz     # the same number?
 mkdir unpacked && tar -xzf ontagio-1.0.0.tar.gz -C unpacked
 cp unpacked/deploy/server/server.env.example /etc/ontagio-server/server.env
-nano /etc/ontagio-server/server.env            # DOMAIN and ADMIN_ADDRESSES
+ip -br address show scope global               # which public addresses has this server?
+nano /etc/ontagio-server/server.env            # DOMAIN, PUBLIC_ADDRESSES and ADMIN_ADDRESSES
 unpacked/deploy/server/install.sh /root/ontagio-1.0.0.tar.gz
 ```
 
-It installs PostgreSQL and Python packages, makes the user `ontagio`, and puts everything in place. It starts nothing.
+**`PUBLIC_ADDRESSES`**: the IPv4 address, and for IPv6 the network: from `2a01:…:1::1/64` write `2a01:…:1::/64`. Compare them with
+the Hetzner Console. Without them somebody could ask in the response console to block Ontagio itself. Leave out `127.…`, `10.…` and
+`fe80:…`.
+
+`install.sh` installs PostgreSQL and the Python packages, makes the user `ontagio`, and puts everything in place. It starts
+nothing. The Python packages come from pypi.org, only in the versions and with the hashes of `server/requirements.txt`; one
+different file stops the installation. Tests and their packages are not installed.
 
 | Where | What |
 |---|---|
@@ -151,6 +166,28 @@ It installs PostgreSQL and Python packages, makes the user `ontagio`, and puts e
 | `/etc/ontagio/ontagio.local.json` | settings, with database passwords. Only for `ontagio` |
 | `/etc/ontagio-server/` | settings of this server, marker, firewall |
 | `/var/lib/ontagio/` | database (`pg`), `server.key`, `backups`, saved `mail` |
+
+### The settings
+
+`nano /etc/ontagio/ontagio.local.json`. `install.sh` has written `base_url` and `response`; Ontagio adds its `database` part at the first
+start: **never change or lose that part.** All others are in `config/ontagio.example.json`, and everything is off until you fill it in:
+
+| Group | What to do now | More |
+|---|---|---|
+| `response` | `own_addresses` must be there. When the server's address changes, change it here | `docs/decisions.md`, S9 |
+| `mail` | `host`, `port`, `security`, `user`, `password`, `from`. Port 587 with `starttls`: Hetzner blocks 465 for new accounts | `docs/alerts.md`, 1 |
+| `alerts` | `operator_email`: your address, for failed backups and restarts. `telegram_token` only if you want Telegram | `docs/alerts.md`, 2 and 3 |
+| `triage` | Leave it off. First the open legal points | `docs/decisions.md`, S5 |
+| `mcp` | Nothing. `origins` only for a web page that asks by itself | `docs/mcp.md` |
+
+Keep passwords in this file and not in environment variables: the services here do not get any. After each change:
+
+```sh
+python3 -m json.tool /etc/ontagio/ontagio.local.json > /dev/null && echo good
+ls -l /etc/ontagio/ontagio.local.json          # -rw------- ontagio ontagio
+systemctl restart ontagio                      # only once it is running (step 6)
+journalctl -u ontagio -n 20                    # a wrong setting stops the start and says which one
+```
 
 ## 6. First users
 
@@ -199,8 +236,7 @@ backup. Without it nobody with an authenticator app can sign in; together with a
 1. In the console: **Agentes** → add → save `agent.json`. Its token is shown once.
 2. On the client's server, copy `agent.json` and `ontagio_agent.py` (from `https://console.your-domain.es/agent/ontagio_agent.py`).
 3. `chmod 600 agent.json`, then `python3 ontagio_agent.py agent.json --show`: read what would be sent. Nothing is sent yet.
-4. Start it without `--show`, as a user who may read those logs, and let systemd keep it running. A ready unit for the agent
-   does not exist yet.
+4. Install it as a service with its own user: `deploy/agent/README.md`. There is also how to update and remove it.
 5. The console shows the agent as active in about 30 seconds.
 
 The agent also works without the WireGuard tunnel. For the tunnel see the end of this page.
@@ -220,6 +256,9 @@ The agent also works without the WireGuard tunnel. For the tunnel see the end of
 | `systemctl restart ontagio`, then `journalctl -u ontagio -n 30` and `tail /var/lib/ontagio/pg.log` | "database system is shut down", no recovery |
 | `systemctl start ontagio-backup && ls -l /var/lib/ontagio/backups/daily` | a new file |
 | `ontagio check-log` | intact |
+| `grep -A3 own_addresses /etc/ontagio/ontagio.local.json` | this server's public addresses |
+| `ontagio alert-operator backup_failed` | an e-mail arrives; "off" means no address or no mail account |
+| your computer: the command for the certificate in step 14 | a date weeks ahead |
 | `reboot`, wait 2 minutes | everything is back, `nft list table inet ontagio_fw` too |
 
 ## 11. Backup and a restore exercise
@@ -253,7 +292,17 @@ data, so also in the EU, and delete it afterwards), not on the real one:
 
 On the real server, a restore is: `systemctl stop ontagio`, `ontagio restore FILE`, `systemctl start ontagio`. `server.key` must
 be the one of that backup; if not, the restore stops and nothing changes. The database from
-before is kept inside PostgreSQL under another name; it needs disk space until you remove it by hand.
+before is kept inside PostgreSQL as `ontagio_before_DATE_TIME`. It needs disk space and holds personal data, so remove it when you are
+sure that you do not need it. This cannot be undone:
+
+```sh
+cd / && set -- $(python3 -c 'import json; d = json.load(open("/etc/ontagio/ontagio.local.json"))["database"]; print(d["port"], d["super_password"])')
+PGPASSWORD=$2 psql -h 127.0.0.1 -p $1 -U ontagio_super -d postgres -l                    # look: which ones are there?
+PGPASSWORD=$2 psql -h 127.0.0.1 -p $1 -U ontagio_super -d postgres -c 'DROP DATABASE ontagio_before_DATE_TIME'
+set --
+```
+
+Never remove `ontagio` itself. Ontagio must be running for this.
 
 ## 12. Update
 
@@ -287,14 +336,40 @@ cannot open it. The script then says so and does nothing. You choose:
   it). **Everything written since then is missing in Ontagio:** tickets, breach decisions, the 72 h clock, the log. Write down the
   open cases first.
 
-## 14. Watching it
+## 14. Watching it and keeping it up to date
 
-- On the server: a check every minute; five failures in a row restart Ontagio. A crash is restarted after 10 seconds.
-- **The server cannot tell you that it is dead.** Let the uptime monitor open `https://NAME/healthz` and look for `"ok": true`.
-- Once a week: `systemctl --failed`, `df -h /`, `ls -l /var/lib/ontagio/backups/daily | tail -3`,
-  `journalctl -u ontagio-health --since -7d | grep -c restarting`. With a mail account and `alerts.operator_email` in the settings (`docs/alerts.md`), a failed backup and a restart by the check
-  send you an e-mail; try it with `ontagio alert-operator backup_failed`. A backup that never starts sends nothing, so look anyway.
-- Caddy renews the certificate by itself; let the monitor check its end date.
+**By itself:** a check every minute; five failures in a row restart Ontagio. A crash is restarted after 10 seconds. With a mail account and
+`alerts.operator_email`, a failed backup and a restart by the check send you an e-mail.
+
+**From outside: the server cannot tell you that it is dead.** Let the uptime monitor open `https://NAME/healthz`, look for `"ok": true`,
+and warn when the certificate has less than 14 days left.
+
+**The certificate** comes from Let's Encrypt, and Caddy renews it by itself, long before the end. Certificates last 90 days today; Let's Encrypt has
+announced 64 days from 10 February 2027 and 45 days from 16 February 2028
+([source](https://letsencrypt.org/2025/12/02/from-90-to-45), read on 2026-12-25). So a renewal that fails leaves you less and less
+time. Renewal needs port 80 or 443 open and the DNS record in place. Look at the date, from your computer:
+
+```sh
+echo | openssl s_client -connect NAME:443 -servername NAME 2>/dev/null | openssl x509 -noout -enddate
+```
+
+**Once a week:** `systemctl --failed`, `df -h /`, `ls -l /var/lib/ontagio/backups/daily | tail -3`,
+`journalctl -u ontagio-health --since -7d | grep -c restarting`. A backup that never starts sends nothing, so look.
+
+**Once a month**, after a look at the last backup:
+
+```sh
+apt update && apt upgrade                      # also Caddy, which the automatic updates leave out
+systemctl restart ontagio                      # a new PostgreSQL works only after this
+grep 'starting PostgreSQL' /var/lib/ontagio/pg.log | tail -1
+[ ! -e /var/run/reboot-required ] || reboot
+```
+
+The version in the last line must be **16.16 or newer**: 16.16 closed a hole in PostgreSQL's row security, which keeps the companies apart here
+(CVE-2026-120154). Ubuntu 24.04 has had it since 7 December 2026.
+
+**Also once a month, on your computer:** look for new security notices about our packages, as `docs/dependencies.md` says. New Python packages
+reach the server only with a new release (step 12).
 
 ## 15. When it fails
 
@@ -329,8 +404,9 @@ snapshots, the Storage Box and the DNS records on their websites. This cannot be
 Follow `deploy/wireguard/README.md` first. Then on this server:
 
 1. Public DNS: `ingest.your-domain.es` → the server's **public** address. Let's Encrypt checks the name there, on 80 and 443. Only
-   the clients' `/etc/hosts` says `10.77.0.1`. We could not confirm in Caddy's documentation that this works for a site on port
-   8443; try it on a test server first.
+   the clients' `/etc/hosts` says `10.77.0.1`. `caddy validate` accepts the listener together with our `Caddyfile`, and Caddy's
+   documentation says that port 80 or 443 must be open from outside, which they are. It does not speak of a site bound to another
+   address, so **try the certificate on a test server first.**
 2. `server.env`: `WIREGUARD=yes`; then `firewall.sh try` and `keep`; UDP 51820 in the Cloud Firewall. Load `firewall.nft.example` of the
    WireGuard folder too: it keeps clients apart. The two tables work together.
 3. Copy `wireguard/ingest.caddy` to `/etc/caddy/ontagio.d/` with your name in it, and `wireguard/caddy-after-tunnel.conf` to
@@ -342,8 +418,16 @@ remove `ingest.caddy` and restart Caddy to bring it back.
 
 ## Later: the staff app
 
-`Caddyfile` has a block for `staff.ontagio.example` → 127.0.0.1:8091, switched off. When the app exists: remove the `#`, put your
-address in `remote_ip`, add the DNS record and a systemd unit for it.
+It will listen on 127.0.0.1:8091 (task S10). Nothing is prepared except the block in `Caddyfile`, switched off. What must be added, and where:
+
+| Where | What |
+|---|---|
+| `deploy/server/systemd/` | a unit whose name begins with `ontagio`; `install.sh` and `update.sh` then copy it by themselves |
+| `update.sh`, `rollback.sh` | stop and start it together with `ontagio`. `ontagio restore` refuses while the staff app is connected to the database |
+| its unit | order it after `ontagio.service`, and end it with that one (`PartOf=`). PostgreSQL is a child of the program that starts it first, so systemd would end it with that service |
+| `health.sh`, step 6 and 10 of this page | its own check, and `enable` |
+| `Caddyfile` | remove the `#`, put your address in `remote_ip`, add the DNS record |
+| the server's settings | whatever its module defines, also in `config/ontagio.example.json` |
 
 ## Caddy facts we rely on
 

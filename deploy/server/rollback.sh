@@ -7,7 +7,7 @@ set -eu
 HERE=$(dirname "$(readlink -f "$0")")
 . "$HERE/lib.sh"
 require_target
-TO= FILE=
+TO='' FILE=''
 while [ $# -gt 0 ]; do
     case "$1" in
         --restore-database) [ $# -ge 2 ] || die "which backup file?"; FILE=$2; shift 2 ;;
@@ -45,7 +45,7 @@ finish() {
         stopped) say "going on with release $NOW; the database was not changed"; switch_to "$NOW"; systemctl start ontagio ;;
         started) say "release $TO does not answer. See journalctl -u ontagio and docs/deploy.md, When it fails." ;;
     esac
-    [ "$STEP" = done ] || [ "$code" -ne 0 ] || code=1
+    [ "$STEP" = finished ] || [ "$code" -ne 0 ] || code=1
     exit "$code"
 }
 trap finish EXIT
@@ -59,6 +59,6 @@ switch_to "$TO"
 STEP=started
 systemctl start ontagio
 wait_healthy || exit 1
-STEP=done
+STEP=finished
 echo "$NOW" > "$OPT/previous"
 say "release $TO works"
