@@ -118,6 +118,15 @@ async function cases(browser) {
   await p.locator('#dlg').screenshot({path: join(shots, 'ai-ticket.png')}); await p.click('[data-act=close]');
   await p.click('#lang [data-l=en]'); await p.click('.kc:has-text("Repeated service")'); check('the suggestion in English', (await p.textContent('#aiBox')).includes('A person decides.')); await p.click('[data-act=close]');
   await p.click('[data-sec=ajustes]'); await p.locator('#aiCard').screenshot({path: join(shots, 'ai-settings-en.png')}); await p.click('#lang [data-l=es]');
+  await p.click('[data-sec=guia]'); await p.click('[data-mcp=new]'); await p.fill('#mcpName', 'IA <b>x</b>'); await p.fill('#acPw', pw); await p.click('#mcpForm button.btn'); await p.waitForSelector('#mcpToken');
+  const key = await p.textContent('#mcpToken'), ask = () => fetch(`http://localhost:${CASES}/mcp`, {method: 'POST', headers: {'Content-Type': 'application/json', Authorization: 'Bearer ' + key, 'MCP-Protocol-Version': '2025-11-25'},
+    body: JSON.stringify({jsonrpc: '2.0', id: 1, method: 'tools/call', params: {name: 'get_overview'}})});
+  check('an AI can read with its key', (await (await ask()).json()).result.structuredContent.live_breach_cases === 1);
+  await p.click('[data-act=close]'); await p.click('[data-sec=tickets]'); await p.click('[data-sec=guia]');
+  await until('the page shows what the AI read', async () => (await p.textContent('#mcpCalls')).includes('Estado general') && (await p.textContent('#mcpKeys')).includes('IA <b>x</b>'));
+  check('the key is not shown again', !(await p.content()).includes(key));
+  await p.screenshot({path: join(shots, 'mcp.png'), fullPage: true}); await p.locator('#mcp').screenshot({path: join(shots, 'mcp-card.png')});
+  await p.click('#mcpKeys [data-mcp=revoke]'); await p.click('#dlg [data-mcp=yes]'); await until('the key is revoked', async () => (await p.textContent('#mcpKeys')).includes('anulada') && (await ask()).status === 401);
   await p.click('[data-sec=incidentes]'); await p.click('.card [data-case="1"]');
   await p.fill('#f_measures', 'Clave cambiada <b>x</b>'); await p.click('#caseForm button.btn:not([type=button])');
   await until('the draft is saved', async () => (await p.textContent('#toast')).includes('Guardado') && await p.inputValue('#f_measures') === 'Clave cambiada <b>x</b>');

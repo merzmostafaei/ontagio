@@ -127,3 +127,24 @@ and a customer user of that company has switched it on. **The real API has never
 - Whether these facts are personal data at all: they name nobody, but together with a company and a time they might. We treat them as if they were.
 
 Known limits: how good the suggestions are is unknown. Only `service_errors` and `disk_high` open L1 tickets today, so the AI sees only those.
+
+## S6: MCP server for the customer's AI
+
+What it shows, the limits and how to connect: `docs/mcp.md`.
+
+| # | Decision | Why | To change it |
+|---|---|---|---|
+| 6.1 | Speaks revision 2026-07-28 and also 2025-11-25 and 2025-06-18. Not 2025-03-26 | The current revision removed `initialize`, `ping` and sessions, but many programs still use the older ones. 2025-03-26 would need batches | `MODERN`, `LEGACY` in `mcp.py` |
+| 6.2 | A key made in the console, not OAuth | OAuth needs an authorization server of our own. The price: programs that accept only OAuth cannot connect | `owner()` |
+| 6.3 | A key is tied to the person who made it. Every place that calls `signin.forget` ends it: new password, new e-mail, app switched on, off or reset | Whoever cleans up an account expects that nothing old still works | the last line of `forget()` |
+| 6.4 | A `viewer` can neither make nor revoke keys | Sending company data to an outside AI is a decision, not a look | `may_decide()` |
+| 6.5 | Left out: e-mails, names of people, IP addresses, the DPO contact, the company's name, the sign-in log, who did each step, and all text typed into a case. Only which fields are filled in | The data goes to another company (the AI's). An AI needs none of it to say what is urgent | `_ticket()`, `_case()` |
+| 6.6 | Names of agents, services and processes do leave: 60 characters, no invisible characters, and anything that looks like an e-mail, an IP address or an Ontagio key becomes `[hidden]` | Without them a ticket cannot be understood. An attacker may choose some of them, so they could carry instructions to the AI | `outside()` |
+| 6.7 | Tools run in a READ ONLY transaction, 5 s at most | A mistake in a tool cannot write; PostgreSQL refuses | `call()` |
+| 6.8 | Calls have their own append-only table, `mcp_calls`, not `audit`. Making and revoking a key is in `audit` | An AI makes many calls; they would push what people did off the activity log | `0006_mcp.sql` |
+| 6.9 | The call is recorded before the answer leaves; without a record there is no answer. Arguments are not recorded | The record must be complete, and an argument could hold personal data | `call()`, `record()` |
+| 6.10 | 60 requests per key and minute; 20 refused keys per address and minute, then that address waits up to a minute, also with a good key | The wait is short because several customers can share the address of one AI provider | `per_minute` in the settings, `WRONG` |
+| 6.11 | Requests with an `Origin` other than Ontagio's own address get 403 | The specification asks for it (DNS rebinding) | `mcp.origins` in the settings |
+
+Known limits: the counters live in memory and start again with the program. `mcp_calls` is never pruned: one key in constant use at the
+limit writes 86,400 rows a day. The filter in 6.6 knows shapes, not people: a server called `laptop-marta` is sent as it is.
