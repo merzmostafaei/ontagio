@@ -234,7 +234,7 @@ Known limit: Wazuh was not run. The mapping was checked against the official 4.1
 | 12b.10 | The agent reads at most 5000 lines in a round and never more than its queue has room for, divided among the logs (also bytes and time), each round beginning with another one, so that a flood in one hides no other; with a backlog the next round comes after 1 second. A log that cannot be read three times in a row is reported as `service.down` of `log: NAME` | Reading everything at once took too long, so nothing arrived and the console showed the agent as active. The message format did not have to change | `MAX_LINES`, `watch()` in `ontagio_agent.py` |
 
 Known limits: neither the agent's units nor the server's have run under systemd; `systemd-analyze` only read them. The sandbox may
-refuse something. The full licence texts of the libraries in `web/vendor/` are missing (`docs/dependencies.md`).
+refuse something. The origin and licence of `web/world.json` are unknown (`docs/dependencies.md`).
 
 ## S5: AI triage
 
@@ -413,6 +413,6 @@ Measured with 200 clients that ask every half second (on the laptop, server and 
 sessions 1609 and 70, unknown keys 1616 and 70, `/healthz` 1381 and 11; the slowest answer to a signed-in person 0.23-0.63 s and 0.06-0.6 s (the larger ones with bodies of 400 KB).
 
 Known limits: after a restart nothing is remembered. If somebody then floods from the same address as a good agent or browser, these can get 429 until the flood pauses; agents
-keep their events, and signing in again works at once. A flood that keeps the processor itself busy still makes everything slow: that is for the firewall or the provider.
+keep their events, and signing in again works at once. A flood from thousands of different addresses can do the same (measured: with 5000 at once a good session was "busy" the first time). A flood that keeps the processor itself busy still makes everything slow: that is for the firewall or the provider.
 If the time of awareness was typed wrong, do not dismiss the case: that says "no need to notify". Write the right time and what happened into the draft ("nature") and save it; the
 history keeps it with name and time. The clock and the reminders keep following the first time.

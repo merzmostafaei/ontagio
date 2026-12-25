@@ -44,7 +44,10 @@ never log lines, user names or session ids.
 Two-step sign-in (e-mail approval with a number, code, or authenticator app), remembered devices, several companies kept apart, agents, ten detection rules, tickets L1/L2/L3, breach cases with the 72 h clock,
 the separate app for Ontagio's own staff (`docs/staff.md`), alerts by e-mail and Telegram (off until you give them an account: `docs/alerts.md`), AEPD draft with approval and PDF, the dashboard with saved layout, ES/EN, activity log.
 
-## Not built yet
+Also built, but tried only with stand-ins (`docs/report.md`): AI triage, the MCP server, the Wazuh intake, WireGuard templates, the response
+console (simulation only), plans with a mock payment provider, and the files for a server (`docs/deploy.md`). AI, alerts and payments are off until you turn them on.
 
-AI triage, MCP, VPN, Wazuh, sign-up and payment, response console.
-Not ready for the internet: it has had no outside security review, and the AEPD draft needs a review by a data protection officer.
+## Not done
+
+No real payment provider, no sign-up by strangers, no command is ever carried out on a client's server.
+Not ready for real customers: it has never run on a real server, no person from outside has reviewed its security, and the AEPD draft needs a review by a data protection officer.
