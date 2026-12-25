@@ -48,12 +48,15 @@ Handed on to later tasks:
 - S10: warn the staff about `mismatch`, `unknown_checkout` and `second_payment` of S11.
 - S12: full licence texts in `web/vendor/LICENSES.txt`.
 
-### To resume (2026-12-25)
+### To resume (2026-12-25, 15:30)
 
-1. S10: security review and the lead's full run (tests, browser, secrets) were still going. If either is missing, do it again; correct the findings; merge; tag `s10-staff-app`.
-2. S12c (`s12c-fixes`, made from `s10-staff`): the corrections below, then read the diff, all tests, merge after S10, tag.
+Pushed to GitHub (private): main 248c7a4 with 13 tags, and the branch `s10-staff` (171641d). The owner's rule since then: every finished part is committed, checked for secrets and pushed at once;
+unfinished work only on its own branch; never by force.
+
+1. S10: the lead's full run passed (650 passed, 1 skipped, 83 browser checks, secrets clean). The security review goes on; correct its findings; run all again; merge; tag `s10-staff-app`; push.
+2. S12c (`s12c-fixes`, made from `s10-staff`): corrections 1 and 2 committed, 3 nearly finished, 4 open. Read the diff, all tests, merge after S10, tag, push.
 3. S12: last look at the whole, licence texts, browser check ES and EN, the two mail and proxy notes under "Handed on".
-4. `docs/report.md` in simple Persian, shown to the owner; remove clean worktrees; nothing left running. Push only when the owner asks.
+4. `docs/report.md` in simple Persian, shown to the owner; remove clean worktrees; nothing left running.
 
 ### After S10 is committed: corrections from the last review of S2 (branch `s12c-fixes`)
 
