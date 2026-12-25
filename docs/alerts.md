@@ -19,7 +19,7 @@ https://console.your-domain.es/
 ```
 
 Sent for: a new ticket of the chosen severity or higher (at first "high"), a ticket raised to L3, and an open breach case at 48, 24, 6 and 1
-hours left and when the time is over. At most 20 alerts per company and hour; the rest arrive together as "N more alerts".
+hours left and when the time is over (a case that is reopened goes on with these, none twice). At most 20 alerts per company and hour; the rest arrive together as "N more alerts".
 
 ## 1. The mail account
 

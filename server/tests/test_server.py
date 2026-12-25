@@ -214,6 +214,45 @@ async def test_a_closed_ticket_can_still_be_a_breach(env, root, closed_by, end):
     assert s["incidents"][0]["status"] == ("notified" if end == "notified" else "dismissed") and next(t for t in s["tickets"] if t["number"] == 2)["stage"] != "closed"
 
 
+@pytest.mark.parametrize("hours", [1, 100])
+@pytest.mark.parametrize("closed", [False, True])
+async def test_a_case_dismissed_by_mistake(env, db, hours, closed):
+    """It can be opened again: same clock, a new approval, everything in the history, and the ticket says "breach" again."""
+    con, client = env
+    c, b = await client("a@one.test"), await client("b@two.test")
+    a = await new_agent(c)
+    await send(c, a["token"], [ev(1, "port.new", port=4444)])
+    aware = int(time.time() - hours * 3600)
+
+    async def do(path, who=c, **body):
+        r = await who.post("/api/" + path, json=body, headers=H)
+        return r.status, (await r.json()).get("error")
+    why = "It was a mistake, sorry."
+    assert (await do("tickets/1", action="breach", aware_at=aware))[0] == (await do("incidents/1", action="save", fields={"nature": "x"}))[0] == 200
+    assert await do("incidents/1", action="reopen", reason=why) == (400, "not_dismissed")
+    assert (await do("incidents/1", action="approve"))[0] == (await do("incidents/1", action="dismiss", reason="It was our own test."))[0] == 200
+    if closed:
+        assert (await do("tickets/1", action="resolved"))[0] == 200
+    assert await do("incidents/1", action="reopen", reason=" too short ") == (400, "reason_needed") == await do("incidents/1", action="reopen")
+    assert await do("incidents/1", who=b, action="reopen", reason=why) == (404, "not_found")
+    await add_user(db, "one", "v@one.test", "v", PW, "viewer")
+    assert await do("incidents/1", who=await client("v@one.test"), action="reopen", reason=why) == (403, "not_allowed")
+    got = await asyncio.gather(*(do("incidents/1", action="reopen", reason=why) for _ in range(3)))
+    assert sorted(got, key=str) == [(200, None), (400, "not_dismissed"), (400, "not_dismissed")]
+    s = await state(c)
+    case, t = s["incidents"][0], s["tickets"][0]
+    assert (case["status"], case["aware_at"], case["deadline"], case["approved_at"], case["approved_by"], case["dismiss_reason"], case["fields"]["nature"]) == (
+        "open", aware, aware + 72 * 3600, None, None, "", "x")
+    assert (t["stage"], t["verdict"]) == ("closed" if closed else "L3", "breach")
+    assert [(h["action"], h["note"]) for h in case["history"]][-2:] == [("dismiss", "It was our own test."), ("reopen", why)]
+    assert con.execute("SELECT user_id IS NOT NULL,target FROM audit WHERE action='incident.reopen'").fetchall() == [(True, "incident:1")]
+    assert await do("incidents/1", action="notified") == (400, "not_approved")
+    if not closed:
+        assert await do("tickets/1", action="resolved") == (400, "open_incident")
+    assert (await do("incidents/1", action="approve"))[0] == (await do("incidents/1", action="notified"))[0] == 200
+    assert await do("incidents/1", action="reopen", reason=why) == (400, "incident_finished")            # what was notified stays notified
+
+
 async def test_dismissing_needs_a_reason(env):
     _, client = env
     c = await client("a@one.test")

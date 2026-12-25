@@ -37,7 +37,7 @@ const ERR = {
   bad_aware_at: ['Indica una hora válida, no futura', 'Enter a valid time, not in the future'], reason_needed: ['Escribe el motivo (mínimo 10 letras)', 'Write the reason (10 letters or more)'],
   busy: ['Ahora hay mucho trabajo y no se ha hecho nada. Prueba en unos segundos. Si escribiste un código, puede que ya no valga: usa el siguiente.', 'It is busy right now and nothing was done. Try again in a few seconds. If you typed a code, it may be used up: take the next one.'],
   not_allowed: ['Tu cuenta solo puede mirar', 'Your account can only look'],
-  name_needed: ['Falta el nombre', 'The name is missing'], already_breach: ['Este ticket ya tuvo un caso de brecha', 'This ticket already had a breach case'],
+  name_needed: ['Falta el nombre', 'The name is missing'], not_dismissed: ['Este caso ya está abierto', 'This case is already open'], already_breach: ['Este ticket ya tuvo un caso de brecha', 'This ticket already had a breach case'],
 };
 const fail = e => { if (e.message !== 'signed_out') toast(ERR[e.message] ? L(...ERR[e.message]) : L('No se ha podido hacer', 'It could not be done') + `: ${e.message}`); };
 const after = (p, msg) => p.then(async () => { if (msg) toast(msg); await refresh(true); }).catch(fail);
@@ -45,7 +45,7 @@ let toastTimer;
 function toast(m) { const t = $('#toast'); t.textContent = m; t.style.opacity = 1; t.style.transform = 'translateX(-50%)'; clearTimeout(toastTimer); toastTimer = setTimeout(() => { t.style.opacity = 0; }, 3200); }
 
 // --- words
-const STEP = {open: ['abierto', 'opened'], save: ['borrador guardado', 'draft saved'], approve: ['aprobado', 'approved'], notified: ['notificado', 'notified'], dismiss: ['no se notifica', 'not notifiable'], imported: ['importado', 'imported']};
+const STEP = {open: ['abierto', 'opened'], save: ['borrador guardado', 'draft saved'], approve: ['aprobado', 'approved'], notified: ['notificado', 'notified'], dismiss: ['no se notifica', 'not notifiable'], reopen: ['reabierto', 'reopened'], imported: ['importado', 'imported']};
 const w = (table, k) => table[k] ? esc(L(table[k][0], table[k][1])) : esc(k);
 const pill = (table, k) => `<span class="pill2 ${table[k]?.[2] || ''}">● ${w(table, k)}</span>`;
 const loc = () => lang === 'en' ? 'en-GB' : 'es-ES';
@@ -314,7 +314,8 @@ function caseDialog(n) {
       ${c.status === 'open' ? `<button type="button" class="btn ghost sm" data-cact="approve" data-n="${n}">${L('Aprobar', 'Approve')}</button>` : ''}${c.status === 'approved' ? `<button type="button" class="btn ghost sm" data-cact="notified" data-n="${n}">${L('Ya lo he notificado a la AEPD', 'I have notified the AEPD')}</button>` : ''}</div></form>
     <details id="history"><summary class="muted">${L('Historial del caso (no se puede cambiar)', 'Case history (cannot be changed)')}</summary>${c.history.map(h => `<div class="frow"><span>${date(h.ts)} · ${w(STEP, h.action)}${h.note ? ': ' + esc(h.note) : ''}</span><span>${who(h.by)}</span></div>`).join('')}</details>
     ${live ? `<p class="cap" style="margin-top:12px">${L('Ontagio no envía nada: la notificación la presentas tú en la sede electrónica de la AEPD. Puedes notificar con datos pendientes y completarlos después (art. 33.4).', 'Ontagio sends nothing: you file the notification yourself at the AEPD online office. You may notify with pending data and complete it later (Art. 33(4)).')}</p>
-      <details><summary class="muted">${L('No hay que notificar', 'It does not have to be notified')}</summary><div class="field" style="margin-top:8px"><label for="reason">${L('Motivo (queda documentado, art. 33.5)', 'Reason (it is documented, Art. 33(5))')}</label><textarea id="reason"></textarea></div><button class="btn ghost sm" data-cact="dismiss" data-n="${n}">${L('Cerrar sin notificar', 'Close without notifying')}</button></details>` : ''}`);
+      <details><summary class="muted">${L('No hay que notificar', 'It does not have to be notified')}</summary><div class="field" style="margin-top:8px"><label for="reason">${L('Motivo (queda documentado, art. 33.5)', 'Reason (it is documented, Art. 33(5))')}</label><textarea id="reason"></textarea></div><button class="btn ghost sm" data-cact="dismiss" data-n="${n}">${L('Cerrar sin notificar', 'Close without notifying')}</button></details>` : ''}
+    ${c.status === 'dismissed' && S.user.role !== 'viewer' ? `<details id="reopen" style="margin-top:12px"><summary class="muted">${L('¿Fue un error? Reabrir el caso', 'Was it a mistake? Reopen the case')}</summary><p class="cap">${L(`Las 72 h no se han parado: cuentan desde la misma hora de conocimiento y terminan el ${date(c.deadline)}. El borrador debe aprobarse otra vez.`, `The 72 h never stopped: they count from the same time of awareness and end on ${date(c.deadline)}. The draft must be approved again.`)}</p><div class="field"><label for="reason">${L('Motivo (queda en el historial)', 'Reason (it stays in the history)')}</label><textarea id="reason" maxlength="4000"></textarea></div><button class="btn ghost sm" data-cact="reopen" data-n="${n}">${L('Reabrir', 'Reopen')}</button></details>` : ''}`);
 }
 function agentDialog() {
   dialog(L('Añadir agente', 'Add agent'), `<form id="agentForm"><div class="field"><label for="aName">${L('Nombre del servidor', 'Server name')}</label><input id="aName" required maxlength="60" placeholder="lab-01"></div>
@@ -364,7 +365,7 @@ function pdf(name, title, blocks) {
 function casePdf(c) {
   const pend = L('PENDIENTE', 'PENDING');
   pdf(`ontagio-${L('caso', 'case')}-${c.number}.pdf`, L(`Borrador de notificación a la AEPD (art. 33 RGPD) · caso #${c.number}`, `Draft notification to the AEPD (GDPR Art. 33) · case #${c.number}`), [
-    [L('Estado', 'State'), c.approved_at ? L(`Aprobado por ${whoText(c.approved_by)}, ${date(c.approved_at)}`, `Approved by ${whoText(c.approved_by)}, ${date(c.approved_at)}`) : L('BORRADOR SIN APROBAR', 'DRAFT, NOT APPROVED')],
+    [L('Estado', 'State'), c.status === 'dismissed' ? L('NO SE NOTIFICA. Motivo: ', 'NOT NOTIFIED. Reason: ') + c.dismiss_reason : c.approved_at ? L(`Aprobado por ${whoText(c.approved_by)}, ${date(c.approved_at)}`, `Approved by ${whoText(c.approved_by)}, ${date(c.approved_at)}`) : L('BORRADOR SIN APROBAR', 'DRAFT, NOT APPROVED')],
     [L('Responsable', 'Controller'), S.org.name], [L('Contacto DPO', 'DPO contact'), S.org.dpo || pend], [L('Hora de conocimiento', 'Time of awareness'), date(c.aware_at)], [L('Fin del plazo de 72 h', 'End of the 72 h'), date(c.deadline)],
     ...Object.keys(c.fields).map(k => [L(...FIELD[k]), c.fields[k] || pend])]);
 }

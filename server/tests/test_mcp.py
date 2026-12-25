@@ -198,6 +198,17 @@ async def test_the_tools(two):
     assert c["status"] == "notified" and c["hours_left"] is None
 
 
+async def test_a_reopened_case(two):
+    _, _, a, _, ta, _ = two
+    for action, status, left in (("dismiss", "dismissed", False), ("reopen", "open", True)):
+        assert (await a.post("/api/incidents/1", json={"action": action, "reason": "SECRET because of Juan"}, headers=H)).status == 200
+        r = await tool(a, ta, "get_breach_case", number=1)
+        c = r["structuredContent"]
+        assert (c["status"], c["hours_left"] is not None, c["dismissal_reason_recorded"], c["history"][-1]["step"]) == (status, left, not left, action)
+        assert "Juan" not in json.dumps(r)
+        assert (await tool(a, ta, "get_overview"))["structuredContent"]["live_breach_cases"] == left
+
+
 async def test_an_overdue_case(two):
     con, _, a, _, ta, _ = two
     con.execute("UPDATE incidents SET aware_at=now()-interval '80 hours'")
