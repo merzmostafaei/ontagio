@@ -1,3 +1,4 @@
+# shellcheck shell=sh
 # Shared by the scripts in this folder. Not a program.
 # ONTAGIO_ROOT is only for the tests: a temporary folder that plays the part of "/", with stand-ins for system programs.
 
@@ -31,6 +32,13 @@ require_target() {
 }
 
 setting() { sed -n "s/^$1=//p" "$SERVER/server.env" | tail -n 1 | tr -d "\"'\r"; }
+
+# "4" or "6" for one address or network; nothing for text that is none, for "everybody" and for the examples of the guide.
+kind_of() {
+    case "$1" in */0|192.0.2.*|198.51.100.*|203.0.113.*|2001:db8:*) return 0 ;; esac
+    if printf '%s\n' "$1" | grep -Eqx '[0-9]{1,3}(\.[0-9]{1,3}){3}(/[0-9]{1,2})?'; then echo 4
+    elif printf '%s\n' "$1" | grep -Eqx '[0-9a-fA-F]*:[0-9a-fA-F:]+(/[0-9]{1,3})?'; then echo 6; fi
+}
 
 # One deployment, backup or health check at a time. Programs that stay on must not inherit descriptor 9.
 take_lock() {
@@ -68,7 +76,7 @@ make_release() {
     mkdir -p "$dir"
     tar -xzf "$1" -C "$dir" --no-same-owner --no-same-permissions
     python3 -m venv "$dir/.venv"
-    "$dir/.venv/bin/python" -m pip install --quiet --disable-pip-version-check --no-cache-dir --only-binary :all: \
+    "$dir/.venv/bin/python" -m pip install --quiet --disable-pip-version-check --no-cache-dir --only-binary :all: --require-hashes \
         -r "$dir/server/requirements.txt"
     "$dir/.venv/bin/python" -m compileall -q "$dir/server/ontagio"
     : > "$dir/.ready"

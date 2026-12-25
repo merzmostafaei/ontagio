@@ -13,6 +13,13 @@ VERSION=$(version_of "$1")
 DOMAIN=$(setting DOMAIN)
 printf '%s\n' "$DOMAIN" | grep -Eqx '([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]*[a-z0-9]' || die "server.env: DOMAIN is not a name in small letters"
 case "$DOMAIN" in *.example) die "server.env: DOMAIN is still the example" ;; esac
+# Nobody may be told to block Ontagio itself, and Ontagio does not look its own name up.
+OWN=
+for a in $(setting PUBLIC_ADDRESSES); do
+    [ -n "$(kind_of "$a")" ] || die "server.env: PUBLIC_ADDRESSES: $a is not an address, or only an example"
+    OWN="$OWN${OWN:+, }\"$a\""
+done
+[ -n "$OWN" ] || die "server.env: PUBLIC_ADDRESSES is empty. Read them with: ip -br address show scope global"
 command -v caddy > /dev/null || die "install Caddy first (docs/deploy.md, step 4)"
 
 # Ontagio runs its own cluster. Without this, the package would also start an unused one on port 5432.
@@ -29,7 +36,7 @@ chown ontagio:ontagio "$DATA" "$(dirname "$SETTINGS")"
 chmod 700 "$DATA" "$(dirname "$SETTINGS")"
 [ -e "$SERVER/offsite.env" ] || install -m 644 "$HERE/offsite.env.example" "$SERVER/offsite.env"
 if [ ! -e "$SETTINGS" ]; then
-    (umask 077; printf '{\n  "base_url": "https://%s"\n}\n' "$DOMAIN" > "$SETTINGS")
+    (umask 077; printf '{\n  "base_url": "https://%s",\n  "response": {"own_addresses": [%s]}\n}\n' "$DOMAIN" "$OWN" > "$SETTINGS")
     chown ontagio:ontagio "$SETTINGS"
 fi
 

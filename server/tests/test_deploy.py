@@ -1,18 +1,26 @@
 """deploy/server: the scripts run in a temporary folder with stand-ins for system programs. Nothing on this machine changes."""
 import configparser
+import importlib.metadata
+import json
 import os
 import re
 import shutil
 import subprocess
+import sys
 import tarfile
+import tempfile
 from pathlib import Path
 
 import pytest
+
+from ontagio import __main__ as program
+from ontagio import config, pg, response
 
 REPO = Path(__file__).resolve().parents[2]
 SERVER = REPO / "deploy" / "server"
 SCRIPTS = sorted(SERVER.glob("*.sh"))
 UNITS = sorted((SERVER / "systemd").iterdir())
+AGENT_UNITS = sorted((REPO / "deploy" / "agent").glob("*.service"))
 
 # $T is the temporary "/". The invented database is a file with the names of the migrations it has had.
 STUBS = {
@@ -65,13 +73,15 @@ class Machine:
             f.write_text(f"#!/bin/sh\nT={root}\n{body}\n")
             f.chmod(0o755)
         for name, text in {"calls": "", "state": "inactive\n", "db": "", "count": "0", "etc/machine-id": "abc123\n", "etc/ontagio-server/target": "abc123\n",
-                           "etc/ontagio-server/server.env": "DOMAIN=console.test.invalid\nADMIN_ADDRESSES=10.1.2.3 fd00::/8\nWIREGUARD=no\n"}.items():
+                           "etc/ontagio-server/server.env": "DOMAIN=console.test.invalid\nPUBLIC_ADDRESSES=192.88.1.7 2a0e:1:2:3::/64\nADMIN_ADDRESSES=10.1.2.3 fd00::/8\nWIREGUARD=no\n"}.items():
             (root / name).write_text(text)
         self.env = {"PATH": f"{root}/fakes:/usr/bin:/bin", "ONTAGIO_ROOT": str(root), "ONTAGIO_HEALTH_TRIES": "2", "ONTAGIO_HEALTH_PAUSE": "0",
                     "ONTAGIO_PG_BIN": f"{root}/fakes"}
 
-    def run(self, script, *args, ok=True, **env):
-        done = subprocess.run([str(SERVER / script), *map(str, args)], env=self.env | env, capture_output=True, text=True, timeout=20, cwd=self.root)
+    def run(self, script, *args, ok=True, text=None, **env):
+        """text: what a person would type."""
+        done = subprocess.run([str(SERVER / script), *map(str, args)], env=self.env | env, input=text or "", start_new_session=True,
+                              capture_output=True, text=True, timeout=60, cwd=self.root)
         assert (done.returncode == 0) == ok, done.stdout + done.stderr
         return done.stdout + done.stderr
 
@@ -118,7 +128,7 @@ def machine(tmp_path):
 # --- the files themselves
 @pytest.mark.parametrize("script", SCRIPTS, ids=lambda p: p.name)
 def test_shell_syntax(script):
-    shells = [["sh", "-n"], ["bash", "-n"]] + ([["shellcheck", "-x", "-S", "warning", "-e", "SC1091,SC2154,SC2034"]] if shutil.which("shellcheck") else [])
+    shells = [["sh", "-n"], ["bash", "-n"]] + ([["shellcheck", "-x", "-S", "warning", "-e", "SC1091,SC2154,SC2034,SC2010"]] if shutil.which("shellcheck") else [])
     for shell in shells:
         done = subprocess.run([*shell, str(script)], capture_output=True, text=True, timeout=20)
         assert done.returncode == 0, done.stdout + done.stderr
@@ -169,9 +179,9 @@ def test_the_operator_hears_of_failures(machine):
 def test_units_with_systemd(tmp_path):
     """Only reads the files; the paths of the server are replaced by a program that exists here."""
     names = []
-    for f in UNITS:
+    for f in [*UNITS, *AGENT_UNITS]:
         text = re.sub(r"(?m)^(Exec\w+=)\S+", r"\1/bin/true", f.read_text())
-        (tmp_path / f.name).write_text(text.replace("/opt/ontagio/current/server", "/"))
+        (tmp_path / f.name).write_text(text.replace("/opt/ontagio/current/server", "/").replace("WorkingDirectory=/var/lib/ontagio-agent", "WorkingDirectory=/").replace("WorkingDirectory=/var/lib/ontagio-wazuh", "WorkingDirectory=/"))
         names.append(str(tmp_path / f.name))
     done = subprocess.run(["systemd-analyze", "verify", "--man=no", "--recursive-errors=no", *names], capture_output=True, text=True, timeout=30,
                           env={**os.environ, "SYSTEMD_UNIT_PATH": f"{tmp_path}:"})
@@ -194,6 +204,65 @@ def test_caddyfile_with_caddy():
     assert done.returncode == 0, done.stderr
 
 
+def test_the_proxy_knows_every_entrance():
+    """A path that the program serves and Caddy does not pass on would work here and give 404 on the server."""
+    caddy = (SERVER / "Caddyfile").read_text()
+    passed = re.search(r"(?m)^\t\tpath (/ .*)$", caddy)[1].split() + re.findall(r"(?m)^\t\tpath (/\w+)$", caddy)
+    served = {p for f in (REPO / "server/ontagio").glob("*.py") if f.name != "staff.py"
+              for p in re.findall(r"""(?:routes\.\w+\(|add_(?:get|post|static)\(|add_route\("[*A-Z]+", )"(/[^"]*)\"""", f.read_text())}
+    assert {"/", "/ingest", "/mcp", "/healthz", "/static"} <= served
+    for path in served:
+        known = path in passed or f"{path}/*" in passed or any(p.endswith("/*") and path.startswith(p[:-1]) for p in passed)
+        assert known != path.startswith("/demo/"), path
+
+
+# --- the Python packages
+def pinned(name):
+    """{package: version}; every line of the file must be a version with hashes."""
+    text = re.sub(r"(?m)^(#.*|-r .*)\n", "", (REPO / "server" / name).read_text())
+    blocks = re.findall(r"([a-z0-9-]+)==([\w.]+)((?: \\\n    --hash=sha256:[0-9a-f]{64})+)\n", text)
+    assert blocks and "".join(f"{n}=={v}{h}\n" for n, v, h in blocks) == text
+    return {n: v for n, v, _ in blocks}
+
+
+def test_packages():
+    run, test = pinned("requirements.txt"), pinned("requirements-test.txt")
+    assert "pytest" in test and not set(run) & set(test) and not [n for n in run if "pytest" in n]
+    assert "\n-r requirements.txt\n" in (REPO / "server/requirements-test.txt").read_text()
+    direct = re.findall(r"(?m)^([a-z0-9-]+)(?:\[.*\])?==(.+)$", (REPO / "server/requirements-direct.txt").read_text())
+    assert direct and all(run[n] == v for n, v in direct)
+    here = {re.sub(r"[-_.]+", "-", d.metadata["Name"]).lower(): d.version for d in importlib.metadata.distributions()}
+    assert {n: v for n, v in here.items() if n not in ("pip", "setuptools", "wheel")} == run | test      # what was tested is what a server gets
+    listed = dict(re.findall(r"(?m)^\| (?:\*.*\* )?([a-z-]+) \| ([\d.]+) \|", (REPO / "docs/dependencies.md").read_text()))
+    assert {n: listed.get(n) for n in run | test} == run | test
+
+
+# --- settings
+def test_example_settings():
+    example = json.loads((REPO / "config/ontagio.example.json").read_text())
+    whole = config.defaults()
+    assert config.merge(whole, example) == whole                    # only known names, and copying it changes nothing
+    assert {"mail", "alerts", "triage", "response", "mcp"} <= set(example)
+    assert response.own_networks({"own_addresses": ["192.88.1.7", "2a0e:1:2:3::/64"]}, "https://x.invalid")
+
+
+# --- the agent on a client's server
+def test_agent_units():
+    assert [f.name for f in AGENT_UNITS] == ["ontagio-agent.service", "ontagio-wazuh.service"]
+    guide = (REPO / "deploy/agent/README.md").read_text()
+    for f in AGENT_UNITS:
+        p = configparser.RawConfigParser(strict=False, delimiters=("=",), comment_prefixes=("#",))
+        p.optionxform = str
+        p.read_string(f.read_text())
+        s, user = p["Service"], f.stem
+        python, _, script, settings = s["ExecStart"].split()
+        assert python == "/usr/bin/python3" and (REPO / "agent" / Path(script).name).is_file() and script.startswith("/opt/ontagio-agent/")
+        assert s["User"] == s["Group"] == s["StateDirectory"] == user and Path(settings).parent == Path("/var/lib") / user      # its state goes beside it
+        assert settings in guide and (s["StateDirectoryMode"], s["UMask"], s["Restart"]) == ("0700", "0077", "always")
+        assert (s["ProtectSystem"], s["NoNewPrivileges"], s["CapabilityBoundingSet"]) == ("strict", "yes", "") and "ReadWritePaths" not in s
+        assert "AF_UNIX" in s["RestrictAddressFamilies"] and ("AF_NETLINK" in s["RestrictAddressFamilies"]) == (user == "ontagio-agent")
+
+
 # --- never on the wrong machine
 @pytest.mark.parametrize("script,args", [("install.sh", ["x"]), ("update.sh", ["x"]), ("rollback.sh", []), ("firewall.sh", ["try"]), ("health.sh", []), ("ontagio.sh", ["backup"])])
 def test_refuses_another_machine(machine, script, args):
@@ -213,7 +282,9 @@ def test_install(machine):
     (m.root / "etc/caddy/Caddyfile").write_text("the package's own\n")
     m.run("install.sh", m.archive("1.0"))
     settings = m.root / "etc/ontagio/ontagio.local.json"
-    assert m.current() == "1.0" and settings.stat().st_mode & 0o777 == 0o600 and "https://console.test.invalid" in settings.read_text()
+    assert m.current() == "1.0" and settings.stat().st_mode & 0o777 == 0o600
+    assert json.loads(settings.read_text()) == {"base_url": "https://console.test.invalid", "response": {"own_addresses": ["192.88.1.7", "2a0e:1:2:3::/64"]}}
+    assert "--require-hashes" in m.calls() and "--only-binary :all:" in m.calls() and "requirements-test" not in m.calls()
     assert (m.root / "var/lib/ontagio").stat().st_mode & 0o777 == 0o700
     caddy = m.root / "etc/caddy/Caddyfile"
     assert "\nconsole.test.invalid {" in caddy.read_text() and "ontagio.example" not in caddy.read_text()
@@ -234,6 +305,13 @@ def test_install_bad_domain(machine, domain):
     (machine.root / "etc/ontagio-server/server.env").write_text(f"DOMAIN={domain}\n")
     assert "DOMAIN" in machine.run("install.sh", machine.archive("1.0"), ok=False)
     assert machine.calls() == ""
+
+
+@pytest.mark.parametrize("given", ["", "203.0.113.10", "0.0.0.0/0", "::/0", "2001:db8:1::/64", "example.org", '1.2.3.4",'])
+def test_install_wants_the_own_addresses(machine, given):
+    (machine.root / "etc/ontagio-server/server.env").write_text(f"DOMAIN=console.test.invalid\nPUBLIC_ADDRESSES={given}\n")
+    text = machine.run("install.sh", machine.archive("1.0"), ok=False)
+    assert "PUBLIC_ADDRESSES" in text and machine.calls() == ""
 
 
 def test_bad_archives(machine):
@@ -454,3 +532,93 @@ def test_stop(machine):
     finally:
         keeper.communicate(timeout=35)
     assert m.calls().split("\n")[:2] == ["pg_ctl status", "pg_ctl stop"]
+
+
+# --- the scripts with the real program: a later change there that the scripts do not know must fail here
+def test_commands_match(machine):
+    text = (SERVER / "ontagio.sh").read_text()
+    usage = re.search(r'usage: ontagio (.*?)"', text)[1]
+    named = {part.split()[0] for part in usage.split(" | ")}
+    refused = set(re.search(r"(?m)^    ([a-z|]+)\) die", text)[1].split("|"))
+    assert named | refused == set(program.COMMANDS) and not named & refused
+    source = Path(program.__file__).read_text()
+    start = unit("ontagio.service")["Service"]["ExecStart"]
+    for option in {*re.findall(r"--[a-z-]+", start + usage)}:
+        assert f'p.add_argument("{option}"' in source
+    port = re.search(r"--port (\d+)", start)[1]
+    for f in ("lib.sh", "Caddyfile"):
+        assert set(re.findall(r"127\.0\.0\.1:(\d+)", re.sub(r"(?m)^#.*", "", (SERVER / f).read_text()))) == {port}
+    for word in re.findall(r"`(?:\w+ && )?ontagio ([a-z][a-z0-9-]+)", (REPO / "docs/deploy.md").read_text()):
+        assert word in named, word
+    m = machine.installed()
+    for bad in (["serve"], ["stop"], ["restore", "x.dump"], ["import-sqlite", "x.db"], [], ["--demo"]):
+        m.run("ontagio.sh", *bad, ok=False)
+    assert "-m ontagio" not in m.calls()
+
+
+@pytest.fixture
+def real():
+    """A Machine whose release is this repository and whose Python is the real one."""
+    folder = Path(tempfile.mkdtemp(prefix="deploy-", dir=os.environ["ONTAGIO_TEST_CLUSTER"]))
+    m = Machine(folder)
+    stub = m.root / "fakes/release-python"
+    stub.write_text(f'#!/bin/sh\necho "python $*" >> {m.root}/calls\n[ "$2" = ontagio ] || exit 0\nexec "{sys.executable}" "$@"\n')
+    m.env |= {"ONTAGIO_PG_FAST": "1", "ONTAGIO_PG_BIN": str(Path(pg.Cluster(folder / "none").program("pg_restore")).parent)}
+    file = m.root / "in/ontagio-1.0.tar.gz"
+    with tarfile.open(file, "w:gz") as t:
+        for name in ("server/ontagio", "server/migrations", "server/requirements.txt", "web/index.html", "deploy/server", "agent"):
+            t.add(REPO / name, name, filter=lambda i: None if "__pycache__" in i.name else i)
+    m.run("install.sh", file)
+    yield m
+    pid = m.root / "var/lib/ontagio/pg/postmaster.pid"
+    left = pid.exists()
+    if left:
+        subprocess.run([f"{m.env['ONTAGIO_PG_BIN']}/pg_ctl", "stop", "-w", "-m", "immediate", "-D", str(pid.parent)], timeout=30)
+    shutil.rmtree(folder)
+    assert not left
+
+
+def test_with_the_real_program(real):
+    m, data = real, real.root / "var/lib/ontagio"
+    password = "a long invented password"
+    assert "Created" in m.run("ontagio.sh", "add-staff", text=f"boss@test.invalid\nBoss\nadmin\n{password}\n{password}\n")
+    key = data / "server.key"
+    assert key.stat().st_mode & 0o777 == 0o600
+    settings = json.loads((m.root / "etc/ontagio/ontagio.local.json").read_text())
+    assert settings["response"]["own_addresses"] and settings["database"]["super_password"]     # the program keeps what install.sh wrote
+    m.run("ontagio.sh", "reset-2fa", text="boss@test.invalid\n")              # the first line of the sign-in log: from now on a wrong key is noticed
+    assert "intact" in m.run("ontagio.sh", "check-log")
+    assert "off" in m.run("ontagio.sh", "alert-operator", "backup_failed")
+
+    # the names of the backups, for the nightly job, for update.sh and for rollback.sh
+    subprocess.run([str(m.root / "fakes/systemctl"), "start", "ontagio"], check=True, timeout=5)
+    m.run("backup.sh", ONTAGIO_DATA=str(data), ONTAGIO_CONFIG=str(m.root / "etc/ontagio/ontagio.local.json"))
+    assert len(list((m.backups / "daily").glob("ontagio-*.dump"))) == 1 and not list(m.backups.glob("*.dump"))
+    second = m.root / "in/ontagio-2.0.tar.gz"
+    shutil.copy(m.root / "in/ontagio-1.0.tar.gz", second)
+    m.run("update.sh", second)
+    dump, = m.backups.glob("ontagio-*.dump")
+    assert m.current() == "2.0" and str(dump) in (m.opt / "releases/2.0/.backup-before").read_text()
+    m.run("rollback.sh", "--restore-database", dump)
+    assert m.current() == "1.0" and m.state() == "active"
+
+    # the names of the migrations are the names of the files that update.sh and rollback.sh compare
+    assert pg.MIGRATIONS == REPO / "server/migrations"
+    listing = subprocess.run([f"{m.env['ONTAGIO_PG_BIN']}/pg_restore", "-a", "-t", "schema_migrations", "-f", "-", str(dump)], capture_output=True, text=True, timeout=20).stdout
+    assert re.findall(r"\t(\d{4}_\w+\.sql)\t", listing) == sorted(f.name for f in pg.MIGRATIONS.glob("*.sql"))
+
+    # server.key: a restore without the right one changes nothing; the way out for a lost one
+    before = key.read_bytes()
+    key.unlink()
+    assert "server.key" in m.run("ontagio.sh", "restore", dump, ok=False)
+    key.write_bytes(b"x" * 32)
+    key.chmod(0o600)
+    m.run("ontagio.sh", "restore", dump, ok=False)
+    assert "new-key" in m.run("ontagio.sh", "restore", dump, "--key-lost")
+    assert "Nothing was changed" in m.run("ontagio.sh", "new-key", text="no\n", ok=False)
+    m.run("ontagio.sh", "new-key", text="the key is lost\n")
+    assert key.read_bytes() not in (before, b"x" * 32) and "intact" in m.run("ontagio.sh", "check-log")
+    assert "Setup code" in m.run("ontagio.sh", "reset-2fa", text="boss@test.invalid\n")
+
+    # step 14 of the guide reads the version of PostgreSQL in this line
+    assert "starting PostgreSQL" in (data / "pg.log").read_text()
