@@ -83,3 +83,37 @@ Known limit: Wazuh was not run. The mapping was checked against the official 4.1
 | 12.10 | 5 failed checks in a row restart Ontagio; skipped during deployments and backups | It must not fight an update | `LIMIT` in `health.sh` |
 | 12.11 | Caddy comes from its own package source | The worker judged Ubuntu's version too old; not looked up | `docs/deploy.md`, step 4 |
 | 12.12 | `MemoryDenyWriteExecute` is left out of the unit | PostgreSQL's JIT needs it | `ontagio.service` |
+
+## S9: response console (dry-run only)
+
+| # | Decision | Why | To change it |
+|---|---|---|---|
+| 9.1 | Nothing is ever carried out. There is no state "executed" in the database, and the agent has no way to receive an order | Order of the owner; see the list below | not by a setting |
+| 9.2 | Five fixed actions: block an address, end a user's sessions, restart a service, isolate a server, rotate a key. No free command | Free text cannot be checked | `CATALOGUE` in `response.py` and the CHECK in migration 0009 |
+| 9.3 | Only role `customer` asks and approves. A viewer only looks; staff accounts cannot act for a company | Staff access is S10 and needs its own rules | `MAY` |
+| 9.4 | With more than one such active account, another person must approve. With one, the same person may, and it is marked. Taking back one's own request is always allowed | Four eyes where there are four | `check()` |
+| 9.5 | Approving and refusing both need the password, and the app code if it is on | One separate step for every decision | `decision()` |
+| 9.6 | An approval names the hash of the request. The preview is also built again: if the server, its services or its SSH port changed, a new request is needed | The person approves what they read, not something else | `fingerprint()`, `check()` |
+| 9.7 | A request lives 30 minutes; at most 20 wait at once per company | Old requests describe an old situation | `response.minutes` in the settings, `MAX_WAITING` |
+| 9.8 | Refused for blocking: loopback, private and VPN networks, Ontagio's own address, the address the person is using now, anything that is not one public address | Each would lock somebody out | `clean()` |
+| 9.9 | Ontagio's own name is not looked up (that is a network call). **On a real server fill in `response.own_addresses`**; until then the preview tells the person to check | Without it Ontagio does not know its address | settings file |
+| 9.10 | A service whose reported name has unusual characters is refused, not quoted | A name is chosen on the client's server and could be hostile | `_SERVICE` |
+| 9.11 | Names never appear in the commands, only checked parameters; every word is quoted | A copied line must not become another command | `_cmd()`, `_printable()` |
+| 9.12 | Isolation starts with a command that undoes it after 15 minutes, and keeps SSH from one address | A mistake must not lock the owner out | `preview()` |
+| 9.13 | The audit has only the kind of action, not the address or account; those are in `responses`. An account name of the client's server can be personal data, and it stays there | Records hold numbers of persons, not names | `_note()` |
+
+Known limits: the manual commands were checked as text only, never run on a server; they expect a Linux with systemd and nftables.
+A wrong password is counted in memory (like the rest of the sign-in), so a restart of Ontagio forgets the count.
+
+### Before anything may really be executed
+
+None of this exists. All of it is needed, and it is a new project with its own review:
+
+1. **Signed commands.** Each order signed with a key that is not on the web server, for one agent, with a number used once and a short life. The agent checks it itself.
+2. **A list on the agent.** The owner of the server writes there which actions, services and addresses are allowed; empty by default. The agent takes an action name and parameters, never a command line, and checks everything again.
+3. **Least rights.** A small separate helper with only the rights of those actions. Today's agent only reads and stays that way.
+4. **Separate approval.** Always a second person, for each action, shown the exact text; no approval by an AI, a rule or Ontagio's staff alone. An emergency stop for the company.
+5. **Way back.** Every action with an automatic undo and a time limit, a check of the result, and a report that is honest about "unknown".
+6. **Records** of the order, the approval, the result and the undo, also kept on the client's server.
+7. **Legal and contract basis.** A contract that names the actions, who is liable for an outage, and support hours; the data processing agreement (GDPR Art. 28) and the security measures (Art. 32) extended; insurance; for financial clients the DORA duties. A lawyer has to look at it.
+8. **Tests** on throw-away servers and an outside security review of the whole path.

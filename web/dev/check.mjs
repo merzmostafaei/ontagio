@@ -117,6 +117,19 @@ async function cases(browser) {
   const file = readFileSync(await (await dl).path()); writeFileSync(join(shots, 'case.pdf'), file);
   check('PDF', file.subarray(0, 5).toString() === '%PDF-');
   await p.click('[data-act=close]');
+  await p.click('[data-sec=tickets]'); await p.click('.kan [data-ticket]:has-text("SIP")'); await p.click('[data-rsnew]'); await p.click('[data-rspick=block_address]');
+  check('the form knows the address and says simulation', await p.inputValue('#rsParam') === '198.51.100.23' && (await p.textContent('#dlg')).includes('SIMULACIÓN'));
+  await p.fill('#rsParam', '127.0.0.1'); await p.click('#rsForm button.btn'); await until('a dangerous address is refused with the reason', async () => (await p.textContent('#rsError')).includes('propio servidor'));
+  const no = problems.findIndex(x => /status of 400/.test(x)); if (no >= 0) problems.splice(no, 1);           // the browser reports that one refusal
+  await p.fill('#rsParam', '198.51.100.23'); await p.click('#rsForm button.btn'); await p.waitForSelector('#rsDecide');
+  check('the preview shows the commands', (await p.textContent('#dlg pre')).includes('198.51.100.23 drop'));
+  await p.screenshot({path: join(shots, 'response.png')});
+  await p.fill('#acPw', pw); await p.click('[data-rsd=approve]'); await until('approved is only simulated', async () => /simulada/.test(await p.textContent('#dlg .pill2')) && (await p.textContent('#dlg')).includes('No se ha cambiado nada'));
+  await p.click('[data-act=close]'); await p.click('[data-sec=respuesta]'); await until('the response page', async () => (await p.textContent('#content')).includes('Bloquear una dirección'));
+  await p.screenshot({path: join(shots, 'response-page.png')});
+  await p.click('#lang [data-l=en]'); await p.click('[data-rsopen]'); await p.waitForSelector('#rsWhat');
+  check('the response in English', (await p.textContent('#dlg')).includes('SIMULATION') && (await p.textContent('#rsWhat')).includes('would be blocked')); await p.screenshot({path: join(shots, 'response-en.png')});
+  await p.click('[data-act=close]'); await p.click('#lang [data-l=es]');
   await p.click('[data-sec=dispositivos]'); await until('my devices', async () => (await p.textContent('#content')).includes('Chrome'));
   await p.screenshot({path: join(shots, 'devices.png')});
   await p.click('[data-sec=ajustes]'); await p.click('[data-acct=totp-start]'); await p.fill('#acPw', pw); await p.click('#acctForm button.btn'); await p.waitForSelector('#dlg img');
