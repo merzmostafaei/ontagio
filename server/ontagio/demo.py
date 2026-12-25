@@ -41,7 +41,7 @@ def seed(con, org_id):
         # A demo agent has no program behind it that could go silent.
         con.execute("UPDATE agents SET last_seen=? WHERE id=?", (now + 10 * 365 * 86400, aid))
     t = con.execute("SELECT number FROM tickets WHERE rule='ssh_success_after_failures'").fetchone()
-    user = {"org_id": org_id, "email": "demo@ontagio.local"}
+    user = {"org_id": org_id, "email": "demo@example.com"}
     cases.ticket_action(con, user, t["number"], {"action": "breach", "aware_at": now - 1200})
     cases.incident_action(con, user, 1, {"action": "save", "fields": {
         "nature": "Acceso no autorizado por SSH al servidor de voz (datos inventados).", "data_types": "Transcripciones de voz"}})

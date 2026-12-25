@@ -9,7 +9,7 @@ from pathlib import Path
 
 from aiohttp import web
 
-from . import auth, cases, ingest, rules
+from . import auth, cases, ingest, rules, signin
 from .db import audit, transaction
 
 log = logging.getLogger("ontagio")
@@ -17,25 +17,34 @@ WEB = Path(__file__).resolve().parents[2] / "web"
 AGENT = Path(__file__).resolve().parents[2] / "agent" / "ontagio_agent.py"
 CON = web.AppKey("con", sqlite3.Connection)
 USER = web.RequestKey("user", sqlite3.Row)
-COOKIE = "ontagio_session"
+IP = web.RequestKey("ip", str)
+PROXY = web.AppKey("proxy", bool)
+DOOR = web.AppKey("door", signin.SignIn)
+COOKIE, PENDING, DEVICE = "ontagio_session", "ontagio_pending", "ontagio_device"
+OPEN = ("/api/login", "/api/link/", "/api/forgot")          # without a session
 CSP = ("default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data:; "
        "connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
 
 
 @web.middleware
 async def guard(request, handler):
+    # Behind the HTTPS proxy every request comes from this machine; the proxy adds the real address at the end.
+    forwarded = request.headers.get("X-Forwarded-For", "") if request.app[PROXY] else ""
+    request[IP] = forwarded.rsplit(",", 1)[-1].strip()[:45] or request.remote or ""
     if request.path.startswith("/api/"):
         # The cookie is SameSite=Strict; the custom header is a second lock against other sites.
         if request.method != "GET" and request.headers.get("X-Ontagio") != "1":
             return web.json_response({"error": "bad_origin"}, status=403)
-        if request.path != "/api/login":
+        if not request.path.startswith(OPEN):
             user = auth.session_user(request.app[CON], request.cookies.get(COOKIE))
             if not user:
                 return web.json_response({"error": "signed_out"}, status=401)
             request[USER] = user
     try:
         response = await handler(request)
-    except (cases.Refused, ingest.Bad) as exc:
+    except cases.Refused as exc:
+        response = web.json_response({"error": str(exc)}, status=exc.status)
+    except ingest.Bad as exc:
         response = web.json_response({"error": str(exc)}, status=400)
     except LookupError:
         response = web.json_response({"error": "not_found"}, status=404)
@@ -58,31 +67,60 @@ async def body_of(request):
     return data
 
 
-def make_app(con, *, demo=False, secure_cookie=False, retention_days=30, background=True):
+def make_app(con, door, *, demo=False, secure_cookie=False, retention_days=30, background=True):
     app = web.Application(middlewares=[guard], client_max_size=ingest.MAX_BODY)
-    app[CON] = con
-    throttle = auth.Throttle()
+    app[CON], app[PROXY], app[DOOR] = con, secure_cookie, door
     routes = web.RouteTableDef()
+
+    def cookies(r, out):
+        """The tokens go only into cookies that scripts cannot read, never into the answer."""
+        for name, key, age in ((COOKIE, "session", auth.SESSION_SECONDS), (PENDING, "pending", signin.LIVE), (DEVICE, "device", signin.DEVICE_SECONDS)):
+            if key in out:
+                r.set_cookie(name, out[key], max_age=age, httponly=True, samesite="Strict", secure=secure_cookie, path="/")
+        if "session" in out:
+            r.del_cookie(PENDING, path="/")
+        return r
+
+    def answer(out):
+        return cookies(web.json_response({k: v for k, v in out.items() if k not in ("session", "pending", "device")} | ({"signed_in": True} if "session" in out else {})), out)
 
     @routes.post("/api/login")
     async def login(request):
-        b = await body_of(request)
-        email, password = str(b.get("email", "")).strip().lower()[:200], str(b.get("password", ""))[:500]
-        keys = (f"mail:{email}", f"ip:{request.remote}")
-        if any(throttle.blocked(k) for k in keys):
-            return web.json_response({"error": "too_many"}, status=429)
-        u = con.execute("SELECT id,org_id,pw FROM users WHERE email=?", (email,)).fetchone()
-        if not await asyncio.to_thread(auth.check_password, password, u["pw"] if u else None):
-            for k in keys:
-                throttle.fail(k)
-            if u:
-                audit(con, u["org_id"], email, "login.failed", "session")
-            return web.json_response({"error": "bad_login"}, status=401)
-        token = auth.new_session(con, u["id"])
-        audit(con, u["org_id"], email, "login", "session")
-        r = web.json_response({})
-        r.set_cookie(COOKIE, token, max_age=auth.SESSION_SECONDS, httponly=True, samesite="Strict", secure=secure_cookie, path="/")
-        return r
+        return answer(await door.login(await body_of(request), request[IP], request.headers.get("User-Agent"), request.cookies.get(DEVICE)))
+
+    @routes.post("/api/login/{step:status|link|code|verify|setup}")
+    async def second(request):
+        b, pending, ip, step = await body_of(request), request.cookies.get(PENDING), request[IP], request.match_info["step"]
+        if step == "status":
+            return answer(door.status(pending, ip))
+        if step in ("link", "code"):
+            return answer(door.resend(pending, "code" if step == "code" else "email"))
+        return answer(door.verify(pending, b, ip) if step == "verify" else door.setup(pending, b, ip))
+
+    @routes.post("/api/link/view")
+    async def link_view(request):
+        return web.json_response(door.view_link((await body_of(request)).get("token", ""), request[IP]))
+
+    @routes.post("/api/link/answer")
+    async def link_answer(request):
+        return web.json_response(await door.answer_link(await body_of(request), request[IP]))
+
+    @routes.post("/api/forgot")
+    async def forgot(request):
+        return web.json_response(door.forgot(await body_of(request), request[IP]))
+
+    @routes.post("/api/account/{action:[a-z-]{1,20}}")
+    async def account(request):
+        out = await door.account(request[USER], request.match_info["action"], await body_of(request), request[IP], auth.token_hash(request.cookies[COOKIE]))
+        return web.json_response(out)
+
+    @routes.get("/api/devices")
+    async def devices(request):
+        return web.json_response(door.devices(request[USER], auth.token_hash(request.cookies[COOKIE])))
+
+    @routes.post("/api/devices/{n:[0-9]{1,9}}/remove")
+    async def device_remove(request):
+        return web.json_response(door.remove_device(request[USER], int(request.match_info["n"]), request[IP]))
 
     @routes.post("/api/logout")
     async def logout(request):
@@ -176,6 +214,19 @@ def make_app(con, *, demo=False, secure_cookie=False, retention_days=30, backgro
     async def index(request):
         return web.FileResponse(WEB / "index.html")
 
+    @routes.get("/link")
+    async def link_page(request):
+        return web.FileResponse(WEB / "link.html")
+
+    if demo:
+        @routes.get("/demo/mail")
+        async def demo_mail(request):
+            return web.FileResponse(WEB / "demo-mail.html")
+
+        @routes.get("/demo/mail.json")
+        async def demo_mail_list(request):
+            return web.json_response(door.mailer.box[::-1])
+
     @routes.get("/agent/ontagio_agent.py")
     async def agent_file(request):
         return web.FileResponse(AGENT, headers={"Content-Disposition": "attachment"})
@@ -212,7 +263,7 @@ def overview(con, user, demo):
                        "version": a["version"], "snapshot": json.loads(a["snapshot"]), "flows": flows})
     tickets = [dict(t) | {"data": json.loads(t["data"])} for t in con.execute(
         "SELECT t.number,t.rule,t.severity,t.stage,t.verdict,t.count,t.first_ts,t.last_ts,t.data,t.closed_by,t.closed_at,t.agent_id,"
-        "a.name agent,i.number incident FROM tickets t JOIN agents a ON a.id=t.agent_id LEFT JOIN incidents i ON i.ticket_id=t.id "
+        "COALESCE(a.name,'Ontagio') agent,i.number incident FROM tickets t LEFT JOIN agents a ON a.id=t.agent_id LEFT JOIN incidents i ON i.ticket_id=t.id "
         "WHERE t.org_id=? ORDER BY t.stage='closed',t.last_ts DESC LIMIT 200", (org,))]
     incidents = [cases.incident_view(r, user["dpo"]) for r in con.execute(
         "SELECT i.*,t.rule,t.data,t.number ticket FROM incidents i JOIN tickets t ON t.id=i.ticket_id WHERE i.org_id=? ORDER BY i.number DESC", (org,))]
@@ -227,7 +278,7 @@ def overview(con, user, demo):
     severities = [r["severity"] for r in con.execute("SELECT severity FROM tickets WHERE org_id=? AND stage<>'closed' AND rule<>'agent_silent'", (org,))]
     seen = [a for a in agents if a["status"] != "waiting"]
     log_rows = [dict(r) for r in con.execute("SELECT ts,actor,action,target FROM audit WHERE org_id=? ORDER BY id DESC LIMIT 30", (org,))]
-    return {"now": now, "demo": demo, "user": {"email": user["email"], "name": user["name"]},
+    return {"now": now, "demo": demo, "user": {"email": user["email"], "name": user["name"], "role": user["role"], "totp": bool(user["has_totp"])},
             "org": {"name": user["org"], "plan": user["plan"], "dpo": user["dpo"]},
             "layout": json.loads(user["layout"]) if user["layout"] else None,
             "agents": agents, "tickets": tickets, "incidents": incidents, "hours": hours, "events": events, "audit": log_rows,

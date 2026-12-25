@@ -13,13 +13,19 @@ async function api(path, body) {
   try { r = await fetch('/api/' + path, body ? {method: 'POST', headers: {'Content-Type': 'application/json', 'X-Ontagio': '1'}, body: JSON.stringify(body)} : {}); }
   catch { throw Error('offline'); }
   const d = await r.json().catch(() => ({}));
-  if (r.status === 401 && path !== 'login') { showLogin(); throw Error('signed_out'); }
+  if (r.status === 401 && !path.startsWith('login')) { showLogin(); throw Error('signed_out'); }
   if (!r.ok) throw Error(d.error || 'failed');
   return d;
 }
 const ERR = {
   offline: ['Sin conexión con Ontagio', 'No connection to Ontagio'], bad_login: ['Email o contraseña incorrectos', 'Wrong e-mail or password'],
   too_many: ['Demasiados intentos. Espera 10 minutos.', 'Too many attempts. Wait 10 minutes.'], signed_out: ['La sesión ha terminado', 'Your session has ended'],
+  signin_expired: ['Este inicio de sesión ha caducado o se ha cancelado. Empieza otra vez.', 'This sign-in expired or was cancelled. Start again.'],
+  signin_denied: ['Han respondido «No, no soy yo». Inicio de sesión bloqueado.', 'The answer was “No, it\'s not me”. Sign-in blocked.'],
+  wrong_code: ['El código no es correcto', 'The code is not right'], wait_a_little: ['Espera 30 segundos antes de pedir otro', 'Wait 30 seconds before asking for another'],
+  too_many_mails: ['Demasiados mensajes. Prueba más tarde.', 'Too many messages. Try later.'], bad_password: ['La contraseña no es correcta', 'The password is not right'],
+  password_short: ['La contraseña necesita 12 caracteres o más', 'The password needs 12 characters or more'], bad_email: ['Ese email no es válido', 'That e-mail is not valid'],
+  totp_required: ['Tu cuenta necesita la app de autenticación', 'Your account needs the authenticator app'],
   open_incident: ['Este ticket tiene un caso de brecha abierto. Ciérralo primero.', 'This ticket has an open breach case. Finish it first.'],
   bad_aware_at: ['Indica una hora válida, no futura', 'Enter a valid time, not in the future'], reason_needed: ['Escribe el motivo (mínimo 10 letras)', 'Write the reason (10 letters or more)'],
   name_needed: ['Falta el nombre', 'The name is missing'], already_breach: ['Este ticket ya tuvo un caso de brecha', 'This ticket already had a breach case'],
@@ -34,6 +40,7 @@ const RULE = {
   signin_refused: ['Muchos inicios de sesión rechazados', 'Many refused sign-ins'], ssh_success_after_failures: ['Entrada por SSH tras varios fallos', 'SSH sign-in after several failures'],
   service_errors: ['Errores repetidos del servicio', 'Repeated service errors'], failed_starts: ['Máquinas que no arrancan', 'Machines that fail to start'],
   service_down: ['Servicio caído', 'Service down'], new_port: ['Nuevo puerto abierto', 'New open port'], disk_high: ['Disco casi lleno', 'Disk almost full'], agent_silent: ['Agente sin señal', 'Silent agent'],
+  signin_denied: ['Alguien conoce una contraseña de Ontagio', 'Somebody knows an Ontagio password'],
 };
 const KIND = {
   'ssh.failed': ['SSH: intento fallido', 'SSH: failed attempt'], 'ssh.accepted': ['SSH: entrada', 'SSH: sign-in'], 'sip.failed': ['SIP: registro rechazado', 'SIP: refused registration'],
@@ -81,6 +88,7 @@ const SECS = {
   tickets: ['▤', 'Tickets', 'Tickets', 'L1 y L2 por reglas, L3 humano', 'L1 and L2 by rules, L3 human'],
   guia: ['✦', 'Guía & IA', 'Guide & AI', 'Cómo empezar', 'How to start'],
   ajustes: ['⚙', 'Ajustes', 'Settings', 'Tu cuenta y registro de actividad', 'Your account and activity log'],
+  dispositivos: ['▣', 'Mis dispositivos', 'My devices', 'Navegadores recordados', 'Remembered browsers'],
   planes: ['◆', 'Planes', 'Plans', 'Planes previstos', 'Planned plans'],
 };
 function shell() {
@@ -93,7 +101,7 @@ function shell() {
 }
 function go(k) {
   if (!SECS[k]) return;
-  sec = k; $('#side').classList.remove('open'); shell(); render(true); $('#content').scrollTop = 0;
+  sec = k; $('#side').classList.remove('open'); if (k === 'dispositivos') { devices = null; loadDevices(); } shell(); render(true); $('#content').scrollTop = 0;
 }
 
 // --- dashboard
@@ -228,7 +236,13 @@ function renderPanel(full) {
 function put(el, html) { if (el._html !== html) { const y = el.scrollTop; el.innerHTML = html; el._html = html; el.scrollTop = y; } }
 
 // --- the other sections
+const acct = (a, l) => `<button type="button" class="btn ghost sm" data-acct="${a}">${l}</button>`;
+let devices = null;
+async function loadDevices() { try { devices = await api('devices'); if (sec === 'dispositivos') render(true); } catch (e) { fail(e); } }
 const PAGES = {
+  dispositivos: () => `<div class="note" style="margin-bottom:14px">${L('En estos navegadores no pedimos el segundo paso durante 30 días. Quita los que no reconozcas: también se cierra su sesión.', 'These browsers skip the second step for 30 days. Remove any you do not recognise: it is signed out as well.')}</div>
+    <div class="card scroll"><h3>${L('Mis dispositivos', 'My devices')}</h3>${!devices ? empty('…') : devices.length ? `<table><thead><tr><th>${L('Navegador', 'Browser')}</th><th>${L('Dispositivo', 'Device')}</th><th>${L('Aprobado', 'Approved')}</th><th>${L('Último uso', 'Last used')}</th><th>${L('Caduca', 'Expires')}</th><th></th></tr></thead><tbody>${devices.map(d =>
+      `<tr><td>${esc(d.browser)}${d.here ? ` <span class="pill2 badge-ok">${L('este', 'this one')}</span>` : ''}</td><td>${esc(d.device)}</td><td>${date(d.created)}</td><td>${date(d.last_used)}</td><td>${date(d.expires)}</td><td><button class="btn ghost sm" data-device="${d.id}">${L('Quitar', 'Remove')}</button></td></tr>`).join('')}</tbody></table>` : empty(L('Ningún dispositivo recordado.', 'No remembered device.'))}</div>`,
   agentes: () => `<div class="grid g3" style="margin-bottom:14px">${stat(L('Agentes activos', 'Active agents'), `${active().length} / ${S.agents.length}`)}
       ${stat(L('Última señal', 'Last signal'), S.agents.length ? ago(Math.max(...S.agents.map(a => a.last_seen || 0))) : '—')}${stat(L('Eventos en 24 h', 'Events in 24 h'), S.hours.reduce((a, h) => a + h.n, 0).toLocaleString(loc()))}</div>
     <div class="card" style="margin-bottom:14px"><div class="row"><div style="flex:1;min-width:220px"><h3>${L('Instala el agente en tu servidor', 'Install the agent on your server')}</h3>
@@ -266,7 +280,8 @@ const PAGES = {
       <div class="card"><h3>${L('Conecta tu IA (MCP)', 'Connect your AI (MCP)')} <span class="pill2">${L('aún no disponible', 'not available yet')}</span></h3><p class="cap">${L('Tu IA podrá leer el estado y los casos, y preparar borradores. Las decisiones seguirán siendo tuyas.', 'Your AI will be able to read the state and the cases, and prepare drafts. The decisions stay yours.')}</p></div>`; },
   ajustes: () => `<div class="grid g2"><form class="card" id="settings"><h3>${L('Cuenta', 'Account')}</h3><div class="field"><label for="fOrg">${L('Empresa', 'Company')}</label><input id="fOrg" value="${esc(S.org.name)}" maxlength="100" required></div>
       <div class="field"><label>Email</label><div class="mono">${esc(S.user.email)}</div></div><div class="field"><label for="fDpo">${L('Contacto DPO (para la AEPD)', 'DPO contact (for the AEPD)')}</label><input id="fDpo" value="${esc(S.org.dpo)}" maxlength="200" placeholder="dpo@…"></div><button class="btn sm">${L('Guardar', 'Save')}</button></form>
-    <div class="card"><h3>${L('Seguridad y datos', 'Security and data')}</h3>${frow(L('Sesión', 'Session'), L('12 horas', '12 hours'))}${frow(L('Segundo factor (2FA)', 'Two-step sign-in'), `<span class="warn">${L('aún no disponible', 'not available yet')}</span>`)}${frow(L('Eventos guardados', 'Events kept'), L('30 días', '30 days'))}${frow(L('Tickets, casos y registro', 'Tickets, cases and log'), L('sin borrado automático', 'no automatic deletion'))}</div></div>
+    <div class="card"><h3>${L('Seguridad y datos', 'Security and data')}</h3>${frow(L('Sesión', 'Session'), L('12 horas', '12 hours'))}${frow(L('Segundo paso', 'Second step'), `<span id="factor">${S.user.totp ? L('app de autenticación', 'authenticator app') : L('aprobación por email', 'approval by e-mail')}</span>`)}${frow(L('Eventos guardados', 'Events kept'), L('30 días', '30 days'))}${frow(L('Tickets, casos y registro', 'Tickets, cases and log'), L('sin borrado automático', 'no automatic deletion'))}
+      <div class="row" style="margin-top:12px">${acct('password', L('Cambiar contraseña', 'Change password'))}${acct('email', L('Cambiar email', 'Change e-mail'))}${S.user.totp ? acct('recovery', L('Códigos de recuperación nuevos', 'New recovery codes')) + (S.user.role === 'customer' ? acct('totp-off', L('Quitar la app', 'Remove the app')) : '') : acct('totp-start', L('Usar app de autenticación', 'Use an authenticator app'))}</div></div></div>
     <div class="card scroll" style="margin-top:14px"><h3>${L('Registro de actividad', 'Activity log')}</h3><table><tbody>${S.audit.map(a => `<tr><td class="faint">${date(a.ts)}</td><td>${a.actor === 'rules' ? L('reglas', 'rules') : esc(a.actor)}</td><td class="mono">${esc(a.action)}</td><td class="mono">${esc(a.target)}</td></tr>`).join('')}</tbody></table></div>`,
   planes: () => { const p = (n, e, l, hot) => `<div class="price ${hot ? 'hot' : ''}"><div class="pn">${n}</div><div class="pp">€${e}<small>${L('/mes', '/month')}</small></div><ul>${l.map(x => `<li>${x}</li>`).join('')}</ul></div>`;
     return `<div class="note amber" style="margin-bottom:14px">${L('Precios y contenido previstos. Aún no se puede contratar.', 'Planned prices and content. Sign-up is not open yet.')}</div><div class="grid g3">
@@ -313,6 +328,25 @@ function agentConfig(name, kind, token) {
     disks: ['/'], location: null, destinations: []}, null, 2);
 }
 
+// --- account
+const F = (id, label, type = 'text', more = '') => `<div class="field"><label for="${id}">${label}</label><input id="${id}" type="${type}" required ${more}></div>`;
+const PW = () => F('acPw', L('Tu contraseña actual', 'Your current password'), 'password', 'autocomplete="current-password"');
+const CODE = () => F('acCode', L('Código de la app o de recuperación', 'Code from the app or a recovery code'), 'text', 'autocomplete="one-time-code" maxlength="20"');
+const recoveryHtml = codes => `<div class="note amber">${L('<b>Guarda estos códigos ahora</b>, fuera de este equipo. No se vuelven a mostrar. Cada uno sirve una vez si pierdes la app.', '<b>Keep these codes now</b>, away from this computer. They are not shown again. Each works once if you lose the app.')}</div><pre class="code" id="recovery" style="margin:12px 0">${codes.join('\n')}</pre>`;
+const qrHtml = r => `<p class="cap">${L('Escanea esta imagen con tu app de autenticación, o escribe la clave.', 'Scan this picture with your authenticator app, or type the key.')}</p><div style="text-align:center"><img src="${r.picture}" alt="QR" width="190" height="190" style="border-radius:8px"></div><pre class="code" id="secret" style="margin:10px 0">${esc(r.secret)}</pre>`;
+function acctDialog(a) {
+  const T = {password: L('Cambiar contraseña', 'Change password'), email: L('Cambiar email', 'Change e-mail'), 'totp-start': L('Usar app de autenticación', 'Use an authenticator app'), 'totp-off': L('Quitar la app', 'Remove the app'), recovery: L('Códigos de recuperación nuevos', 'New recovery codes')};
+  const extra = {password: F('acNew', L('Contraseña nueva (12 caracteres o más)', 'New password (12 characters or more)'), 'password', 'autocomplete="new-password" minlength="12"'), email: F('acMail', L('Email nuevo', 'New e-mail'), 'email') + (S.user.totp ? CODE() : ''), 'totp-off': CODE(), recovery: CODE()}[a] || '';
+  dialog(T[a], `<form id="acctForm" data-a="${a}">${extra}${PW()}<button class="btn sm">${L('Continuar', 'Continue')}</button></form>`);
+}
+async function acctSend(f) {
+  const a = f.dataset.a, v = id => $('#' + id)?.value, r = await api('account/' + a, {password: v('acPw'), new: v('acNew'), email: v('acMail'), code: v('acCode')});
+  if (a === 'totp-start') return dialog(L('Usar app de autenticación', 'Use an authenticator app'), `${qrHtml(r)}<form id="acctForm" data-a="totp-confirm">${F('acCode', L('Código de 6 cifras de la app', '6-digit code from the app'), 'text', 'inputmode="numeric" autocomplete="one-time-code" maxlength="6"')}${PW()}<button class="btn sm">${L('Activar', 'Switch on')}</button></form>`);
+  await refresh(true);
+  if (r.recovery) return dialog(L('Códigos de recuperación', 'Recovery codes'), recoveryHtml(r.recovery));
+  dlg.close(); toast(a === 'email' ? L('Te hemos escrito a la dirección nueva. Confírmala allí.', 'We wrote to the new address. Confirm it there.') : L('Hecho', 'Done'));
+}
+
 // --- files
 function download(name, text, type) { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([text], {type})); a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000); }
 // A cell that begins with = + - @ would run as a formula in a spreadsheet.
@@ -343,7 +377,7 @@ document.addEventListener('click', e => {
   const q = s => e.target.closest(s); let b;
   const menu = $('#addmenu'); if (menu && !q('[data-act=add]')) { menu.classList.remove('open'); $('[data-act=add]')?.setAttribute('aria-expanded', 'false'); }
   if (b = q('[data-sec]')) go(b.dataset.sec);
-  else if (b = q('[data-l]')) { lang = b.dataset.l; localStorage.setItem('ontagio-lang', lang); if (S) { shell(); render(true); } else showLogin(); }
+  else if (b = q('[data-l]')) { lang = b.dataset.l; localStorage.setItem('ontagio-lang', lang); if (S) { shell(); render(true); } else if (step) showStep(); else showLogin(); }
   else if (q('#burger')) $('#side').classList.toggle('open');
   else if (q('#logout')) api('logout', {}).then(showLogin).catch(fail);
   else if (b = q('[data-view]')) { mapView = b.dataset.view; renderPanel(); }
@@ -370,6 +404,9 @@ document.addEventListener('click', e => {
     const a = S.agents.find(x => x.id === +b.dataset.revoke);
     dialog(L('Quitar agente', 'Remove agent'), `<p>${L('La clave de', 'The key of')} <b>${esc(a.name)}</b> ${L('dejará de valer ahora. Sus tickets y casos se conservan.', 'stops working now. Its tickets and cases are kept.')}</p><button class="btn sm" data-revokeyes="${a.id}">${L('Quitar', 'Remove')}</button>`);
   } else if (b = q('[data-revokeyes]')) { dlg.close(); after(api(`agents/${b.dataset.revokeyes}/revoke`, {}), L('Agente quitado', 'Agent removed')); }
+  else if (b = q('[data-acct]')) acctDialog(b.dataset.acct);
+  else if (b = q('[data-device]')) api(`devices/${b.dataset.device}/remove`, {}).then(loadDevices).catch(fail);
+  else if (b = q('[data-step]')) stepAction(b.dataset.step);
   else if (b = q('[data-act]')) ({
     add: () => { const o = menu.classList.toggle('open'); b.setAttribute('aria-expanded', o); }, close: () => dlg.close(), newagent: agentDialog,
     mode: () => { grid.float(!grid.getFloat()); save(); renderPanel(true); },
@@ -379,7 +416,10 @@ document.addEventListener('click', e => {
 });
 document.addEventListener('submit', e => {
   e.preventDefault(); const f = e.target;
-  if (f.id === 'loginForm') { const b = $('button', f); b.disabled = true; api('login', {email: $('#email').value, password: $('#password').value}).then(start).catch(fail).finally(() => { b.disabled = false; }); }
+  if (f.id === 'loginForm') { const b = $('button', f); b.disabled = true; api('login', {email: $('#email').value, password: $('#password').value, lang}).then(nextStep).catch(fail).finally(() => { b.disabled = false; }); }
+  if (f.id === 'codeForm') api(step.step === 'setup' ? 'login/setup' : 'login/verify', {code: $('#code').value}).then(nextStep).catch(stepFail);
+  if (f.id === 'forgotForm') api('forgot', {email: $('#email').value, lang}).then(() => { showLogin(); toast(L('Si la cuenta existe, te hemos enviado un enlace.', 'If the account exists, we sent you a link.')); }).catch(fail);
+  if (f.id === 'acctForm') acctSend(f).catch(fail);
   if (f.id === 'settings') after(api('settings', {org: $('#fOrg').value, dpo: $('#fDpo').value}), L('Guardado', 'Saved'));
   if (f.id === 'caseForm') { const n = +f.dataset.n, c = S.incidents.find(x => x.number === n); api('incidents/' + n, {action: 'save', fields: Object.fromEntries(Object.keys(c.fields).map(k => [k, $('#f_' + k).value]))}).then(async () => { await refresh(true); caseDialog(n); toast(L('Guardado', 'Saved')); }).catch(fail); }
   if (f.id === 'agentForm') { const name = $('#aName').value.trim(), kind = $('#aKind').value; api('agents', {name, platform: $('#aPlat').value}).then(async r => { await refresh(true);
@@ -410,9 +450,53 @@ function showLogin() {
   S = null; clearTimeout(timer); scene?.run(false); if (dlg.open) dlg.close();
   if (grid) { grid.destroy(true); grid = scene = null; layoutReady = false; const d = document.createElement('div'); d.className = 'grid-stack'; $('.gsbox').replaceChildren(d); }
   $('#app').hidden = true; const l = $('#login'); l.hidden = false; document.documentElement.lang = lang;
-  l.innerHTML = `<form class="card" id="loginForm"><div class="row" style="justify-content:space-between"><div class="logo" style="padding:0"><span class="m">O</span>Ontagio</div><div class="seg langseg">${['es', 'en'].map(x => `<button type="button" data-l="${x}" class="${x === lang ? 'on' : ''}">${x.toUpperCase()}</button>`).join('')}</div></div>
-    <p class="cap" style="margin:14px 0">${L('Seguridad y cumplimiento para productos con IA', 'Security and compliance for products with AI')}</p><div class="field"><label for="email">Email</label><input id="email" type="email" autocomplete="username" required></div>
-    <div class="field"><label for="password">${L('Contraseña', 'Password')}</label><input id="password" type="password" autocomplete="current-password" required></div><button class="btn" style="width:100%;justify-content:center">${L('Entrar', 'Sign in')}</button></form>`;
+  step = null; clearTimeout(waiting);
+  l.innerHTML = `<form class="card" id="loginForm">${loginHead()}<p class="cap" style="margin:14px 0">${L('Seguridad y cumplimiento para productos con IA', 'Security and compliance for products with AI')}</p><div class="field"><label for="email">Email</label><input id="email" type="email" autocomplete="username" required></div>
+    <div class="field"><label for="password">${L('Contraseña', 'Password')}</label><input id="password" type="password" autocomplete="current-password" required></div><button class="btn" style="width:100%;justify-content:center">${L('Entrar', 'Sign in')}</button>
+    <p style="text-align:center;margin:12px 0 0"><button type="button" class="linkbtn" data-step="forgot">${L('He olvidado mi contraseña', 'I forgot my password')}</button></p></form>`;
+}
+// --- the second step
+let step = null, waiting;
+const loginHead = () => `<div class="row" style="justify-content:space-between"><div class="logo" style="padding:0"><span class="m">O</span>Ontagio</div><div class="seg langseg">${['es', 'en'].map(x => `<button type="button" data-l="${x}" class="${x === lang ? 'on' : ''}">${x.toUpperCase()}</button>`).join('')}</div></div>`;
+async function nextStep(r) {
+  if (r.signed_in) {
+    clearTimeout(waiting);
+    if (r.recovery) { step = {step: 'recovery', codes: r.recovery}; return showStep(); }
+    step = null; return start();
+  }
+  if (r.step) { step = {...step, ...r}; showStep(); }
+}
+function stepFail(e) { if (['signin_expired', 'signin_denied'].includes(e.message)) showLogin(); fail(e); }
+function poller() {
+  clearTimeout(waiting);
+  waiting = setTimeout(async () => {
+    if (step?.step !== 'email') return;
+    try { const r = await api('login/status', {}); if (r.signed_in) return nextStep(r); } catch (e) { if (e.message !== 'offline') return stepFail(e); }
+    poller();
+  }, 2000);
+}
+function showStep() {
+  const wide = 'style="width:100%;justify-content:center"', again = `<p style="text-align:center;margin:12px 0 0"><button type="button" class="linkbtn" data-step="restart">${L('Empezar otra vez', 'Start again')}</button></p>`;
+  const code = (label, more) => `<form id="codeForm"><div class="field"><label for="code">${label}</label><input id="code" autocomplete="one-time-code" required autofocus ${more}></div><button class="btn" ${wide}>${L('Continuar', 'Continue')}</button></form>`;
+  const body = {
+    email: () => `<h3 style="margin-top:16px">${L('¿Eres tú? Mira tu correo', 'Is this you? Check your e-mail')}</h3><p class="cap">${L('Abre el mensaje, pulsa el enlace y escribe este número:', 'Open the message, follow the link and type this number:')}</p>
+      <div class="mono" id="number" style="font-size:52px;font-weight:700;text-align:center;color:var(--teal);letter-spacing:.08em">${esc(step.number)}</div><p class="cap" style="text-align:center;margin:8px 0 14px" role="status">${L('Esperando tu respuesta… 10 minutos', 'Waiting for your answer… 10 minutes')}</p>
+      <div class="row" style="justify-content:center"><button class="btn ghost sm" data-step="link">${L('Enviar otra vez', 'Send again')}</button><button class="btn ghost sm" data-step="code">${L('Prefiero un código', 'I prefer a code')}</button></div>`,
+    code: () => `<h3 style="margin-top:16px">${L('Escribe el código', 'Type the code')}</h3><p class="cap">${L('Te hemos enviado un código de 6 cifras. Vale 10 minutos.', 'We sent you a 6-digit code. It works for 10 minutes.')}</p>${code(L('Código', 'Code'), 'inputmode="numeric" maxlength="7"')}<div class="row" style="justify-content:center;margin-top:10px"><button class="btn ghost sm" data-step="code">${L('Enviar otro código', 'Send another code')}</button></div>`,
+    totp: () => `<h3 style="margin-top:16px">${L('App de autenticación', 'Authenticator app')}</h3>${code(L('Código de 6 cifras, o un código de recuperación', '6-digit code, or a recovery code'), 'maxlength="20"')}`,
+    setup: () => `<h3 style="margin-top:16px">${L('Registra tu app de autenticación', 'Register your authenticator app')}</h3><p class="cap">${L('Esta cuenta la necesita siempre. Escribe el código de registro que mostró el comando local.', 'This account always needs it. Type the setup code that the local command showed.')}</p>${code(L('Código de registro', 'Setup code'), 'maxlength="20"')}`,
+    enroll: () => `<h3 style="margin-top:16px">${L('Registra tu app de autenticación', 'Register your authenticator app')}</h3>${qrHtml(step)}${code(L('Código de 6 cifras de la app', '6-digit code from the app'), 'inputmode="numeric" maxlength="7"')}`,
+    recovery: () => `<h3 style="margin-top:16px">${L('Códigos de recuperación', 'Recovery codes')}</h3>${recoveryHtml(step.codes)}<button class="btn" ${wide} data-step="enter">${L('Ya los he guardado', 'I have kept them')}</button>`,
+    forgot: () => `<h3 style="margin-top:16px">${L('Contraseña nueva', 'New password')}</h3><p class="cap">${L('Te enviamos un enlace. El segundo paso seguirá haciendo falta.', 'We send you a link. The second step is still needed.')}</p><form id="forgotForm"><div class="field"><label for="email">Email</label><input id="email" type="email" autocomplete="username" required></div><button class="btn" ${wide}>${L('Enviar', 'Send')}</button></form>`,
+  }[step.step]();
+  $('#login').innerHTML = `<div class="card">${loginHead()}${body}${step.step === 'recovery' ? '' : again}</div>`;
+  if (step.step === 'email') poller();
+}
+function stepAction(a) {
+  if (a === 'restart') showLogin();
+  if (a === 'forgot') { step = {step: 'forgot'}; showStep(); }
+  if (a === 'enter') { step = null; start().catch(fail); }
+  if (a === 'link' || a === 'code') api('login/' + a, {}).then(r => { toast(L('Enviado', 'Sent')); return nextStep(r); }).catch(stepFail);
 }
 async function start() { S = await api('state'); offset = S.now - Date.now() / 1000; $('#login').hidden = true; $('#login').innerHTML = ''; $('#app').hidden = false; shell(); render(true); poll(); }
 start().catch(e => { if (e.message !== 'signed_out') { showLogin(); fail(e); } });
