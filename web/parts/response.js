@@ -73,10 +73,11 @@ export default kit => {
     await kit.refresh(); await open(+d.n); toast(d.d === 'approve' ? L('Simulada. No se ha cambiado nada en tu servidor.', 'Simulated. Nothing was changed on your server.') : L('Rechazada', 'Refused'));
   }
   return {
+    // A simulation: in real use (not the demo) neither the page nor the buttons are shown.
     sections: {respuesta: ['⛨', 'Respuesta', 'Response', 'Simulación: no se ejecuta nada', 'Simulation: nothing is carried out']},
     pages: {respuesta: () => `${sim()}<div class="card" style="margin-bottom:14px"><h3>${L('Cómo funciona', 'How it works')}</h3><p class="cap" style="margin:0">${L('Abre un ticket y pulsa «Preparar respuesta». Verás qué se haría, el riesgo y cómo deshacerlo. Después una persona lo aprueba o lo rechaza con su contraseña. Si en tu empresa puede aprobar más de una persona, tiene que ser otra.', 'Open a ticket and choose “Prepare a response”. You see what would be done, the risk and how to undo it. Then a person approves or refuses it with their password. If more than one person in your company can approve, it has to be somebody else.')} ${L(`Las solicitudes caducan a los ${mine().minutes} minutos.`, `Requests expire after ${mine().minutes} minutes.`)}</p></div>
       <div class="card scroll"><h3>${L('Solicitudes', 'Requests')}</h3>${table(mine().requests)}</div>`},
-    ticket: t => { const list = mine().requests.filter(r => r.ticket === t.number), can = mine().may && t.stage !== 'closed' && state().agents.length;
+    ticket: t => { if (!state().demo) return ''; const list = mine().requests.filter(r => r.ticket === t.number), can = mine().may && t.stage !== 'closed' && state().agents.length;
       return !can && !list.length ? '' : `<div class="row" style="margin-top:10px">${can ? `<button class="btn ghost sm" data-rsnew="${t.number}">${L('Preparar respuesta (simulación)', 'Prepare a response (simulation)')}</button>` : ''}${list.slice(0, 5).map(r => `<button class="btn ghost sm" data-rsopen="${r.number}">${L('Respuesta', 'Response')} #${r.number} · ${w(STATUS, r.status)}</button>`).join('')}</div>`; },
     onOpen: k => { if (k === 'respuesta' && !actions) load().then(kit.render).catch(fail); },
     onClick: (e, q) => { let b;

@@ -8,6 +8,7 @@ import mcp from './parts/mcp.js';
 import response from './parts/response.js';
 import plans from './parts/plans.js';
 import serviceGuide from './parts/services.js';
+import {createDesk} from './os/desk.js';
 
 const $ = (s, r = document) => r.querySelector(s), $$ = (s, r = document) => [...r.querySelectorAll(s)];
 // Names of hosts, services and people come from outside: everything goes through esc() before it becomes HTML.
@@ -16,6 +17,10 @@ let lang = localStorage.getItem('ontagio-lang') === 'en' ? 'en' : 'es';
 const L = (es, en) => lang === 'en' ? en : es;
 let S = null, sec = 'panel', scene, grid, timer, offset = 0, hidden = [], layoutReady = false;
 const now = () => Date.now() / 1000 + offset;
+// The classic dashboard stays until the new interface is accepted; the choice is kept in this browser.
+const classic = localStorage.getItem('ontagio-ui') === 'classic';
+let desk = null;
+function setClassic(on) { localStorage.setItem('ontagio-ui', on ? 'classic' : 'os'); location.hash = ''; location.reload(); }
 
 async function api(path, body) {
   let r;
@@ -92,17 +97,27 @@ const SECS = {
   ajustes: ['⚙', 'Ajustes', 'Settings', 'Tu cuenta y registro de actividad', 'Your account and activity log'],
   dispositivos: ['▣', 'Mis dispositivos', 'My devices', 'Navegadores recordados', 'Remembered browsers'],
 };
+// What an account does not see. The server decides what it may change; this only keeps the page honest.
+function allowed(k) {
+  if (!PAGES[k] && k !== 'panel') return false;
+  if (k === 'respuesta') return S.demo;                                   // a simulation: shown only with invented data
+  if (S.user.role === 'analyst') return !['ajustes', 'planes', 'ia', 'personas'].includes(k);
+  return true;
+}
+const listed = k => allowed(k) && !(classic ? k === 'alertas' || k === 'cuenta' && allowed('ajustes') : false);
 function shell() {
   document.documentElement.lang = lang;
-  $('#nav').innerHTML = `<div class="grp">${L('Cliente', 'Client')}</div>` + Object.entries(SECS).map(([k, v]) =>
+  $('#nav').innerHTML = `<div class="grp">${L('Cliente', 'Client')}</div>` + Object.entries(SECS).filter(([k]) => listed(k)).map(([k, v]) =>
     `<button data-sec="${k}" class="${k === sec ? 'on' : ''}" ${k === sec ? 'aria-current="page"' : ''}><span class="ic">${v[0]}</span>${L(v[1], v[2])}</button>`).join('');
   $('#secTitle').textContent = L(SECS[sec][1], SECS[sec][2]); $('#secSub').textContent = L(SECS[sec][3], SECS[sec][4]);
   $$('#lang button').forEach(b => b.classList.toggle('on', b.dataset.l === lang));
   $('#logout').title = L('Cerrar sesión', 'Sign out'); $('#logout').setAttribute('aria-label', $('#logout').title);
 }
+function opened(k) { if (k === 'dispositivos') { devices = null; loadDevices(); } PARTS.forEach(p => p.onOpen?.(k)); }
 function go(k) {
-  if (!SECS[k]) return;
-  sec = k; $('#side').classList.remove('open'); if (k === 'dispositivos') { devices = null; loadDevices(); } PARTS.forEach(p => p.onOpen?.(k)); shell(); render(true); $('#content').scrollTop = 0;
+  if (!SECS[k] || !allowed(k)) return;
+  if (!classic) return desk.open(k);
+  sec = k; $('#side').classList.remove('open'); opened(k); shell(); render(true); $('#content').scrollTop = 0;
 }
 
 // --- dashboard
@@ -250,8 +265,16 @@ function put(el, html) { if (el._html !== html) { const y = el.scrollTop; el.inn
 // --- the other sections
 const acct = (a, l) => `<button type="button" class="btn ghost sm" data-acct="${a}">${l}</button>`;
 let devices = null;
-async function loadDevices() { try { devices = await api('devices'); if (sec === 'dispositivos') render(true); } catch (e) { fail(e); } }
+async function loadDevices() { try { devices = await api('devices'); render(true); } catch (e) { fail(e); } }
+const securityCard = () => `<div class="card"><h3>${L('Seguridad y datos', 'Security and data')}</h3>${frow(L('Sesión', 'Session'), L('12 horas', '12 hours'))}${frow(L('Segundo paso', 'Second step'), `<span id="factor">${S.user.totp ? L('app de autenticación', 'authenticator app') : L('aprobación por email', 'approval by e-mail')}</span>`)}${frow(L('Eventos guardados', 'Events kept'), L('30 días', '30 days'))}${frow(L('Tickets, casos y registro', 'Tickets, cases and log'), L('sin borrado automático', 'no automatic deletion'))}
+      <div class="row" style="margin-top:12px">${acct('password', L('Cambiar contraseña', 'Change password'))}${acct('email', L('Cambiar email', 'Change e-mail'))}${S.user.totp ? acct('recovery', L('Códigos de recuperación nuevos', 'New recovery codes')) + (S.user.role === 'customer' ? acct('totp-off', L('Quitar la app', 'Remove the app')) : '') : acct('totp-start', L('Usar app de autenticación', 'Use an authenticator app'))}</div></div>`;
+const interfaceButton = () => `<button type="button" class="btn ghost sm" data-ui="${classic ? 'os' : 'classic'}" style="margin-top:14px">${classic ? L('Probar la interfaz nueva', 'Try the new interface') : L('Interfaz clásica', 'Classic interface')}</button>`;
 const PAGES = {
+  cuenta: () => securityCard() + interfaceButton(),
+  alertas: () => {
+    const list = openTickets().sort(urgent);
+    return list.length ? `<div class="alist">${list.map(t => `<button type="button" class="kc" data-ticket="${t.number}"><div class="ti">#${t.number} ${w(RULE, t.rule)}</div><div class="me" style="flex-wrap:wrap"><span class="sev ${SEV[t.severity][2]}"></span>${w(SEV, t.severity)} · ${t.stage} · ${esc(t.agent)} · ${esc(subject(t))} · ${ago(t.last_ts)}</div></button>`).join('')}</div>` : empty(L('Ninguna alerta abierta.', 'No open alert.'));
+  },
   dispositivos: () => `<div class="note" style="margin-bottom:14px">${L('En estos navegadores no pedimos el segundo paso durante 30 días. Quita los que no reconozcas: también se cierra su sesión.', 'These browsers skip the second step for 30 days. Remove any you do not recognise: it is signed out as well.')}</div>
     <div class="card scroll"><h3>${L('Mis dispositivos', 'My devices')}</h3>${!devices ? empty('…') : devices.length ? `<table><thead><tr><th>${L('Navegador', 'Browser')}</th><th>${L('Dispositivo', 'Device')}</th><th>${L('Aprobado', 'Approved')}</th><th>${L('Último uso', 'Last used')}</th><th>${L('Caduca', 'Expires')}</th><th></th></tr></thead><tbody>${devices.map(d =>
       `<tr><td>${esc(d.browser)}${d.here ? ` <span class="pill2 badge-ok">${L('este', 'this one')}</span>` : ''}</td><td>${esc(d.device)}</td><td>${date(d.created)}</td><td>${date(d.last_used)}</td><td>${date(d.expires)}</td><td><button class="btn ghost sm" data-device="${d.id}">${L('Quitar', 'Remove')}</button></td></tr>`).join('')}</tbody></table>` : empty(L('Ningún dispositivo recordado.', 'No remembered device.'))}</div>`,
@@ -281,11 +304,10 @@ const PAGES = {
       ${step(3, L('Sigue los pasos en Ontagio', 'Follow the steps in Ontagio'), L('Ontagio comprueba cada paso. Si algo falla, dice por qué y cómo arreglarlo.', 'Ontagio checks each step. If something fails, it says why and how to fix it.'))}
       ${step(4, L('Mira que dice «Conectado»', 'See that it says “Connected”'), L('Desde ese momento, si el servicio deja de dar señal, Ontagio te avisa.', 'From then on Ontagio tells you when the service stops sending.'))}
       ${S.user.role !== 'customer' ? '' : `<button class="btn sm" data-svc="new" style="margin-top:10px">＋ ${L('Añadir servicio', 'Add a service')}</button>`}</div>`; },
-  ajustes: () => `<div class="grid g2"><form class="card" id="settings"><h3>${L('Cuenta', 'Account')}</h3><div class="field"><label for="fOrg">${L('Empresa', 'Company')}</label><input id="fOrg" value="${esc(S.org.name)}" maxlength="100" required></div>
+  ajustes: () => !allowed('ajustes') ? '' : `<div class="grid g2"><form class="card" id="settings"><h3>${L('Cuenta', 'Account')}</h3><div class="field"><label for="fOrg">${L('Empresa', 'Company')}</label><input id="fOrg" value="${esc(S.org.name)}" maxlength="100" required></div>
       <div class="field"><label>Email</label><div class="mono">${esc(S.user.email)}</div></div><div class="field"><label for="fDpo">${L('Contacto DPO (para la AEPD)', 'DPO contact (for the AEPD)')}</label><input id="fDpo" value="${esc(S.org.dpo)}" maxlength="200" placeholder="dpo@…"></div><button class="btn sm">${L('Guardar', 'Save')}</button></form>
-    <div class="card"><h3>${L('Seguridad y datos', 'Security and data')}</h3>${frow(L('Sesión', 'Session'), L('12 horas', '12 hours'))}${frow(L('Segundo paso', 'Second step'), `<span id="factor">${S.user.totp ? L('app de autenticación', 'authenticator app') : L('aprobación por email', 'approval by e-mail')}</span>`)}${frow(L('Eventos guardados', 'Events kept'), L('30 días', '30 days'))}${frow(L('Tickets, casos y registro', 'Tickets, cases and log'), L('sin borrado automático', 'no automatic deletion'))}
-      <div class="row" style="margin-top:12px">${acct('password', L('Cambiar contraseña', 'Change password'))}${acct('email', L('Cambiar email', 'Change e-mail'))}${S.user.totp ? acct('recovery', L('Códigos de recuperación nuevos', 'New recovery codes')) + (S.user.role === 'customer' ? acct('totp-off', L('Quitar la app', 'Remove the app')) : '') : acct('totp-start', L('Usar app de autenticación', 'Use an authenticator app'))}</div></div></div>
-    <div class="card scroll" style="margin-top:14px"><h3>${L('Registro de actividad', 'Activity log')}</h3><table><tbody>${S.audit.map(a => `<tr><td class="faint">${date(a.ts)}</td><td>${who(a.actor)}</td><td class="mono">${esc(a.action)}</td><td class="mono">${esc(a.target)}</td></tr>`).join('')}</tbody></table></div>`,
+    ${securityCard()}</div>
+    <div class="card scroll" style="margin-top:14px"><h3>${L('Registro de actividad', 'Activity log')}</h3><table><tbody>${S.audit.map(a => `<tr><td class="faint">${date(a.ts)}</td><td>${who(a.actor)}</td><td class="mono">${esc(a.action)}</td><td class="mono">${esc(a.target)}</td></tr>`).join('')}</tbody></table></div>${interfaceButton()}`,
 };
 
 // --- the parts that live in files of their own (web/parts/). What each may export is described in parts/README.md.
@@ -294,7 +316,12 @@ const kit = {L, $, $$, esc, api, toast, fail, after, dialog: (...a) => dialog(..
 kit.agents = agents(kit);          // the SOC page shows its agents too
 const PARTS = [serviceGuide, soc, () => kit.agents, people, alerts, mcp, response, plans].map(make => make(kit));
 for (const p of PARTS) { Object.assign(SECS, p.sections); Object.assign(PAGES, p.pages); }
-const cards = k => PARTS.map(p => p.cards?.[k]?.() || '').join('');
+const cards = k => PARTS.map(p => (k === 'guia' && S.user.role === 'analyst' ? '' : p.cards?.[k]?.()) || '').join('');       // the guide carries the MCP keys
+const pageHtml = k => `<section class="sec on">${PARTS.map(p => p.top?.(k) || '').join('')}${PAGES[k]()}${cards(k)}</section>`;
+
+Object.assign(SECS, {cuenta: ['⚿', 'Mi cuenta', 'My account', 'Contraseña y segundo paso', 'Password and second step'], alertas: ['!', 'Alertas', 'Alerts', 'Las alertas abiertas', 'The open alerts']});
+const logout = () => api('logout', {}).then(showLogin).catch(fail);
+if (!classic) desk = createDesk({L, esc, $, $$, state, lang: () => lang, allowed, page: pageHtml, opened, ticket: n => ticketDialog(n), rule: r => Object.hasOwn(RULE, r) ? L(RULE[r][0], RULE[r][1]) : r, classic: setClassic, logout});
 
 // --- dialogs
 const dlg = $('#dlg');
@@ -370,11 +397,12 @@ function casePdf(c) {
 document.addEventListener('click', e => {
   const q = s => e.target.closest(s); let b;
   const menu = $('#addmenu'); if (menu && !q('[data-act=add]')) { menu.classList.remove('open'); $('[data-act=add]')?.setAttribute('aria-expanded', 'false'); }
+  if (b = q('[data-ui]')) return setClassic(b.dataset.ui === 'classic');
   if (PARTS.some(p => p.onClick?.(e, q))) return;
   if (b = q('[data-sec]')) go(b.dataset.sec);
-  else if (b = q('[data-l]')) { lang = b.dataset.l; localStorage.setItem('ontagio-lang', lang); if (S) { shell(); render(true); } else if (step) showStep(); else showLogin(); }
+  else if (b = q('[data-l]')) { lang = b.dataset.l; localStorage.setItem('ontagio-lang', lang); if (S) { if (classic) shell(); render(true); } else if (step) showStep(); else showLogin(); }
   else if (q('#burger')) $('#side').classList.toggle('open');
-  else if (q('#logout')) api('logout', {}).then(showLogin).catch(fail);
+  else if (q('#logout')) logout();
   else if (b = q('[data-view]')) { mapView = b.dataset.view; renderPanel(); }
   else if (b = q('[data-zoom]')) scene?.zoom(+b.dataset.zoom);
   else if (b = q('[data-node]')) { const id = b.dataset.node; openNodes.has(id) ? openNodes.delete(id) : openNodes.add(id); renderPanel(); $(`[data-node="${id}"]`)?.focus(); }
@@ -421,6 +449,8 @@ document.addEventListener('keydown', e => { if (e.key === 'Escape') $('.widget.m
 // --- refresh
 let renderedPage = '';
 function render(full) {
+  if (!classic) return desk.render(full);
+  if (!allowed(sec)) { sec = 'panel'; shell(); }
   $('#sec-panel').classList.toggle('on', sec === 'panel'); $('#content').hidden = sec === 'panel';
   $('#footOrg').textContent = S.org.name; $('#ava').textContent = S.org.name.slice(0, 1).toUpperCase(); $('#footPlan').textContent = S.user.email; $('#demo').hidden = !S.demo;
   const st = $('#status'), silent = S.agents.filter(a => a.status === 'silent').length, l3 = S.tickets.filter(t => t.stage === 'L3').length, bad = silent || l3;
@@ -430,16 +460,16 @@ function render(full) {
   scene?.run(false);
   const c = $('#content');
   if (!full && c.contains(document.activeElement) && document.activeElement.matches('input,textarea')) return;      // somebody is typing
-  const html = `<section class="sec on">${PARTS.map(p => p.top?.(sec) || '').join('')}${PAGES[sec]()}${cards(sec)}</section>`;
+  const html = pageHtml(sec);
   if (html !== renderedPage || full) { c.innerHTML = html; renderedPage = html; }
 }
 async function refresh(full) { S = await api('state'); offset = S.now - Date.now() / 1000; render(full); }
-function poll() { clearTimeout(timer); timer = setTimeout(async () => { try { if (!document.hidden) await refresh(); } catch (e) { if (e.message === 'signed_out') return; const st = $('#status'); st.className = 'pill2 badge-warn'; st.textContent = '● ' + L('Sin conexión', 'No connection'); } if (S) poll(); }, 5000); }
+function poll() { clearTimeout(timer); timer = setTimeout(async () => { try { if (!document.hidden) { await refresh(); desk?.offline(false); } } catch (e) { if (e.message === 'signed_out') return; if (!classic) desk.offline(true); const st = $('#status'); st.className = 'pill2 badge-warn'; st.textContent = '● ' + L('Sin conexión', 'No connection'); } if (S) poll(); }, 5000); }
 setInterval(() => { if (S) $$('[data-deadline]').forEach(el => { el.textContent = clock(+el.dataset.deadline); }); }, 1000);
 function showLogin() {
   S = null; clearTimeout(timer); scene?.run(false); if (dlg.open) dlg.close();
   if (grid) { grid.destroy(true); grid = scene = null; layoutReady = false; const d = document.createElement('div'); d.className = 'grid-stack'; $('.gsbox').replaceChildren(d); }
-  $('#app').hidden = true; const l = $('#login'); l.hidden = false; document.documentElement.lang = lang;
+  desk?.reset(); $('#app').hidden = true; const l = $('#login'); l.hidden = false; document.documentElement.lang = lang;
   step = null; clearTimeout(waiting);
   l.innerHTML = `<form class="card" id="loginForm">${loginHead()}<p class="cap" style="margin:14px 0">${L('Seguridad y cumplimiento para productos con IA', 'Security and compliance for products with AI')}</p><div class="field"><label for="email">Email</label><input id="email" type="email" autocomplete="username" required></div>
     <div class="field"><label for="password">${L('Contraseña', 'Password')}</label><input id="password" type="password" autocomplete="current-password" required></div><button class="btn" style="width:100%;justify-content:center">${L('Entrar', 'Sign in')}</button>
@@ -488,5 +518,5 @@ function stepAction(a) {
   if (a === 'enter') { step = null; start().catch(fail); }
   if (a === 'link' || a === 'code') api('login/' + a, {}).then(r => { toast(L('Enviado', 'Sent')); return nextStep(r); }).catch(stepFail);
 }
-async function start() { S = await api('state'); if (!WATCH.rules.length) await loadWatch(); offset = S.now - Date.now() / 1000; $('#login').hidden = true; $('#login').innerHTML = ''; $('#app').hidden = false; shell(); render(true); poll(); }
+async function start() { S = await api('state'); if (!WATCH.rules.length) await loadWatch(); offset = S.now - Date.now() / 1000; $('#login').hidden = true; $('#login').innerHTML = ''; $('#app').hidden = !classic; if (classic) shell(); render(true); poll(); }
 start().catch(e => { if (e.message !== 'signed_out') { showLogin(); fail(e); } });

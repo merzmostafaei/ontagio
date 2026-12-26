@@ -33,3 +33,13 @@ Most important first. "Untested" means: written, but never run in the real thing
 
 20. Corrections from the last reviews of S2 and S11: see [plan.md](plan.md).
 21. New alert types have a general title in e-mails; the full text is in the console.
+
+## New interface (SOC OS, branch `soc-os`)
+
+22. **Real commands on servers are not built.** The console and the response actions are a simulation, shown only in demo mode. Real commands need a new way for the
+    agent to take orders, which is a large change of its safety: separate later work. Outside demo mode the server still accepts the simulated requests; only the page
+    hides them.
+23. **Left out of the design, no real source:** threats blocked, AI detection percentages, processes, CPU peaks and files touched in the findings.
+24. **Left out of the design:** "Bloquear" (a lock screen without the password would protect nothing).
+25. **Untested:** touch dragging on a real phone or tablet, Firefox, Safari, two real monitors.
+26. The classic dashboard and its library (gridstack) stay until stage 5 is accepted.

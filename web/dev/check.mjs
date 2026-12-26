@@ -1,6 +1,7 @@
 // Opens the console in Chrome: demo mode first, then a real server with the real agent and an invented log.
-//   node web/dev/check.mjs        pictures go to web/dev/shots/. One part only: check.mjs board/cases/soc/agents/real/staff
-// Seven servers share one throw-away PostgreSQL cluster. CHECK_PORT: first of the seven ports (18091).
+//   node web/dev/check.mjs        pictures go to web/dev/shots/. One part only: check.mjs board/cases/soc/agents/real/staff/os
+// The parts before "os" use the classic dashboard: the pages are the same ones that the windows of the new interface show.
+// Eight servers share one throw-away PostgreSQL cluster. CHECK_PORT: first of the eight ports (18091).
 // Whatever happens, everything that it starts is stopped and its folder removed; after LIMIT seconds it gives up.
 import {spawn, spawnSync} from 'node:child_process';
 import {createHmac} from 'node:crypto';
@@ -12,8 +13,8 @@ import {chromium} from 'playwright-core';
 
 const root = fileURLToPath(new URL('../..', import.meta.url)), shots = join(root, 'web/dev/shots'), py = join(root, '.venv/bin/python');
 mkdirSync(shots, {recursive: true});
-const tmp = mkdtempSync(join(existsSync('/dev/shm') ? '/dev/shm' : tmpdir(), 'ontagio-check-')), kids = [], browsers = [], LIMIT = 200;
-const BOARD = +(process.env.CHECK_PORT || 18091), REAL = BOARD + 1, CASES = BOARD + 2, STAFF = BOARD + 3, INSIDE = BOARD + 4, SOC = BOARD + 5, AGENTS = BOARD + 6;
+const tmp = mkdtempSync(join(existsSync('/dev/shm') ? '/dev/shm' : tmpdir(), 'ontagio-check-')), kids = [], browsers = [], LIMIT = 300;
+const BOARD = +(process.env.CHECK_PORT || 18091), REAL = BOARD + 1, CASES = BOARD + 2, STAFF = BOARD + 3, INSIDE = BOARD + 4, SOC = BOARD + 5, AGENTS = BOARD + 6, OS = BOARD + 7;
 const own = {ONTAGIO_DATA: join(tmp, 'data'), ONTAGIO_CONFIG: join(tmp, 'settings.local.json'), ONTAGIO_PG_FAST: '1'};
 const ended = k => k.exitCode !== null || k.signalCode !== null;
 let ending;
@@ -38,8 +39,9 @@ const until = async (n, fn, ms = 12000) => { const end = Date.now() + ms; let v;
 // One browser per part, so that the software-drawn map of one does not hold up the others.
 const chrome = map => chromium.launch({executablePath: process.env.CHROME || '/usr/bin/google-chrome', args: map ? ['--use-angle=swiftshader', '--enable-unsafe-swiftshader'] : ['--disable-gpu']});
 const problems = [];
-async function open(browser, port, size, map = true) {
+async function open(browser, port, size, map = true, ui = 'classic') {
   const ctx = await browser.newContext({viewport: size, reducedMotion: 'reduce', acceptDownloads: true}), p = await ctx.newPage();
+  if (ui === 'classic') await p.addInitScript(() => { localStorage.setItem('ontagio-ui', 'classic'); });
   if (!map) await p.addInitScript(() => { const get = HTMLCanvasElement.prototype.getContext; HTMLCanvasElement.prototype.getContext = function (kind, ...a) { return /webgl/.test(kind) ? null : get.call(this, kind, ...a); }; });
   p.on('pageerror', e => problems.push('page: ' + e.message));
   p.on('console', m => { if (m.type() === 'error' && !/status of 40[01] /.test(m.text()) && (map || !/WebGL/.test(m.text()))) problems.push(m.text()); });
@@ -55,7 +57,7 @@ async function login(p, mail, pw, lastMail, shot) {
   await q.goto(linkIn(await lastMail())); await q.waitForSelector('#yes');
   if (shot) { await p.screenshot({path: join(shots, 'login-number.png')}); await q.screenshot({path: join(shots, 'link.png')}); check('opening the link lets nobody in', await p.isVisible('#number') && !(await p.isVisible('#app'))); }
   await q.fill('#number', number); await q.click('#yes button'); await q.waitForSelector('#done');
-  await p.waitForSelector('#app:not([hidden])'); await other.close();
+  await p.waitForSelector('#app:not([hidden]), #os:not([hidden])'); await other.close();
 }
 function totp(secret) {
   const bits = [...secret.trim()].map(c => 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567'.indexOf(c).toString(2).padStart(5, '0')).join(''), key = Buffer.from(bits.match(/.{8}/g).map(b => parseInt(b, 2)));
@@ -366,8 +368,104 @@ async function staff(browser) {
   await en(p); await pic(p, 'people-en'); await p.click('[data-sec=avisos]'); check('notices in English', (await text(p)).includes('Nothing can be changed from here')); await pic(p, 'notices-en'); await p.click('[data-sec=empresas]'); check('admin in English', (await text(p)).includes('An admin gives and takes access'));
   await p.setViewportSize({width: 390, height: 800}); await p.waitForTimeout(100); await pic(p, 'phone'); check('staff app: no sideways scroll on a phone', await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
 }
-const guard = async f => { const b = await chrome(![cases, soc, agents].includes(f)); browsers.push(b); try { await f(b); } catch (e) { check(f.name, false, e.stack); } await b.close(); };
-const parts = {board, cases, soc, agents, real, staff}, only = process.argv[2];
+// Drag with a real mouse from one point to another.
+async function drag(p, from, to) { await p.mouse.move(from[0], from[1]); await p.mouse.down(); await p.mouse.move((from[0] + to[0]) / 2, (from[1] + to[1]) / 2, {steps: 4}); await p.mouse.move(to[0], to[1], {steps: 4}); await p.mouse.up(); }
+const boxOf = (p, sel) => p.locator(sel).boundingBox();
+const near = (a, b) => Math.abs(a - b) <= 2;
+const win = id => `#os .win[data-app=${id}]`;
+async function desktop(browser) {
+  const {pw, mails} = await demoServer(OS);
+  const p = await open(browser, OS, wide, false, 'os'), pic = n => p.screenshot({path: join(shots, `os-${n}.png`)});
+  await login(p, 'demo@example.com', pw, mails);
+  check('the desktop, not the old dashboard', await p.isVisible('#os') && !(await p.isVisible('#app')) && await p.isVisible('#osdemo'));
+  await pic('desktop');
+  await p.click('#dk-tickets'); await p.waitForSelector(`${win('tickets')} .kan`);
+  check('a window has its own address', p.url().endsWith('#tickets'));
+  let b = await boxOf(p, win('tickets'));
+  await drag(p, [b.x + 200, b.y + 20], [b.x + 260, b.y + 60]);
+  let c = await boxOf(p, win('tickets'));
+  check('a window moves by its title', near(c.x, b.x + 60) && near(c.y, b.y + 40), JSON.stringify([b, c]));
+  for (const [side, at, grow] of [['e', [1, .5], [40, 0]], ['s', [.5, 1], [0, 30]], ['w', [0, .5], [-40, 0]], ['n', [.5, 0], [0, -20]], ['se', [1, 1], [-60, -60]]]) {
+    b = await boxOf(p, win('tickets'));
+    const from = [b.x + Math.min(b.width - 3, Math.max(3, b.width * at[0])), b.y + Math.min(b.height - 3, Math.max(3, b.height * at[1]))];
+    await drag(p, from, [from[0] + grow[0], from[1] + grow[1]]); c = await boxOf(p, win('tickets'));
+    const want = {e: [b.width + 40, b.height], s: [b.width, b.height + 30], w: [b.width + 40, b.height], n: [b.width, b.height + 20], se: [b.width - 60, b.height - 60]}[side];
+    check(`resize from ${side}`, near(c.width, want[0]) && near(c.height, want[1]), JSON.stringify([side, b, c]));
+  }
+  b = await boxOf(p, win('tickets')); await drag(p, [b.x + 200, b.y + 20], [3, 420]); c = await boxOf(p, win('tickets'));
+  check('the left side gives half', near(c.x, 0) && near(c.width, 720) && near(c.height, 828), JSON.stringify(c));
+  await drag(p, [200, 20], [500, 3]); c = await boxOf(p, win('tickets'));
+  check('the top gives the whole', near(c.width, 1440) && near(c.height, 828), JSON.stringify(c));
+  await p.dblclick(`${win('tickets')} h2`); c = await boxOf(p, win('tickets'));
+  check('a double click gives the size back', c.width < 1200, JSON.stringify(c));
+  await p.click(`${win('tickets')} [data-os=min]`); check('minimise', !(await p.isVisible(win('tickets'))));
+  await p.click('#dk-tickets'); check('and back from the dock', await p.isVisible(win('tickets')));
+  await p.click('#dk-incidents'); await p.waitForSelector(`${win('incidents')} [data-case]`);
+  check('two windows, the new one in front', await p.locator('#os .win').count() === 2 && p.url().endsWith('#incidents'));
+  await pic('two-windows');
+  await p.click(`${win('incidents')} [data-case]`); await p.waitForSelector('#caseForm'); await p.click('#dlg [data-act=close]');
+  await p.click(`${win('incidents')} [data-os=close]`); check('close', await p.locator('#os .win').count() === 1 && p.url().endsWith('#tickets'));
+  b = await boxOf(p, win('tickets')); await p.focus(`${win('tickets')} header`); await p.keyboard.press('ArrowRight'); await p.keyboard.press('Shift+ArrowDown'); c = await boxOf(p, win('tickets'));
+  check('the keyboard moves and resizes', near(c.x, b.x + 24) && c.height >= b.height, JSON.stringify([b, c]));
+  await p.click(`${win('tickets')} [data-os=close]`);
+  await p.keyboard.press('Control+k'); await p.fill('#osq', 'ssh');
+  check('search finds alerts', await p.locator('#osres [data-os=ticket]').count() > 0);
+  await p.fill('#osq', 'ajus'); await p.keyboard.press('Enter'); await p.waitForSelector(`${win('settings')} #settings`);
+  await p.fill('#fDpo', 'dpo@example.com'); await p.click(`${win('settings')} #settings button`);
+  await until('a form inside a window saves', async () => (await p.textContent('#toast')).includes('Guardado'));
+  for (const id of ['alerts', 'hosts', 'vpn', 'console', 'ai', 'guide']) { await p.click(`#dk-${id}`); await p.waitForSelector(`${win(id)} .bd>.sec`); }
+  check('every app of the dock opens', await p.locator('#os .win').count() === 7);
+  await p.click('#ostart'); await pic('start');
+  for (const id of ['soc', 'plans', 'people', 'devices']) { if (!(await p.isVisible('#osq'))) await p.click('#ostart'); await p.click(`#osres [data-v=${id}]`); await p.waitForSelector(`${win(id)} .bd>.sec`); }
+  check('and every app of Start', await p.locator('#os .win').count() === 11);
+  await p.click('#osbar [data-l=en]'); check('in English', (await p.textContent(`${win('vpn')} h2`)) === 'VPN' && (await p.textContent('#dk-hosts')).includes('Devices')); await p.click('#osbar [data-l=es]');
+  check('the console says it is a simulation', (await p.textContent(`${win('console')} h2`)).includes('simulación') && (await p.textContent(`${win('console')} .bd`)).includes('SIMULACIÓN'));
+  await p.click('#ospeek'); check('show the desktop', await p.locator('#os .win:visible').count() === 0);
+  await p.click('#ospeek'); check('and the windows come back', await p.locator('#os .win:visible').count() === 11);
+  await p.reload(); await p.waitForSelector(`${win('devices')} .bd>.sec`); check('the address opens the window again', await p.locator('#os .win').count() === 1);
+  await p.goto(`http://localhost:${OS}/#pantalla-tickets`); await p.waitForSelector(`${win('tickets')} .kan`); c = await boxOf(p, win('tickets'));
+  check('the address of one app alone', near(c.width, 1440) && near(c.height, 828) && await p.locator('#ostart').count() === 0 && !(await p.isVisible(`${win('tickets')} header`))); await pic('alone');
+  await p.goto(`http://localhost:${OS}/#tickets`); await p.waitForSelector(`${win('tickets')} .kan`);
+  for (const width of [1100, 760, 390]) {
+    await p.setViewportSize({width, height: 800}); await p.waitForTimeout(150);
+    check(`${width}: no sideways scroll, bar inside`, await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth && document.querySelector('#osbar .r').getBoundingClientRect().right <= innerWidth + 1));
+    await pic(`${width}`);
+    b = await boxOf(p, win('tickets'));
+    if (width === 390) { check('on a phone a window fills the screen', near(b.width, 390) && !(await p.isVisible(`${win('tickets')} [data-os=max]`))); continue; }
+    await drag(p, [b.x + 150, b.y + 20], [b.x + 130, b.y + 6]); c = await boxOf(p, win('tickets'));
+    check(`${width}: a window still moves`, near(c.y, b.y - 14), JSON.stringify([b, c]));
+    await drag(p, [c.x + c.width - 3, c.y + c.height - 3], [c.x + c.width - 43, c.y + c.height - 43]); b = await boxOf(p, win('tickets'));
+    check(`${width}: and resizes`, near(b.width, c.width - 40) && near(b.height, c.height - 40), JSON.stringify([c, b]));
+  }
+  await p.setViewportSize(wide);
+  await p.click('#osacc'); await p.click('#ospop [data-os=classic]'); await p.waitForSelector('#app:not([hidden])');
+  check('the classic interface is still there', await p.isVisible('.grid-stack') && !(await p.isVisible('#os')));
+  await p.click('[data-sec=ajustes]'); await p.click('[data-ui=os]'); await p.waitForSelector('#os:not([hidden])');
+  await p.click('#osacc'); await p.click('#ospop [data-os=logout]'); await p.waitForSelector('#loginForm');
+  check('signing out closes everything', await p.locator('#os .win').count() === 0 && !(await p.isVisible('#os')));
+  await p.context().close();
+  // The page as an analyst gets it, and as it is in real use (not the demo): the same server, one changed answer.
+  const as = async change => {
+    const q = await open(browser, OS, wide, false, 'os'); await login(q, 'demo@example.com', pw, mails);
+    await q.route('**/api/state', async route => { const got = await route.fetch(), body = await got.json(); change(body); await route.fulfill({response: got, json: body}); });
+    await q.goto(`http://localhost:${OS}/#settings`); await q.reload(); await q.waitForSelector('#dk-tickets'); return q;
+  };
+  let q = await as(s => { s.user.role = 'analyst'; });
+  check('an analyst: no settings or AI keys in the bar, nor by address', await q.locator('#osset, #dk-ai, #os .win').count() === 0);
+  await q.click('#ostart'); const offered = await q.$$eval('#osres [data-v]', all => all.map(e => e.dataset.v));
+  check('nor in the search', offered.includes('account') && !offered.some(x => ['settings', 'ai', 'plans', 'people'].includes(x)), offered.join());
+  await q.click('#osres [data-v=account]'); await q.waitForSelector(`${win('account')} [data-acct=password]`); check('but the own password', true);
+  await q.click('#dk-guide'); await q.waitForSelector(`${win('guide')} .bd>.sec`); check('the guide shows no MCP keys', await q.locator('#mcpKeys, #mcp').count() === 0);
+  await q.goto(`http://localhost:${OS}/#pantalla-settings`); await q.waitForTimeout(300); check('nor alone on a screen', await q.locator('#settings').count() === 0);
+  await q.context().close();
+  q = await as(s => { s.demo = false; });
+  check('in real use there is no console', await q.locator('#dk-console').count() === 0);
+  await q.goto(`http://localhost:${OS}/#console`); await q.waitForTimeout(300); check('nor by its address', await q.locator('#os .win[data-app=console]').count() === 0);
+  await q.click('#dk-tickets'); await q.click(`${win('tickets')} .kc >> nth=0`); check('and no simulated response on a ticket', await q.locator('#dlg [data-rsnew], #dlg [data-rsopen]').count() === 0 && await q.locator('#dlg [data-tact]').count() > 0);
+  await q.context().close();
+}
+const guard = async f => { const b = await chrome(![cases, soc, agents, desktop].includes(f)); browsers.push(b); try { await f(b); } catch (e) { check(f.name, false, e.stack); } await b.close(); };
+const parts = {board, cases, soc, agents, real, staff, os: desktop}, only = process.argv[2];
 await Promise.all(Object.entries(parts).filter(([k]) => !only || k === only).map(async ([k, f]) => { const t = Date.now(); await guard(f); console.log(`     ${k}: ${((Date.now() - t) / 1000).toFixed(1)} s`); }));
 check('no page errors and no outside requests', !problems.length, problems.slice(0, 6).join(' | '));
 await finish(failed ? 1 : 0);
