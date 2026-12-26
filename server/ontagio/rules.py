@@ -12,6 +12,7 @@ from .watch import SEVERITIES
 
 STAGE = {"low": "L1", "medium": "L2", "high": "L3", "critical": "L3"}
 PENALTY = {"low": 1, "medium": 5, "high": 15, "critical": 30}
+SILENT_PENALTY = 10              # points of the score that a silent server costs
 SILENT_AFTER = 300              # seconds without a signal from an agent
 QUIET = 24 * 3600               # an L1 ticket without news for this long: the rules suggest closing it. A person does it (soc.py)
 WINDOW = 600
@@ -161,4 +162,4 @@ async def tick(con, org_id, retention_days):
 
 
 def score(open_severities, silent, agents):
-    return None if not agents else max(0, 100 - sum(PENALTY[s] for s in open_severities) - 10 * silent)
+    return None if not agents else max(0, 100 - sum(PENALTY[s] for s in open_severities) - SILENT_PENALTY * silent)

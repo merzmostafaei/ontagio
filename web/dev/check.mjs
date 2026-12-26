@@ -421,6 +421,9 @@ async function widgetsCheck(p, pic, inicio) {
   const id = (await stored(p)).panels[0].id;
   const reset = async () => { await p.click('#ostabm'); await p.click('.pop [data-os=tabreset]'); await until('the panel as at first', async () => await p.locator('#os .w').count() === 5); };
   await reset(); check('restore the ready panel', true);
+  await inicio(); await p.click('#osres [data-wid=stats]'); await p.keyboard.press('Escape'); await p.click(`${W('stats')} details.how summary`);
+  check('the score says how it is calculated, in Spanish', (await p.textContent(`${W('stats')} details.how p`)).includes('Empieza en 100') && /crítica 30/.test(await p.textContent(`${W('stats')} details.how p`)));
+  await reset();
   // a gap takes the widget that is dropped on it, and the one that is clicked comes to the front
   const hole = await boxOf(p, W('analytics'));
   await p.click(`${W('analytics')} [data-os=wrm]`);

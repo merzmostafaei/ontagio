@@ -129,6 +129,13 @@ function go(k) {
 
 // --- dashboard
 const bar = (label, p) => `<div style="font-size:11px;margin-bottom:7px">${esc(label)} <span class="mono">${p}%</span><div style="height:4px;background:#182028;border-radius:3px;margin-top:3px"><div style="height:100%;width:${p}%;background:${p >= 90 ? 'var(--alert)' : 'linear-gradient(90deg,var(--teal),var(--cyan))'};border-radius:3px"></div></div></div>`;
+// The numbers come from the server, which computes the score with them (rules.py).
+function scoreNote() {
+  const p = S.score_rules;
+  return `<details class="how"><summary>${L('¿Cómo se calcula la puntuación por reglas?', 'How is the score by rules calculated?')}</summary><p>${L(
+    `Empieza en 100 y resta por cada alerta abierta: baja ${p.low}, media ${p.medium}, alta ${p.high}, crítica ${p.critical}. Resta ${p.silent} por cada servidor sin señal (su alerta no cuenta dos veces). Las alertas que parecen ya terminadas no restan. Nunca baja de 0. No la calcula ninguna IA.`,
+    `It starts at 100 and takes away for each open alert: low ${p.low}, medium ${p.medium}, high ${p.high}, critical ${p.critical}. It takes away ${p.silent} for each silent server (its alert is not counted twice). Alerts that look already finished take nothing away. It never goes below 0. No AI computes it.`)}</p></details>`;
+}
 const WIDGETS = {
   map: {title: ['Red / mapa', 'Network / map'], at: [0, 0, 8, 6]},
   stats: {title: ['Métricas', 'Metrics'], at: [8, 0, 4, 3], html: () => {
@@ -136,7 +143,7 @@ const WIDGETS = {
     return `<div class="grid g2 tight">${stat(L('Puntuación por reglas', 'Score by rules'), S.score === null ? '—' : S.score, S.score === null ? L('sin servicios', 'no services') : L('de 100', 'of 100'), S.score === null ? '' : S.score < 60 ? 'warn' : 'ok')}
       ${stat(L('Eventos sospechosos', 'Suspicious events'), S.suspicious.toLocaleString(loc()), L('últimas 24 h', 'last 24 h'))}
       ${stat(L('Nodos', 'Nodes'), n, `${new Set(S.agents.map(a => a.platform)).size} ${L('plataformas', 'platforms')}`)}
-      ${stat(L('Incidentes', 'Incidents'), c, c ? L('brecha — AEPD', 'breach — AEPD') : L('sin brechas abiertas', 'no open breaches'), c ? 'warn' : '')}</div>`; }},
+      ${stat(L('Incidentes', 'Incidents'), c, c ? L('brecha — AEPD', 'breach — AEPD') : L('sin brechas abiertas', 'no open breaches'), c ? 'warn' : '')}</div>${scoreNote()}`; }},
   threat: {title: ['Amenazas / AEPD', 'Threats / AEPD'], at: [8, 3, 4, 3], html: () => {
     const c = openCases()[0];
     if (c) return `<div class="l warn" style="font-size:10.5px;text-transform:uppercase;letter-spacing:.07em">${L('Brecha', 'Breach')} · AEPD · #${c.number}</div><div class="cd">${clockEl(c)}</div>

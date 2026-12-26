@@ -335,4 +335,5 @@ async def overview(ctx, con, user):
             "org": {"name": user["org"], "plan": user["plan"], "dpo": user["dpo"]}, "layout": user["layout"],
             "agents": agents, "tickets": tickets, "incidents": incidents, "hours": hours, "events": events, "audit": log_rows,
             "score": rules.score(severities, sum(a["status"] == "silent" for a in agents), len(seen)),
-            "suspicious": sum(h["s"] for h in hours), "sources": sources} | await features.state(ctx, con, user)
+            "suspicious": sum(h["s"] for h in hours), "sources": sources,
+            "score_rules": rules.PENALTY | {"silent": rules.SILENT_PENALTY}} | await features.state(ctx, con, user)
