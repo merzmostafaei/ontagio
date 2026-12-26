@@ -24,7 +24,7 @@ Most important first. "Untested" means: written, but never run in the real thing
 15. **"Sudden mass sending" and "sudden rise in AI usage" compare with the last seven days.** In the first week only the fixed limit (300 and 200 in ten minutes) counts.
 16. The response console only simulates. Ontagio blocks nothing.
 17. The AI (Claude API) is off. Its part was only tested against a stand-in.
-18. The GitHub workflow that tries the macOS and Windows installers is started by hand only: private repositories have limited free minutes.
+18. The GitHub workflow that would try the macOS and Windows installers is not active: the access used for pushing may not add workflows, and private repositories have limited free minutes. It waits in `agent/docs/try-installers.yml`; its first line says how to switch it on.
 
 ## Smaller
 
