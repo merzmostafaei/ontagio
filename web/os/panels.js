@@ -110,7 +110,7 @@ export function createPanels(kit, redraw) {
     const p = get(id);
     if (!p) return [];
     const others = tight() && !mine ? [...shown().map(q => ['tab', q === current() ? 'check' : 'desktop', name(q), q.id]), ['tabnew', 'plus', L('Nuevo panel', 'New panel')]] : [];
-    return [...others, mine && ['panel', 'desktop', L('Abrir', 'Open')], ['tabren', 'file', L('Cambiar nombre', 'Rename')], ['tabdup', 'copy', L('Duplicar', 'Duplicate')],
+    return [...others, mine && ['panel', 'desktop', L('Abrir', 'Open')], ['tabren', 'file', L('Cambiar nombre', 'Rename')], ['tabdup', 'copy', L('Duplicar', 'Duplicate')], ['tabexport', 'down', L('Exportar', 'Export')],
       p.open && shown().length > 1 && ['tabclose', 'min', L('Cerrar. No se borra', 'Close. It is not deleted')], p.ready && ['tabreset', 'undo', L('Restaurar panel', 'Restore panel')],
       all().length > 1 && ['tabdel', 'bin', L('Mover a la papelera', 'Move to the bin')]].filter(Boolean);
   }

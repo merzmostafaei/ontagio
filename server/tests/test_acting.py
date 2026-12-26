@@ -11,6 +11,8 @@ from test_signin import PW
 
 N = "{n}"
 CHANGES = {
+    # first: it reads before it waits, so it must get a connection before the others hold them all
+    "/api/export": ("export", {"panel": 1, "range": "24h", "format": "zip", "lang": "es", "hide": False}),
     f"/api/tickets/{N}": ("tickets/3", {"action": "resolved"}),
     f"/api/incidents/{N}": ("incidents/1", {"action": "notified"}),
     "/api/services": ("services", {"name": "late", "system": "linux", "logs": [{"from": "ssh"}]}),
@@ -64,6 +66,7 @@ async def ready(w, monkeypatch):            # noqa: F811
     w.con.execute("INSERT INTO alert_settings(org_id,email_on) VALUES(1,true)")
     w.con.execute("INSERT INTO tickets(org_id,agent_id,number,rule,dedupe,severity,stage,count,first_ts,last_ts,data,hint) VALUES(1,1,4,'service_down','service_down:1:late','medium','L2',1,now(),now(),'{}','recovered')")
     catalog.put_ours(w.con)
+    w.con.execute("INSERT INTO panels(org_id,user_id,name,pos,w) VALUES(1,%s,'mine',0,'[]')", (w.id["ana@one.test"],))
     w.con.execute("INSERT INTO model_connections(org_id,name,kind,url,model,month_tokens,consent_by,consent_to) VALUES(1,'x','openai','https://x.test','x',9,1,'x.test')")
     w.con.execute("INSERT INTO agent_installs(org_id,version_id,connection_id,accepted_by) VALUES(1,1,1,1)")
     return await w.person("ana@one.test"), w.id["ana@one.test"]
@@ -116,7 +119,7 @@ async def test_the_same_requests_work_for_an_active_person(w, monkeypatch):     
     """Otherwise the test above would prove nothing."""
     c, me = await ready(w, monkeypatch)
     out = {}
-    for path, body in (*list(CHANGES.values())[4:], *MORE, *list(CHANGES.values())[:4]):
+    for path, body in (*list(CHANGES.values())[5:], *MORE, *list(CHANGES.values())[:5]):
         if path == "responses/2":
             body = body | {"hash": (await (await c.get("/api/responses/2")).json())["hash"], "password": PW}
         out[path] = await w.post(c, path, **body)
@@ -129,7 +132,7 @@ async def test_the_role_counts_when_it_happens(w, monkeypatch):         # noqa: 
     async def end(con):
         await con.execute("SELECT pg_advisory_xact_lock(7002,1)")
         await con.execute("UPDATE users SET role='viewer' WHERE id=%s", (me,))
-    requests = [r for p, r in CHANGES.items() if p not in ("/api/layout", "/api/desk")]             # their own things: a viewer may
+    requests = [r for p, r in CHANGES.items() if p not in ("/api/layout", "/api/desk", "/api/export")]             # their own things: a viewer may
     assert await while_open(w, monkeypatch, c, end, requests) == [(403, {"error": "not_allowed"})] * len(requests)
 
 

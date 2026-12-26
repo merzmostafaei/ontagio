@@ -69,7 +69,7 @@ facts stand in a list. It is on the ready panel in the place of Análisis de dat
 `web/os/landing.js`: the globe and one button, for a signed-out visitor of the bare address, once in a tab. An address into the console goes straight
 to the sign-in, which is unchanged, as are signing out and an ended session. It is public: country outlines and unnamed moving lines only.
 
-## Export of a whole panel (addition of the owner, after stage 3)
+## Export of a whole panel (addition of the owner, built after stage 3)
 
 - "Exportar" in the menu next to a panel's name and in Mis cosas, three choices: **PDF report**, **PNG picture**, **data**: a zip with one CSV per
   widget and a small file that explains columns, time range and filters.
@@ -81,13 +81,18 @@ to the sign-in, which is unchanged, as are signing out and an ended session. It 
 - Tests: roles, separation between companies, masking, large panels, both languages.
 - Scheduled reports by e-mail: only a note in todo.md.
 
+As built (`server/ontagio/export.py`, `web/os/export.js`): ranges 24 h, 7, 30 and 90 days (events are kept 30); 5000 rows a widget, 8 MB, 10 exports a
+person in 10 minutes. Lists of open alerts, the team, the assets and the tunnels are as they are now; the report says for each part which it is. The PDF
+and the PNG are drawn reports of the same rows, not photographs of the screen; they show the first 40 and 25 rows of a widget and say so. With personal
+data hidden, a note does not leave at all, and server names stay whole. The log keeps the panel's number, format, range, masking and row count.
+
 ## Stages
 
 | Stage | Content | State |
 |---|---|---|
 | 1 | Desktop, bar, Inicio, search, shortcuts, pins, panel tabs, app windows, account menu, addresses | done |
 | 2 | Floating widgets, Equipo, the two agent widgets, Mis cosas (Paneles, Papelera). **Stop for the owner.** | done, waits for the owner |
-| 3 | Server search, Red interna, landing page with the globe. Then the panel export. | |
+| 3 | Server search, Red interna, landing page with the globe. Then the panel export. | done, waits for the owner |
 | 4 | Agent team on the server. **First a plan, and the owner's yes.** | |
 | 5 | Everything on other screens, sharing a panel | |
 | 6 | Remove dead code, guides, speed, accessibility | |

@@ -360,7 +360,7 @@ const bodies = createBodies({L, esc, state, lang: () => lang, w, RULE, SEV, ago,
   classic: k => WIDGETS[k === 'detect' ? 'ai' : k].html()});
 const deskPage = k => k === 'soc' ? `<section class="sec on">${PARTS.map(p => p.top?.(k) || '').join('')}${team.page()}</section>` : pageHtml(k);
 if (!classic) desk = createDesk({bodies, L, esc, $, $$, state, lang: () => lang, setLang, allowed, page: deskPage, opened, ticket: n => openTicket(n), breach: n => caseDialog(n), rule: r => Object.hasOwn(RULE, r) ? L(RULE[r][0], RULE[r][1]) : r,
-  classic: setClassic, logout, api, toast: m => toast(m), fail: e => fail(e), refresh: () => refresh(), who: a => who(a), date: t => date(t), keep: d => { deskSeq++; S.desk = d; }});
+  classic: setClassic, logout, api, dialog: (t, h) => dialog(t, h), dlg: $('#dlg'), toast: m => toast(m), fail: e => fail(e), refresh: () => refresh(), who: a => who(a), date: t => date(t), keep: d => { deskSeq++; S.desk = d; }});
 
 // --- dialogs
 const dlg = $('#dlg');

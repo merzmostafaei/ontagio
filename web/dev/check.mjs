@@ -495,6 +495,26 @@ async function widgetsCheck(p, pic, inicio) {
   await pic('widgets-390');
   await p.setViewportSize(wide); await p.waitForTimeout(200);
 }
+// The export: the three files from the menu of the panel, and the same from Mis cosas.
+async function exportCheck(p, pic) {
+  const id = (await stored(p)).panels[0].id;
+  await p.click('#ostab-' + id); await p.waitForSelector(W('tk'));
+  const openIt = async () => { await p.click('#ostabm'); await p.click('.pop [data-os=tabexport]'); await p.waitForSelector('#osexport'); };
+  const get = async (format, hide) => {
+    await openIt(); await p.check(`#osexport [value=${format}]`); await p.selectOption('#exrange', '7d'); if (hide) await p.check('#exhide');
+    const [dl] = await Promise.all([p.waitForEvent('download'), p.click('#exgo')]);
+    const path = join(shots, `os-export.${format}`); await dl.saveAs(path); return {name: dl.suggestedFilename(), data: readFileSync(path)};
+  };
+  await openIt(); await pic('export'); await p.click('#dlg [data-act=close]');
+  const a = await get('pdf');
+  check('export: a PDF', a.name.endsWith('.pdf') && a.data.subarray(0, 5).toString() === '%PDF-' && a.data.includes('voz-demo') && a.data.includes('DEMO'));
+  const b = await get('png');
+  check('export: a PNG', b.name.endsWith('.png') && b.data.subarray(1, 4).toString() === 'PNG' && b.data.length > 20000);
+  const c = await get('zip', true);
+  check('export: a zip with the data', c.name.endsWith('.zip') && c.data.subarray(0, 2).toString() === 'PK' && c.data.includes('LEEME.txt') && c.data.includes('-tk.csv'));
+  await p.click('#ostart'); await p.click('#osres .apg [data-v=mine]'); await p.click(`${win('mine')} [data-v=panels]`); await p.click(`${win('mine')} [data-os=minemenu] >> nth=0`);
+  check('and in Mis cosas too', await p.locator('.pop [data-os=tabexport]').count() === 1); await p.keyboard.press('Escape'); await p.click(`${win('mine')} [data-os=close]`);
+}
 // Red interna drawn in 3D needs a browser with WebGL; the rest of this part runs without it, and reads the list instead.
 async function netCheck(pw, mails) {
   const browser = await chrome(true); browsers.push(browser);
@@ -614,6 +634,7 @@ async function desktop(browser) {
   await p.keyboard.press('Alt+Shift+Digit1'); check('Alt Shift 1 is the first panel', await p.locator('#os .sc').count() === 3);
   await p.reload(); await p.waitForSelector('#ic-team'); check('the panels are kept on the server', (await tabs()).join() === 'Panel,Noche <b>');
   await widgetsCheck(p, pic, inicio);
+  await exportCheck(p, pic);
   await netCheck(pw, mails);
   await landingCheck();
   await p.goto(`http://localhost:${OS}/#pantalla-tickets`); await p.waitForSelector(`${win('tickets')} .kan`); c = await boxOf(p, win('tickets'));

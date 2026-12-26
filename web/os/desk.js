@@ -5,6 +5,7 @@ import {APPS, app, icon, tile, clamp, small, norm, follow, matches} from './base
 import {createPanels} from './panels.js';
 import {createWidgets} from './widgets.js';
 import {createMine} from './mine.js';
+import {createExport} from './export.js';
 
 const MIN_W = 320, MIN_H = 200, CELL = 92, RZ = ['n', 'e', 's', 'w', 'ne', 'nw', 'se', 'sw'].map(d => `<div class="rz" data-r="${d}"></div>`).join('');
 
@@ -27,6 +28,7 @@ export function createDesk(kit) {
   const bodies = kit.bodies;
   const widgets = createWidgets({L, esc, $, panels, bodies, lang: kit.lang, eat, undo: (m, f) => offerUndo(m, f), canOpen: id => shown(app(id))});
   const mine = createMine({L, esc, panels, bodies});
+  const exporter = createExport({L, api: kit.api, dialog: kit.dialog, dlg: kit.dlg, toast: kit.toast, fail: kit.fail, lang: kit.lang});
 
   function offerUndo(message, fn) {
     clearTimeout(undoTimer); undoFn = fn;
@@ -302,6 +304,7 @@ export function createDesk(kit) {
     // Closing from a widget: a moment to take it back, then the same request as a click in Equipo. Serious ones are never offered.
     wclose: v => offerClose(+v),
     tabdup: v => { menu = null; panels.duplicate(+v); },
+    tabexport: v => { menu = null; const p = panels.get(+v); if (p) exporter.open(p.id, panels.name(p)); },
     tabclose: v => { menu = null; panels.close(+v); },
     tabreset: v => { menu = null; panels.reset(+v); },
     tabdel: v => { menu = null; panels.remove(+v); },

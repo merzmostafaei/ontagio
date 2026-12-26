@@ -207,3 +207,6 @@ body:has(#os:not([hidden])) #toast{bottom:90px}body:has(#osundo.on) #toast{botto
 #landing .landgo button{pointer-events:auto;font-size:16px;padding:12px 34px}
 #landing .landzoom{position:absolute;right:16px;top:50%;display:flex;flex-direction:column;gap:6px}#landing .landzoom[hidden]{display:none}
 #landing .landzoom button{width:40px;height:40px;border-radius:10px;border:1px solid #2b4650;background:#0d161dcc;color:#e9f1f4;font-size:18px}
+/* the export dialog */
+#osexport fieldset{border:1px solid var(--bd);border-radius:10px;padding:8px 12px;margin:0 0 12px}#osexport fieldset label{display:block;padding:3px 0}
+#osexport select{width:100%}#osexport>.btn{margin-top:4px}

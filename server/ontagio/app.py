@@ -22,7 +22,7 @@ CTX = web.AppKey("ctx", Ctx)
 GATE = web.AppKey("gate", auth.Gate)
 COOKIE, PENDING, DEVICE = "ontagio_session", "ontagio_pending", "ontagio_device"
 OPEN = ("/api/login", "/api/link/", "/api/forgot")          # without a session
-VIEWER = ("/api/account/", "/api/devices/", "/api/layout", "/api/desk", "/api/search", "/api/logout")       # all that a viewer may change: only their own things
+VIEWER = ("/api/account/", "/api/devices/", "/api/layout", "/api/desk", "/api/search", "/api/export", "/api/logout")       # all that a viewer may change: only their own things
 ANALYST = re.compile(r"/api/tickets/(?:[0-9]{1,9}|close)")          # and what an analyst may, besides that
 CSP = ("default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data:; "
        "connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
@@ -241,6 +241,7 @@ def make_app(ctx, *, secure_cookie=False, retention_days=30, background=True):
             return answer(ctx.mailer.box[::-1])
 
     app.add_routes(routes)
+    ctx.retention_days = retention_days
     features.setup(app, ctx)
     app.router.add_static("/static", WEB)
 
