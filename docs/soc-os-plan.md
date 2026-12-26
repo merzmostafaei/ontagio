@@ -98,7 +98,7 @@ on, separators comma, semicolon and tab. Microsoft Excel has not been tried.
 | 1 | Desktop, bar, Inicio, search, shortcuts, pins, panel tabs, app windows, account menu, addresses | done |
 | 2 | Floating widgets, Equipo, the two agent widgets, Mis cosas (Paneles, Papelera). **Stop for the owner.** | done, waits for the owner |
 | 3 | Server search, Red interna, landing page with the globe. Then the panel export. | done, waits for the owner |
-| 4 | Agent team on the server. **First a plan, and the owner's yes.** | |
+| 4 | Agent team on the server. **First a plan, and the owner's yes.** | the plan is written, [stage4-plan.md](stage4-plan.md); waits for the owner |
 | 5 | Everything on other screens, sharing a panel | |
 | 6 | Remove dead code, guides, speed, accessibility | |
 | 7 | Floating assistant. **First a plan, and the owner's yes.** | |
