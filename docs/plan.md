@@ -54,7 +54,7 @@ Everything is on main and pushed to GitHub (private), tag `s12-final`: 731 tests
 The last independent review of the whole: ready for a test server, not yet for real customers. Report for the owner: `docs/report.md` (Persian).
 
 Next, only with the owner: a test server (`docs/deploy.md`, all checks of step 10), a real restore, an update and rollback there, a real mail account,
-the legal questions, and the origin of `web/world.json`. Rule of the owner: a finished, tested part is checked for secrets and pushed at once; unfinished work on its own branch; never by force.
+and the legal questions. Rule of the owner: a finished, tested part is checked for secrets and pushed at once; unfinished work on its own branch; never by force.
 
 ### State (2026-12-26): one laptop, "Connect a service", what a service has
 

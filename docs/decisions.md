@@ -234,7 +234,7 @@ Known limit: Wazuh was not run. The mapping was checked against the official 4.1
 | 12b.10 | The agent reads at most 5000 lines in a round and never more than its queue has room for, divided among the logs (also bytes and time), each round beginning with another one, so that a flood in one hides no other; with a backlog the next round comes after 1 second. A log that cannot be read three times in a row is reported as `service.down` of `log: NAME` | Reading everything at once took too long, so nothing arrived and the console showed the agent as active. The message format did not have to change | `MAX_LINES`, `watch()` in `ontagio_agent.py` |
 
 Known limits: neither the agent's units nor the server's have run under systemd; `systemd-analyze` only read them. The sandbox may
-refuse something. The origin and licence of `web/world.json` are unknown (`docs/dependencies.md`).
+refuse something. `web/world.json` is from Natural Earth (`docs/dependencies.md`).
 
 ## S5: AI triage (replaced in phase 2 by the agents: part "Phase 2" below)
 

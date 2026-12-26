@@ -87,8 +87,9 @@ This is a reading of the licences, not legal advice. All of them allow commercia
   install, pass on the licence and let them replace the library; the present form, separate packages, allows that.
 - **In the page:** a browser that loads it gets a copy of the files in `web/vendor/`. MIT and OFL ask for the licence texts with each copy:
   they are in `web/vendor/LICENSES.txt`, also those of the small parts built into jspdf. After changing a library, change that file too.
-- **Open point:** `web/world.json`, the outlines of the countries, came with the owner's design files. Nothing there says who made it or
-  under which licence. Ask whoever made the design, or replace it with data of a known source, for example Natural Earth (public domain).
+- **The map:** `web/world.json`, the outlines of the countries, is made from Natural Earth 1:110m, version 5.1.2
+  (`ne_110m_admin_0_countries.geojson` of github.com/nvkelso/natural-earth-vector): public domain. Only the outlines are kept, as
+  `{"rings": [[[longitude, latitude], …], …]}` with one decimal. It replaced on 2026-12-26 a file of unknown origin.
 - The agent on a client's server uses only Python itself.
 
 ## How to do it again
