@@ -131,6 +131,7 @@ def end(address, port):
 class Tunnels:
     def __init__(self):
         self.wanted, self.tried = {}, {}                    # tried: public key -> (which address, since when, port and addresses)
+        self.path = None                                    # our own addresses and way out, as they were
 
     def round(self, now):
         text = read_wanted()
@@ -139,6 +140,10 @@ class Tunnels:
                 self.wanted = clean(text)
             except ValueError as exc:
                 say(f"the list of tunnels was not used: {exc}")
+        # Another wifi, or awake again: WireGuard may still send from the address that we had. Naming the server again makes it look anew.
+        path = "\n".join(sorted(x for x in run("ip", "-o", "address", "show", "up").splitlines() if DEVICE not in x and " lo " not in x and "temporary" not in x))
+        path = re.sub(r"\\.*|valid_lft.*", "", path) + run("ip", "-o", "route", "show", "default")
+        moved, self.path = self.path not in (None, path), path
         have = peers()
         for key in have.keys() - self.wanted.keys() if text is not None else ():
             run("wg", "set", DEVICE, "peer", key, "remove")
@@ -148,9 +153,9 @@ class Tunnels:
             known, last = have.get(key, ("", 0))
             n, since, before = self.tried.get(key, (0, 0, None))
             new = before != (port, ends) or known != address
-            if not new and (now - max(last, since) < (LOST if last else 25) or not ends):
+            if not new and (not ends or not moved and now - max(last, since) < (LOST if last else 25)):
                 continue
-            n = 0 if new else (n + 1) % len(ends)
+            n = 0 if new else n if moved else (n + 1) % len(ends)
             more = ["endpoint", end(ends[n], port)] if ends else []
             run("wg", "set", DEVICE, "peer", key, "allowed-ips", address + "/32", "persistent-keepalive", "25", *more)
             self.tried[key] = (n, now, (port, ends))

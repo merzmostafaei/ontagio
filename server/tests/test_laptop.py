@@ -61,13 +61,15 @@ def test_only_a_plain_file_is_read(tmp_path):
 class WireGuard:
     """Stands for `wg`: remembers what it was told."""
     def __init__(self, monkeypatch):
-        self.peers, self.calls, self.text = {}, [], text()
+        self.peers, self.calls, self.text, self.wifi = {}, [], text(), "2: wlan0    inet 192.168.1.5/24 brd 192.168.1.255 scope global dynamic wlan0\\       valid_lft 3600sec"
         monkeypatch.setattr(tunnel, "run", self.run)
         monkeypatch.setattr(tunnel, "read_wanted", lambda: self.text)
 
     def run(self, *cmd, text=None, check=True):
         if cmd[:2] == ("wg", "show"):
             return "\n".join(["own"] + [f"{k}\t(none)\t{p['end']}\t{p['ip']}\t{p['last']}\t0\t0\t25" for k, p in self.peers.items()])
+        if cmd[0] == "ip":
+            return "" if "route" in cmd else "1: lo    inet 127.0.0.1/8\n3: ontagio0    inet 10.77.0.1/20\n" + self.wifi
         assert cmd[:4] == ("wg", "set", tunnel.DEVICE, "peer")
         key, more = cmd[4], cmd[5:]
         self.calls.append(more)
@@ -93,6 +95,14 @@ def test_tunnels_are_opened_kept_and_closed(monkeypatch):
     assert g.peers[A]["end"] == "203.0.113.7:51820" and len(g.calls) == 4
     g.peers[A]["last"] = now + 61
     assert t.round(now + 200) == {A: now + 61, B: now + 5} and len(g.calls) == 5    # B was silent too long: sent again, which also finds a new network path
+    g.wifi = g.wifi.replace("3600sec", "3500sec")
+    t.round(now + 202)
+    assert len(g.calls) == 5                                            # the same address, only later
+    g.wifi = g.wifi.replace("192.168.1.5", "10.1.1.8")
+    t.round(now + 204)
+    assert len(g.calls) == 7 and g.peers[A]["end"] == "203.0.113.7:51820"           # another wifi: at once, and the same servers
+    t.round(now + 208)
+    assert len(g.calls) == 7
     g.text = None
     t.round(now + 210)
     assert set(g.peers) == {A, B}                                       # Ontagio restarts: the tunnels stay
