@@ -1,4 +1,5 @@
 import {createScene, services} from './scene.js';
+import {createLanding} from './os/landing.js';
 import {RULE, KIND, SEV, VERDICT, AGENT, CASE, FIELD, WATCH, loadWatch} from './words.js';
 import people from './parts/people.js';
 import alerts from './parts/alerts.js';
@@ -18,6 +19,9 @@ const esc = s => String(s ?? '').replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};
 let lang = localStorage.getItem('ontagio-lang') === 'en' ? 'en' : 'es';
 const L = (es, en) => lang === 'en' ? en : es;
 let chosenHere = false;          // the language was chosen on the sign-in page
+// A visitor who opens the bare address signed out sees the first page once; who had already entered in this tab does not.
+let arriving = !location.hash && !sessionStorage.getItem('ontagio-entered');
+const landing = createLanding({L, lang: () => lang, onEnter: () => { sessionStorage.setItem('ontagio-entered', '1'); $('#login').hidden = false; $('#email')?.focus(); }});
 let S = null, sec = 'panel', scene, grid, timer, offset = 0, hidden = [], layoutReady = false;
 const now = () => Date.now() / 1000 + offset;
 // The classic dashboard stays until the new interface is accepted; the choice is kept in this browser.
@@ -511,6 +515,8 @@ function showLogin() {
   S = null; clearTimeout(timer); scene?.run(false); if (dlg.open) dlg.close();
   if (grid) { grid.destroy(true); grid = scene = null; layoutReady = false; const d = document.createElement('div'); d.className = 'grid-stack'; $('.gsbox').replaceChildren(d); }
   desk?.reset(); $('#app').hidden = true; const l = $('#login'); l.hidden = false; document.documentElement.lang = lang;
+  if (arriving) { arriving = false; landing.show(); }
+  if (landing.shown()) { l.hidden = true; landing.draw(); }
   step = null; clearTimeout(waiting);
   l.innerHTML = `<form class="card" id="loginForm">${loginHead()}<p class="cap" style="margin:14px 0">${L('Seguridad y cumplimiento para productos con IA', 'Security and compliance for products with AI')}</p><div class="field"><label for="email">Email</label><input id="email" type="email" autocomplete="username" required></div>
     <div class="field"><label for="password">${L('Contraseña', 'Password')}</label><input id="password" type="password" autocomplete="current-password" required></div><button class="btn" style="width:100%;justify-content:center">${L('Entrar', 'Sign in')}</button>
@@ -559,5 +565,5 @@ function stepAction(a) {
   if (a === 'enter') { step = null; start().catch(fail); }
   if (a === 'link' || a === 'code') api('login/' + a, {}).then(r => { toast(L('Enviado', 'Sent')); return nextStep(r); }).catch(stepFail);
 }
-async function start() { S = await api('state'); if (!WATCH.rules.length) await loadWatch(); if (chosenHere) { chosenHere = false; setLang(lang); } else followLang(); offset = S.now - Date.now() / 1000; $('#login').hidden = true; $('#login').innerHTML = ''; $('#app').hidden = !classic; if (classic) shell(); render(true); poll(); }
+async function start() { S = await api('state'); arriving = false; landing.hide(); if (!WATCH.rules.length) await loadWatch(); if (chosenHere) { chosenHere = false; setLang(lang); } else followLang(); offset = S.now - Date.now() / 1000; $('#login').hidden = true; $('#login').innerHTML = ''; $('#app').hidden = !classic; if (classic) shell(); render(true); poll(); }
 start().catch(e => { if (e.message !== 'signed_out') { showLogin(); fail(e); } });

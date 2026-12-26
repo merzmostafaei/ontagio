@@ -41,14 +41,17 @@ const until = async (n, fn, ms = 12000) => { const end = Date.now() + ms; let v;
 const FIREFOX = process.env.BROWSER === 'firefox';
 const chrome = map => FIREFOX ? firefox.launch() : chromium.launch({executablePath: process.env.CHROME || '/usr/bin/google-chrome', args: map ? ['--use-angle=swiftshader', '--enable-unsafe-swiftshader'] : ['--disable-gpu']});
 const problems = [];
-async function open(browser, port, size, map = true, ui = 'classic') {
+async function open(browser, port, size, map = true, ui = 'classic', enter = true) {
   const ctx = await browser.newContext({viewport: size, reducedMotion: 'reduce', acceptDownloads: true}), p = await ctx.newPage();
   if (ui === 'classic') await p.addInitScript(() => { localStorage.setItem('ontagio-ui', 'classic'); });
   if (!map) await p.addInitScript(() => { const get = HTMLCanvasElement.prototype.getContext; HTMLCanvasElement.prototype.getContext = function (kind, ...a) { return /webgl/.test(kind) ? null : get.call(this, kind, ...a); }; });
   p.on('pageerror', e => problems.push('page: ' + e.message));
   p.on('console', m => { if (m.type() === 'error' && !/status of 40[01] /.test(m.text()) && (map || !/WebGL/.test(m.text()))) problems.push(m.text()); });
   p.on('request', r => { if (!r.url().startsWith(`http://localhost:${port}`) && !/^(blob|data):/.test(r.url())) problems.push('outside request ' + r.url()); });
-  await p.goto(`http://localhost:${port}`); return p;
+  await p.goto(`http://localhost:${port}`);
+  if (!enter) return p;
+  await p.waitForSelector('#enter:visible, #email:visible'); if (await p.isVisible('#enter')) await p.click('#enter');
+  return p;
 }
 const first = async (p, mail, pw) => { await p.fill('#email', mail); await p.fill('#password', pw); await p.click('#loginForm button.btn'); };
 const linkIn = text => /http:\/\/localhost\S+\/link#\S+/.exec(text)[0];
@@ -508,6 +511,26 @@ async function netCheck(pw, mails) {
   await p.click(`${W('net')} [data-os=wrm]`); await p.click('#osundo [data-os=undo]'); await p.waitForSelector(`${W('net')} canvas`); check('removed and taken back, it is drawn again', true);
   await browser.close();
 }
+// The public first page: the globe, one button, nothing of anybody.
+async function landingCheck() {
+  const browser = await chrome(true); browsers.push(browser);
+  for (const [size, name] of [[wide, 'landing'], [{width: 390, height: 800}, 'landing-390']]) {
+    const p = await open(browser, OS, size, true, 'os', false);
+    await p.waitForSelector('#enter:visible'); await p.waitForTimeout(900);
+    const text = await p.textContent('#landing');
+    check(`${name}: the first page has its button and no sign-in form yet`, await p.isVisible('#enter') && !(await p.isVisible('#email')) && text.includes('Seguridad y cumplimiento'));
+    check(`${name}: and shows nothing of anybody`, !/demo|voz|web-|192\.0|\d{2,}/.test(await p.textContent('#landing .landgo')) && await p.locator('#landing .lab:visible').count() === 0);
+    check(`${name}: nothing sticks out`, await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+    await p.screenshot({path: join(shots, `${name}.png`)});
+    await p.click('#landing [data-l=en]'); check(`${name}: in English`, (await p.textContent('#enter')) === 'Sign in' && (await p.textContent('#landing h1')).startsWith('Security'));
+    await p.click('#landing [data-l=es]');
+    await p.focus('#enter'); await p.keyboard.press('Enter'); await p.waitForSelector('#email:visible'); check(`${name}: the button, also by keyboard, leads to the same sign-in`, !(await p.isVisible('#landing')));
+    await p.reload(); await p.waitForSelector('#email:visible'); check(`${name}: and a reload stays on the sign-in`, !(await p.isVisible('#landing')));
+    await p.context().close();
+  }
+  const q = await open(browser, OS, wide, true, 'os', false); await q.goto(`http://localhost:${OS}/#tickets`); await q.reload(); await q.waitForSelector('#email:visible'); check('an address into the console goes straight to the sign-in', !(await q.isVisible('#landing')));
+  await browser.close();
+}
 async function desktop(browser) {
   const {pw, mails} = await demoServer(OS);
   const p = await open(browser, OS, wide, false, 'os'), pic = n => p.screenshot({path: join(shots, `os-${n}.png`)});
@@ -592,6 +615,7 @@ async function desktop(browser) {
   await p.reload(); await p.waitForSelector('#ic-team'); check('the panels are kept on the server', (await tabs()).join() === 'Panel,Noche <b>');
   await widgetsCheck(p, pic, inicio);
   await netCheck(pw, mails);
+  await landingCheck();
   await p.goto(`http://localhost:${OS}/#pantalla-tickets`); await p.waitForSelector(`${win('tickets')} .kan`); c = await boxOf(p, win('tickets'));
   check('the address of one app alone', near(c.width, 1440) && near(c.height, 828) && await p.locator('#ostart').count() === 0 && !(await p.isVisible(`${win('tickets')} header`))); await pic('alone');
   await p.goto(`http://localhost:${OS}/#tickets`); await p.waitForSelector(`${win('tickets')} .kan`);

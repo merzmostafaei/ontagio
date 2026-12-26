@@ -40,7 +40,7 @@ export function createScene(holder) {
   }).catch(() => {});
 
   let marks = [], pulses = [], sig = '';
-  const label = (text, hot) => { const d = document.createElement('div'); d.className = 'lab'; d.textContent = text; if (hot) d.style.color = '#f7613a'; labels.appendChild(d); return d; };
+  const label = (text, hot) => { const d = document.createElement('div'); d.className = 'lab'; d.hidden = !text; d.textContent = text; if (hot) d.style.color = '#f7613a'; labels.appendChild(d); return d; };
   function ball(par, pos, col, size, text, hot, front) {
     const m = new T.Mesh(new T.SphereGeometry(size, 20, 20), new T.MeshStandardMaterial({color: col, emissive: col.clone().multiplyScalar(.35), roughness: .4, metalness: .25}));
     const g = new T.Mesh(new T.SphereGeometry(size * 2.4, 14, 14), new T.MeshBasicMaterial({color: col, transparent: true, opacity: .22, blending: T.AdditiveBlending, depthWrite: false}));
@@ -114,7 +114,8 @@ export function createScene(holder) {
     if (!holder.clientWidth || time - last < 30 || (reduce && !dirty)) return;
     last = time; dirty = false; t += .033;
     if (auto && !drag) theta += .003;
-    cam.position.set(radius * Math.sin(phi) * Math.cos(theta), radius * Math.cos(phi), radius * Math.sin(phi) * Math.sin(theta)); cam.lookAt(0, 0, 0);
+    const far = radius * Math.max(1, .95 / cam.aspect);          // a tall screen: further away, so that the globe fits
+    cam.position.set(far * Math.sin(phi) * Math.cos(theta), far * Math.cos(phi), far * Math.sin(phi) * Math.sin(theta)); cam.lookAt(0, 0, 0);
     const active = view === 'world' ? world : graph;
     for (const p of pulses) if (p.par === active) { p.t = (p.t + p.sp) % 1; p.m.position.copy(p.curve.getPoint(p.t)); }
     marks.forEach((k, i) => {
@@ -127,7 +128,17 @@ export function createScene(holder) {
     });
     renderer.render(scene, cam);
   }
-  return {setData, setView, resize, zoom: k => { auto = false; zoom(k); },
+  // For the public first page: a few places joined by moving lines. Decoration: they stand for nothing, so they have no names.
+  function decorate() {
+    const places = [[40.4, -3.7], [50.1, 8.7], [38.9, -77], [37.4, -122], [19.4, -99.1], [-23.5, -46.6], [25.2, 55.3], [19.1, 72.9], [1.35, 103.8], [35.7, 139.7], [-26.2, 28], [-33.9, 151.2]].map(p => ll(...p));
+    places.forEach((p, i) => ball(world, p, i ? TEAL : CYAN, i ? .022 : .038, '', false, true));
+    const arc = (a, b) => { const p = places[a], q = places[b], mid = p.clone().add(q).multiplyScalar(.5).normalize().multiplyScalar(R * (1.1 + p.distanceTo(q) * .28));
+      line(world, new T.QuadraticBezierCurve3(p, mid, q), TEAL, true); };
+    for (let i = 1; i < places.length; i++) arc(0, i);
+    arc(2, 8); arc(9, 3);
+    setView('world'); radius = 4.9; dirty = true;
+  }
+  return {decorate, setData, setView, resize, zoom: k => { auto = false; zoom(k); },
     run(on) { if (on && !running) { running = true; resize(); frame(); } else if (!on) running = false; }};
 }
 

@@ -64,6 +64,11 @@ forgiven in words of 4 letters or more (two from 8), never in numbers or address
 greys the rest and draws, for each open serious alert, the address that it names and its way to the service. No path is guessed. Without WebGL the same
 facts stand in a list. It is on the ready panel in the place of Análisis de datos; panels that people saved are not changed.
 
+## First page (stage 3)
+
+`web/os/landing.js`: the globe and one button, for a signed-out visitor of the bare address, once in a tab. An address into the console goes straight
+to the sign-in, which is unchanged, as are signing out and an ended session. It is public: country outlines and unnamed moving lines only.
+
 ## Export of a whole panel (addition of the owner, after stage 3)
 
 - "Exportar" in the menu next to a panel's name and in Mis cosas, three choices: **PDF report**, **PNG picture**, **data**: a zip with one CSV per
