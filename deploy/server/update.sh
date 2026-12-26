@@ -17,6 +17,7 @@ ready "$NEW" || make_release "$1" "$NEW"
 
 STEP=begin
 BACKUP=
+PARKED=
 finish() {
     code=$?
     trap - EXIT
@@ -33,10 +34,14 @@ finish() {
 go_back() {
     say "release $NEW did not work. Going back to $OLD. Its messages: journalctl -u ontagio"
     systemctl stop ontagio
+    if [ -n "$(unknown_migrations "$NEW" "$OLD")" ] && only_additions "$NEW" "$OLD" && set_aside "$OLD"; then
+        PARKED=yes
+        say "all data stays"
+    fi
     switch_to "$OLD"
     # The earlier release cannot open a database that the new one has changed. The backup was made with Ontagio
     # stopped, so it is complete; "restore" also keeps the changed database under another name.
-    if [ -n "$(unknown_migrations "$NEW" "$OLD")" ]; then
+    if [ -z "$PARKED" ] && [ -n "$(unknown_migrations "$NEW" "$OLD")" ]; then
         say "putting back the database from $BACKUP"
         say "everybody will have to sign in again, and the keys for an AI are revoked"
         ontagio restore "$BACKUP" || say "THE DATABASE WAS NOT PUT BACK. See docs/deploy.md, When it fails."

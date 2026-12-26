@@ -28,7 +28,7 @@ from .people import STAFF_ORG
 from .web_tools import Ctx
 
 COMMANDS = ("serve", "serve-staff", "stop", "add-user", "add-staff", "reset-2fa", "reset-password", "check-log",
-            "deactivate-user", "erase-user", "deactivate-org", "backup", "restore", "new-key", "import-sqlite", "alert-operator", "internal-account", "other-items")
+            "deactivate-user", "erase-user", "deactivate-org", "backup", "restore", "new-key", "import-sqlite", "alert-operator", "internal-account", "other-items", "park")
 
 
 async def add_user(db, org, email, name, password, role="customer"):
@@ -325,7 +325,7 @@ def main():
     folder = Path(os.environ.get("ONTAGIO_DATA", Path(__file__).resolve().parents[1] / "data")).resolve()
     if a.command == "alert-operator":           # before anything that needs the database
         return alerts.tell_operator(str(a.file or ""), folder)
-    if a.command != "internal-account" and ((a.command in ("restore", "import-sqlite")) != bool(a.file) or a.file and not a.file.is_file()):
+    if a.command not in ("internal-account", "park") and ((a.command in ("restore", "import-sqlite")) != bool(a.file) or a.file and not a.file.is_file()):
         sys.exit(f"{a.command}: a file is needed" if a.command in ("restore", "import-sqlite") else "No file is expected here.")
     os.umask(0o077)
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
@@ -352,6 +352,14 @@ def main():
                   "without it the authenticator apps stop working, and together with the backup it opens them.")
         elif a.command == "restore":
             restore.run(cluster, database, a.file, stamp, None if a.key_lost else keyfile.load(folder / "server.key"))
+        elif a.command == "park":                   # rollback.sh and update.sh: before an earlier release starts with this database
+            if not re.fullmatch(r"[0-9]{4}", str(a.file)):
+                sys.exit("park NUMBER: the last migration that the earlier release knows, for example 0017")
+            if cluster.users_of(database):
+                sys.exit("Stop Ontagio first.")
+            with cluster.connect(database, pg.OWNER) as con:
+                names = pg.park(con, int(str(a.file)))
+            print("Set aside, with all data: " + (", ".join(names) or "nothing"))
         elif a.command == "other-items":            # what people typed under "Something else": which items to add to web/watch.json
             cluster.prepare(database)
             with cluster.connect(database, pg.SUPER) as con:

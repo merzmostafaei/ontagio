@@ -61,6 +61,7 @@ case "$2 ${3:-}" in
   "ontagio backup") [ ! -e "$T/no-backup" ] || exit 1
       n=$(($(cat "$T/count") + 1)); echo $n > "$T/count"; mkdir -p "$ONTAGIO_DATA/backups"
       cp "$T/db" "$ONTAGIO_DATA/backups/ontagio-20270101_$(printf %06d $n).dump" ;;
+  "ontagio park") [ ! -e "$T/no-park" ] || exit 1; while read -r m; do [ "${m%%_*}" -gt "$4" ] || echo "$m"; done < "$T/db" > "$T/db.p"; cat "$T/db" > "$T/db.whole"; mv "$T/db.p" "$T/db" ;;
   "ontagio restore") [ ! -e "$T/no-restore" ] || exit 1; cp "$T/db" "$T/db.kept"; cp "$4" "$T/db" ;;
 esac""",
     "nft": """
@@ -102,7 +103,7 @@ class Machine:
         for name in ("server/ontagio/__main__.py", "server/requirements.txt", "web/index.html", "web/watch.json", "agent/ontagio_agent.py", *(f"server/migrations/{m}" for m in migrations),
                      *(["server/BROKEN"] if broken else []), *([extra] if extra else [])):
             (src / name).parent.mkdir(parents=True, exist_ok=True)
-            (src / name).write_text(version)
+            (src / name).write_text(("-- parkable\n" if "_added" in name else "") + version)
         shutil.copytree(SERVER, src / "deploy/server")
         file = self.root / "in" / f"ontagio-{version}.tar.gz"
         with tarfile.open(file, "w:gz") as t:
@@ -503,6 +504,34 @@ def test_update_returns_with_the_database(machine):
     assert "works again" in m.run("update.sh", file, ok=False)
     assert m.current() == "1.0" and m.db() == ["0001_first.sql"]
     assert "0002_more.sql" in (m.root / "db.kept").read_text()
+
+
+def test_nothing_is_lost_when_a_release_only_added_something(machine):
+    m, more = machine.installed(), ("0001_first.sql", "0002_added.sql", "0003_added.sql")
+    m.run("update.sh", m.archive("2.0", migrations=more))
+    assert "same data" in m.run("rollback.sh") and m.current() == "1.0" and m.state() == "active"
+    assert m.db() == ["0001_first.sql"] and "restore" not in m.calls() and "ontagio park 0001" in m.calls()
+    order = [m.calls().rindex(x) for x in ("systemctl stop ontagio", "ontagio backup", "ontagio park", "systemctl start ontagio")]
+    assert order == sorted(order)
+    m.run("rollback.sh", "2.0")
+    assert m.db() == list(more)
+    # it cannot be set aside: the release that works stays
+    m.touch("no-park")
+    m.run("rollback.sh", ok=False)
+    assert m.current() == "2.0" and m.state() == "active"
+    (m.root / "no-park").unlink()
+    # one change among them that is more than an addition: only with a backup, as before
+    m.run("rollback.sh")
+    m.run("update.sh", m.archive("3.0", migrations=("0001_first.sql", "0002_added.sql", "0004_more.sql")))
+    assert "nothing was changed" in m.run("rollback.sh", ok=False) and m.current() == "3.0"
+
+
+def test_a_failed_update_that_only_added_keeps_all_data(machine):
+    m = machine.installed()
+    file, stub = m.archive("2.0", migrations=("0001_first.sql", "0002_added.sql")), m.root / "fakes/curl"
+    stub.write_text(stub.read_text().replace("\ngrep", '\n[ "$(readlink "$T/opt/ontagio/current")" != releases/2.0 ] || exit 7\ngrep'))
+    assert "all data stays" in m.run("update.sh", file, ok=False)
+    assert m.current() == "1.0" and m.state() == "active" and m.db() == ["0001_first.sql"] and "restore" not in m.calls()
 
 
 @pytest.mark.parametrize("trouble", ["no-pip", "no-backup"])

@@ -133,3 +133,12 @@ unknown_migrations() {
         [ ! -e "$file" ] || [ -e "$RELEASES/$2/server/migrations/$(basename "$file")" ] || basename "$file"
     done
 }
+
+# May release $2 go on with the database of release $1, and lose nothing? Only if every newer change just added something, and says so.
+only_additions() {
+    for name in $(unknown_migrations "$1" "$2"); do
+        head -n 1 "$RELEASES/$1/server/migrations/$name" | grep -q '^-- parkable' || return 1
+    done
+}
+# As the newer release, with Ontagio stopped.
+set_aside() { ontagio park "$(ls "$RELEASES/$1/server/migrations" | grep -E '^[0-9]{4}_.*\.sql$' | sort | tail -n 1 | cut -c1-4)"; }

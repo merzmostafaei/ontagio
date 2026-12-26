@@ -277,6 +277,16 @@ def migrate(con, folder=MIGRATIONS):
         con.execute("CREATE TABLE IF NOT EXISTS schema_migrations(version int PRIMARY KEY, name text NOT NULL, sha256 text NOT NULL, applied_at timestamptz NOT NULL DEFAULT now())")
         done = {r[0]: r[1] for r in con.execute("SELECT version,sha256 FROM schema_migrations")}
         files = sorted(folder.glob("[0-9]*.sql"))
+        # An earlier release was used in between: what this one had added is still there, only set aside by park().
+        if con.execute("SELECT to_regclass('public.parked_migrations')").fetchone()[0]:
+            known = {f.name: hashlib.sha256(f.read_bytes()).hexdigest() for f in files}
+            for name, digest in con.execute("SELECT name,sha256 FROM parked_migrations").fetchall():
+                if known.get(name, digest) != digest:
+                    raise SystemExit(f"The database has changes of another release ({name}), which this program does not know in this form.")
+            with con.transaction():         # what this program does not know at all stays aside for the one that does
+                for r in con.execute("DELETE FROM parked_migrations WHERE name=ANY(%s) RETURNING version,name,sha256,applied_at", (list(known),)).fetchall():
+                    con.execute("INSERT INTO schema_migrations(version,name,sha256,applied_at) VALUES(%s,%s,%s,%s)", r)
+                    done[r[0]] = r[2]
         if set(done) - {int(f.name[:4]) for f in files}:
             raise SystemExit("The database is newer than this program.")
         for f in files:
@@ -289,5 +299,27 @@ def migrate(con, folder=MIGRATIONS):
             with con.transaction():
                 con.execute(text)
                 con.execute("INSERT INTO schema_migrations(version,name,sha256) VALUES(%s,%s,%s)", (version, f.name, digest))
+    finally:
+        con.execute("SELECT pg_advisory_unlock(7001)")
+
+
+PARKABLE = "-- parkable"        # first line of a migration that only adds, so the release before it works with the same database
+
+
+def park(con, last, folder=MIGRATIONS):
+    """Before going back to an earlier release that knows the migrations up to `last`: sets the newer ones aside, without touching any data.
+    That release then opens the database as its own, and migrate() of this one finds everything again. Returns the names."""
+    con.execute("SELECT pg_advisory_lock(7001)")
+    try:
+        newer = con.execute("SELECT version,name FROM schema_migrations WHERE version>%s ORDER BY version", (last,)).fetchall()
+        for _, name in newer:
+            f = folder / name
+            if not f.exists() or not f.read_text(encoding="utf-8").startswith(PARKABLE):
+                raise SystemExit(f"{name} changed what was there. An earlier release needs a backup from before it. Nothing was changed.")
+        with con.transaction():
+            con.execute("CREATE TABLE IF NOT EXISTS parked_migrations(version int PRIMARY KEY, name text NOT NULL, sha256 text NOT NULL, applied_at timestamptz NOT NULL)")
+            con.execute("INSERT INTO parked_migrations SELECT version,name,sha256,applied_at FROM schema_migrations WHERE version>%s", (last,))
+            con.execute("DELETE FROM schema_migrations WHERE version>%s", (last,))
+        return [name for _, name in newer]
     finally:
         con.execute("SELECT pg_advisory_unlock(7001)")

@@ -219,3 +219,36 @@ def test_only_this_machine_and_only_with_a_password(cluster, database):
     with cluster.connect(database, pg.SUPER) as con:
         assert con.execute("SHOW listen_addresses").fetchone()[0] == "127.0.0.1" and con.execute("SHOW unix_socket_directories").fetchone()[0] == ""
         assert con.execute("SHOW data_checksums").fetchone()[0] == "on"
+
+
+def test_going_back_and_forth_loses_nothing(db, root, cluster, tmp_path):
+    """An earlier release opens the database, works with it, and the newer one finds all that it had."""
+    old, new = tmp_path / "old", tmp_path / "new"
+    for folder, files in ((old, {"0001_a.sql": "CREATE TABLE a(x int);"}),
+                          (new, {"0001_a.sql": "CREATE TABLE a(x int);", "0002_b.sql": "-- parkable\nCREATE TABLE b(x int); ALTER TABLE a ADD y int NOT NULL DEFAULT 7;"})):
+        folder.mkdir()
+        for name, text in files.items():
+            (folder / name).write_text(text)
+    name = "ontagio_test_park"
+    cluster.create_database(name)
+    try:
+        with cluster.connect(name, pg.OWNER) as con:
+            pg.migrate(con, new)
+            con.execute("INSERT INTO a VALUES(1,8); INSERT INTO b VALUES(5)")
+            with pytest.raises(SystemExit, match="newer"):
+                pg.migrate(con, old)
+            assert pg.park(con, 1, new) == ["0002_b.sql"] and pg.park(con, 1, new) == []
+            pg.migrate(con, old)
+            con.execute("INSERT INTO a(x) VALUES(2)")
+            pg.migrate(con, new)
+            assert con.execute("SELECT x,y FROM a ORDER BY x").fetchall() == [(1, 8), (2, 7)] and con.execute("SELECT x FROM b").fetchall() == [(5,)]
+            assert con.execute("SELECT version FROM schema_migrations ORDER BY 1").fetchall() == [(1,), (2,)] and not con.execute("SELECT 1 FROM parked_migrations").fetchone()
+            with pytest.raises(SystemExit, match="needs a backup"):
+                pg.park(con, 0, new)                    # 0001 is no addition
+            pg.park(con, 1, new)
+            (new / "0002_b.sql").write_text("-- parkable\nCREATE TABLE c(x int);")
+            with pytest.raises(SystemExit, match="another release"):
+                pg.migrate(con, new)
+    finally:
+        with cluster.connect("postgres", pg.SUPER) as con:
+            con.execute(f"DROP DATABASE {name}")

@@ -1,8 +1,9 @@
 #!/bin/sh
 # rollback.sh [VERSION] [--restore-database /var/lib/ontagio/backups/FILE.dump]      as root, ON THE SERVER.
 # Goes back to an installed release (default: the one before). Database changes only go forward, so a release that does
-# not know the newest ones cannot start with this database. Only then a backup must be put back too, and everything
-# written after that backup is no longer in Ontagio. This script does that only when you ask for it.
+# not know the newest ones cannot start with this database. If those changes only added something, they are set aside and
+# nothing is lost; the newer release finds them again. If not, a backup must be put back too, and everything written
+# after that backup is no longer in Ontagio. This script does that only when you ask for it.
 set -eu
 HERE=$(dirname "$(readlink -f "$0")")
 . "$HERE/lib.sh"
@@ -27,7 +28,9 @@ NOW=$(current)
 ready "$TO" || die "release $TO is not installed. Installed: $(ls "$RELEASES" | tr '\n' ' ')"
 [ "$TO" != "$NOW" ] || die "release $TO is already in use"
 NEWER=$(unknown_migrations "$NOW" "$TO" | tr '\n' ' ')
-if [ -n "$NEWER" ] && [ -z "$FILE" ]; then
+PARK=
+[ -z "$NEWER" ] || [ -n "$FILE" ] || ! only_additions "$NOW" "$TO" || PARK=yes
+if [ -n "$NEWER" ] && [ -z "$FILE" ] && [ -z "$PARK" ]; then
     say "release $TO does not know these database changes: $NEWER"
     say "It can only start with a backup from before them. Everything written after that backup will be missing in"
     say "Ontagio (tickets, breach decisions, the log). The present database is kept under another name, not deleted."
@@ -56,6 +59,10 @@ trap 'exit 1' HUP INT TERM
 STEP=stopped
 systemctl stop ontagio
 make_backup
+if [ -n "$PARK" ]; then
+    say "release $TO goes on with the same data. What only $NOW knows is kept and comes back with it."
+    set_aside "$TO"
+fi
 switch_to "$TO"
 [ -z "$FILE" ] || ontagio restore "$FILE"
 STEP=started
