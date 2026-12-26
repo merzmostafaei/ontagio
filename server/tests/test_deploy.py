@@ -99,7 +99,7 @@ class Machine:
 
     def archive(self, version, migrations=("0001_first.sql",), broken=False, extra=None):
         src = self.root / "in" / version
-        for name in ("server/ontagio/__main__.py", "server/requirements.txt", "web/index.html", "agent/ontagio_agent.py", *(f"server/migrations/{m}" for m in migrations),
+        for name in ("server/ontagio/__main__.py", "server/requirements.txt", "web/index.html", "web/watch.json", "agent/ontagio_agent.py", *(f"server/migrations/{m}" for m in migrations),
                      *(["server/BROKEN"] if broken else []), *([extra] if extra else [])):
             (src / name).parent.mkdir(parents=True, exist_ok=True)
             (src / name).write_text(version)
@@ -709,7 +709,7 @@ def real():
     m.env |= {"ONTAGIO_PG_FAST": "1", "ONTAGIO_PG_BIN": str(Path(pg.Cluster(folder / "none").program("pg_restore")).parent)}
     file = m.root / "in/ontagio-1.0.tar.gz"
     with tarfile.open(file, "w:gz") as t:
-        for name in ("server/ontagio", "server/migrations", "server/requirements.txt", "web/index.html", "deploy/server", "agent"):
+        for name in ("server/ontagio", "server/migrations", "server/requirements.txt", "web/index.html", "web/watch.json", "deploy/server", "agent"):
             t.add(REPO / name, name, filter=lambda i: None if "__pycache__" in i.name else i)
     m.run("install.sh", file)
     yield m

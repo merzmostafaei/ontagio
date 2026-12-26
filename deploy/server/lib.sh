@@ -66,7 +66,7 @@ make_release() {
     [ -f "$1" ] || die "there is no file $1"
     list=$(tar -tzf "$1") || die "$1 is not a .tar.gz archive"
     ! printf '%s\n' "$list" | grep -Eq '^/|(^|/)\.\.(/|$)' || die "the archive has paths outside its own folder"
-    for need in server/ontagio/__main__.py server/requirements.txt web/index.html deploy/server/lib.sh agent/ontagio_agent.py; do
+    for need in server/ontagio/__main__.py server/requirements.txt web/index.html web/watch.json deploy/server/lib.sh agent/ontagio_agent.py; do
         printf '%s\n' "$list" | grep -Fqx "$need" || die "the archive has no $need. Make it with deploy/make-release.sh."
     done
     dir=$RELEASES/$2
