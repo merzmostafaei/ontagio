@@ -25,7 +25,7 @@ def fresh(alert, **more):
 def intake(tmp_path, **config):
     log = tmp_path / "alerts.json"
     log.touch()
-    a = ow.Intake({"url": "http://localhost", "token": "t", "alerts_file": str(log), **config}, str(tmp_path / "state.json"))
+    a = ow.Intake({"url": "http://localhost", "key": "t", "alerts_file": str(log), **config}, str(tmp_path / "state.json"))
     a.read_logs()
     return a, log
 
@@ -192,10 +192,32 @@ def test_show_sends_nothing(tmp_path):
     try:
         log, conf = tmp_path / "alerts.json", tmp_path / "wazuh.json"
         write(log, *map(fresh, SAMPLES))
-        conf.write_text(json.dumps({"url": f"http://127.0.0.1:{server.server_port}", "token": "t", "alerts_file": str(log)}))
+        conf.write_text(json.dumps({"url": f"http://127.0.0.1:{server.server_port}", "key": "t", "alerts_file": str(log)}))
         r = subprocess.run([sys.executable, ow.__file__, str(conf), "--show"], capture_output=True, text=True, timeout=20)
     finally:
         server.shutdown()
         server.server_close()
     assert r.returncode == 0 and len(json.loads(r.stdout)["events"]) > 10 and "not sent: 1 x pam syslog" in r.stderr
     assert "SECRET" not in r.stdout + r.stderr and hits == [] and sorted(os.listdir(tmp_path)) == ["alerts.json", "wazuh.json"]
+
+
+def test_the_wazuh_of_the_laptop(tmp_path):
+    """"central": only facts about files and the Wazuh agents, each with the address of its machine, to the entrance for this computer."""
+    a, log = intake(tmp_path, central=True, key="k")
+    def alert(rule, path=None, ip="10.77.0.5", **more):
+        return fresh({"id": rule + str(path), "rule": {"id": rule, "groups": ["ossec"], "description": "SECRET"}, "agent": {"id": "001", "name": "SECRET", "ip": ip}, "full_log": "SECRET",
+                      **({"syscheck": {"path": path, "diff": "SECRET", "uname_after": "SECRET"}} if path else {}), **more})
+    write(log, alert("550", "/etc/passwd"), alert("554", "/home/SECRET/x"), alert("510"), alert("504"), alert("550", "/etc/hosts", ip="any"), fresh(FAILED_LOGIN), alert("553", 5))
+    a.read_logs()
+    assert [(e["kind"], e["machine"], e["data"]) for e in a.queue] == [("file.changed", "10.77.0.5", {"reason": "/etc/passwd"}), ("file.changed", "10.77.0.5", {}),
+        ("malware.suspected", "10.77.0.5", {}), ("service.down", "10.77.0.5", {}), ("file.changed", "10.77.0.5", {})]
+    assert "SECRET" not in json.dumps(a.queue) and sum(a.skipped.values()) == 2
+    for e in a.queue:
+        ingest.clean_event(e, time.time())
+    asked = []
+    ow.oa.ask, real = lambda *x: asked.append(x) or {}, ow.oa.ask
+    try:
+        a.step()
+    finally:
+        ow.oa.ask = real
+    assert asked[0][1] == "/ingest/wazuh" and set(asked[0][2]) == {"events"} and len(asked[0][2]["events"]) == 5 and a.queue == []

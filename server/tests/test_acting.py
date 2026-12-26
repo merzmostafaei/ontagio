@@ -13,8 +13,9 @@ N = "{n}"
 CHANGES = {
     f"/api/tickets/{N}": ("tickets/3", {"action": "resolved"}),
     f"/api/incidents/{N}": ("incidents/1", {"action": "notified"}),
-    "/api/agents": ("agents", {"name": "late", "platform": "x"}),
+    "/api/services": ("services", {"name": "late", "system": "linux", "logs": [{"from": "ssh"}]}),
     f"/api/agents/{N}/revoke": ("agents/1/revoke", {}),
+    f"/api/services/{N}/command": ("services/1/command", {}), f"/api/services/{N}/cancel": ("services/1/cancel", {}),
     "/api/settings": ("settings", {"org": "Late", "dpo": "x"}),
     "/api/layout": ("layout", {"layout": {"late": 1}}),
     "/api/alerts/{job}": ("alerts/settings", {"email_on": True, "min_severity": "low", "lang": "es"}),
@@ -35,6 +36,8 @@ OTHERWISE = {
     "/api/billing/checkout": "sign-in role: door.still() locks the active person", "/api/billing/cancel": "sign-in role: door.still() locks the active person",
     "/api/billing/test/{ref}": "sign-in role: locked_user()", "/billing/webhook": "the payment provider, no person: only a signed message counts",
     "/ingest": "an agent, no person: ingest.take() refuses a revoked one",
+    f"/api/services/{N}/code": "uses db.acting(), only with the tunnel: test_services.py", f"/api/services/{N}/address": "uses db.acting(), only with the tunnel: test_services.py",
+    "/enroll": "a one-time token, no person: enroll() asks for an active company", "/ingest/wazuh": "a program of this computer with its own key",
     "/mcp": "an AI key, no person; it only reads: owner() is asked again after the body",
 }
 

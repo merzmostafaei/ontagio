@@ -12,6 +12,7 @@ from ontagio.__main__ import add_user
 from ontagio.app import CTX, make_app, tick
 from ontagio.demo import seed
 from ontagio.web_tools import Ctx
+from homes import new_service
 
 PW = "a long password 1"
 H = {"X-Ontagio": "1"}
@@ -54,8 +55,7 @@ async def env(db, root):
 
 
 async def new_agent(c, name="host"):
-    r = await c.post("/api/agents", json={"name": name, "platform": "Lab"}, headers=H)
-    return await r.json()
+    return await new_service(c, name)
 
 
 def ev(i, kind="ssh.failed", ago=0, ip="203.0.113.9", service="ssh", **data):
@@ -339,7 +339,7 @@ async def test_the_database_keeps_the_decision_of_a_person(env, db):
     con, client = env
     c = await client("a@one.test")
     a = await new_agent(c)
-    await send(c, a["token"], [ev(1, "service.down", ip="", service="lab")])
+    await send(c, a["token"], [ev(1, "service.down", ip="", service="app")])
     await add_user(db, "one", "v@one.test", "v", PW, "viewer")
     marta, viewer, two = (con.execute("SELECT id FROM users WHERE email=%s", (e,)).fetchone()[0] for e in ("a@one.test", "v@one.test", "b@two.test"))
     for verdict in ("breach", "risk"):
@@ -362,9 +362,9 @@ async def test_service_down_closes_when_it_returns(env):
     _, client = env
     c = await client("a@one.test")
     a = await new_agent(c)
-    await send(c, a["token"], [ev(1, "service.down", ip="", service="lab")])
+    await send(c, a["token"], [ev(1, "service.down", ip="", service="app")])
     assert (await state(c))["tickets"][0]["stage"] == "L2"
-    await send(c, a["token"], [ev(2, "service.up", ip="", service="lab")])
+    await send(c, a["token"], [ev(2, "service.up", ip="", service="app")])
     assert (await state(c))["tickets"][0]["stage"] == "closed"
 
 
@@ -445,10 +445,8 @@ async def test_odd_text_is_refused_not_stored(env):
     _, client = env
     c = await client("a@one.test")
     for name in ("a\x00b", "a\ud800"):
-        assert (await c.post("/api/agents", json={"name": name, "platform": "x"}, headers=H)).status == 400
-    r = await c.post("/api/agents", json={"name": r"a\u0000b", "platform": "x"}, headers=H)      # just letters
-    a = await r.json()
-    assert r.status == 200
+        assert (await c.post("/api/services", json={"name": name, "system": "linux", "logs": [{"from": "ssh"}]}, headers=H)).status == 400
+    a = await new_agent(c, r"a\u0000b")          # just letters
     assert await (await send(c, a["token"], [ev(1, service="x\x00y\ud800")])).json() == {"stored": 1, "duplicates": 0, "refused": 0}
 
 

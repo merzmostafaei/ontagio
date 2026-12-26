@@ -15,6 +15,7 @@ from ontagio import response, signin, totp
 from ontagio.__main__ import add_user
 from ontagio.db import rows
 from ontagio.errors import Refused
+from homes import new_service
 from test_signin import PW, World
 
 SRC = Path(response.__file__).parent
@@ -460,14 +461,14 @@ async def test_nothing_runs_and_nothing_is_sent(w):
 
 async def test_the_agent_gets_no_orders(w):
     a, b = await w.person("a@one.test"), await w.person("a2@one.test")
-    token = (await (await a.post("/api/agents", json={"name": "real", "platform": "x"}, headers={"X-Ontagio": "1"})).json())
+    token = await new_service(a, "real")
     assert (await w.decide(b, await w.asked(a, agent=token["id"])))[0] == 200
     r = await a.post("/ingest", json={"events": [], "snapshot": {}}, headers={"Authorization": "Bearer " + token["token"]})
     assert await r.json() == {"stored": 0, "duplicates": 0, "refused": 0}                   # nothing about the response
-    # and the agent does not even look at the answer: it is read and thrown away
-    send = next(n for n in ast.walk(ast.parse((SRC.parents[1] / "agent" / "ontagio_agent.py").read_text())) if isinstance(n, ast.FunctionDef) and n.name == "send")
-    last = send.body[-1].body
-    assert len(last) == 1 and isinstance(last[0], ast.Expr) and ast.unparse(last[0]) == "json.load(r)"
+    # and of the answer the agent only counts how many events were refused: a number
+    step = next(n for n in ast.walk(ast.parse((SRC.parents[1] / "agent" / "ontagio_agent.py").read_text())) if isinstance(n, ast.FunctionDef) and n.name == "step")
+    used = [ast.unparse(n) for n in ast.walk(step) if isinstance(n, (ast.Call, ast.Subscript, ast.Attribute)) and any(isinstance(x, ast.Name) and x.id == "answer" for x in ast.iter_child_nodes(n))]
+    assert sorted(used) == ["answer.get", "isinstance(answer, dict)"] and "answer.get('refused')" in ast.unparse(step)
 
 
 async def test_the_page_says_simulation(w):

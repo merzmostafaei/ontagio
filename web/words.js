@@ -4,6 +4,7 @@ export const RULE = {
   signin_refused: ['Muchos inicios de sesión rechazados', 'Many refused sign-ins'], ssh_success_after_failures: ['Entrada por SSH tras varios fallos', 'SSH sign-in after several failures'],
   service_errors: ['Errores repetidos del servicio', 'Repeated service errors'], failed_starts: ['Máquinas que no arrancan', 'Machines that fail to start'],
   service_down: ['Servicio caído', 'Service down'], new_port: ['Nuevo puerto abierto', 'New open port'], disk_high: ['Disco casi lleno', 'Disk almost full'], agent_silent: ['Agente sin señal', 'Silent agent'],
+  file_changed: ['Archivo del sistema cambiado', 'System file changed'], malware_suspected: ['Posible programa malicioso', 'Possible malicious program'],
   signin_denied: ['Alguien conoce una contraseña de Ontagio', 'Somebody knows an Ontagio password'], second_factor_guessing: ['Alguien prueba códigos con una contraseña correcta', 'Somebody with the right password is guessing codes'],
 };
 export const KIND = {
@@ -11,6 +12,7 @@ export const KIND = {
   'signin.refused': ['Inicio de sesión rechazado', 'Refused sign-in'], 'session.start': ['Sesión iniciada', 'Session started'], 'session.end': ['Sesión terminada', 'Session ended'],
   'service.error': ['Error del servicio', 'Service error'], 'service.failed_start': ['Fallo al arrancar', 'Failed start'], 'service.down': ['Servicio caído', 'Service down'],
   'service.up': ['Servicio recuperado', 'Service back'], 'port.new': ['Nuevo puerto abierto', 'New open port'], 'disk.high': ['Disco casi lleno', 'Disk almost full'],
+  'file.changed': ['Archivo del sistema cambiado', 'System file changed'], 'malware.suspected': ['Posible programa malicioso', 'Possible malicious program'], 'test.event': ['Prueba (inofensiva)', 'Test (harmless)'],
 };
 export const SEV = {low: ['bajo', 'low', 's-b'], medium: ['medio', 'medium', 's-m'], high: ['alto', 'high', 's-a'], critical: ['crítico', 'critical', 's-c']};
 export const VERDICT = {risk: ['riesgo', 'risk', 'risk'], breach: ['brecha · AEPD', 'breach · AEPD', 'breach'], false_positive: ['falso positivo', 'false positive', 'fp'], resolved: ['resuelto', 'resolved', 'fp'], recovered: ['recuperado', 'recovered', 'fp'], quiet: ['sin novedades 24 h', 'quiet for 24 h', 'fp']};

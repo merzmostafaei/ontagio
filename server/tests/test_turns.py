@@ -9,6 +9,7 @@ from ontagio import ingest, people, signin
 from ontagio.app import tick
 from ontagio.db import Turns
 from ontagio.errors import Refused
+from homes import new_service
 from test_people import MARTA, Crew, w          # noqa: F401
 from test_signin import PW, app_code
 
@@ -65,7 +66,7 @@ async def test_who_floods_can_be_deactivated(w, program):           # noqa: F811
         await w.start(admin, "s@staff.test")
         assert (await w.post(admin, "login/verify", code=app_code(SECRET)))[1] == {"signed_in": True}
         w.con.execute("UPDATE users SET totp_step=0 WHERE email='s@staff.test'")
-    token = (await w.post(ana, "agents", name="mine", platform="x"))[1]["token"]
+    token = (await new_service(ana, "mine"))["token"]
     stop, seen = asyncio.Event(), []
     jobs = [asyncio.create_task(flood(ana, token, f"flood{k}", stop, seen)) for k in range(4)]
     jobs += [asyncio.create_task(w.post(ana, "people", name="n", email=f"z{i}@one.test", role="viewer", password=PW)) for i in range(12)]
@@ -92,7 +93,7 @@ async def test_who_floods_can_be_deactivated(w, program):           # noqa: F811
 async def test_a_message_cut_in_the_middle(w, monkeypatch):         # noqa: F811
     """The agent is revoked, or the company is busy, between two parts. What was stored stays, and sending all of it again counts nothing twice."""
     c = await w.person(MARTA)
-    token = (await w.post(c, "agents", name="a", platform="x"))[1]["token"]
+    token = (await new_service(c, "a"))["token"]
     now, head = time.time(), {"Authorization": "Bearer " + token}
     body = {"events": [{"uid": f"message-{i:04d}", "kind": "ssh.failed", "service": "ssh", "ts": now - 400 + i, "src_ip": "203.0.113.9", "data": {}} for i in range(250)], "version": "7", "snapshot": {"host": "h"}}
     real, parts = ingest._store, []
@@ -131,7 +132,7 @@ async def test_a_message_cut_in_the_middle(w, monkeypatch):         # noqa: F811
 async def test_waiting_messages_take_little_memory(w, monkeypatch, caplog):         # noqa: F811
     """Many big messages at once while the company is busy: a few wait, unread, and the others hear it at once. Also a full server, and a slow sender."""
     c, two = await w.person(MARTA), await w.person("b@two.test")
-    mine, other = [{"Authorization": "Bearer " + (await w.post(x, "agents", name="a", platform="x"))[1]["token"]} for x in (c, two)]
+    mine, other = [{"Authorization": "Bearer " + (await new_service(x, "a"))["token"]} for x in (c, two)]
     raw, read, real = b'{"events":[],"x":[' + b",".join([b"[]"] * 170000) + b"]}", [], ingest.read
     monkeypatch.setattr(ingest, "read", lambda body: read.append(1) or real(body))
     w.con.execute(LOCK, (1,))

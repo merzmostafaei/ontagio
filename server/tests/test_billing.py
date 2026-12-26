@@ -17,7 +17,7 @@ import psycopg
 import pytest
 from aiohttp.test_utils import TestServer
 
-from ontagio import billing, config, totp
+from ontagio import billing, config, pg, totp
 from ontagio.__main__ import add_user
 from ontagio.app import make_app
 from ontagio.db import rows
@@ -852,3 +852,69 @@ def test_the_proxy_lets_the_paths_through():
     line = next(x for x in (ROOT / "deploy/server/Caddyfile").read_text().splitlines() if "path / /link" in x)
     assert "/billing/webhook" in line.split() and "/billing/test" in line.split()
 
+
+
+# --- the owner's own account
+def switch(w, database_, cluster_, mail, on):
+    with cluster_.connect(database_, pg.SUPER) as con:
+        billing.set_internal(con, mail, on)
+
+
+@pytest.mark.parametrize("mode", ["off", "test"])
+async def test_internal_account(w, cluster, database, mode):
+    w.use(mode=mode)
+    a, b = await w.person(), await w.person("b@two.test")
+    switch(w, database, cluster, "a@one.test", True)
+    s = (await (await a.get("/api/state")).json())["billing"]
+    assert set(s) == {"mode", "features"} and s["mode"] == "internal"                    # no price at all
+    assert {f["id"]: f["ready"] for f in s["features"]} == {f: exists for f, (_, exists) in billing.FEATURES.items()}         # everything that exists
+    assert all(billing.includes("basico", f, internal=True) == exists for f, (_, exists) in billing.FEATURES.items())
+    if mode == "test":
+        assert (await w.post(a, "billing/checkout", plan="aepd", password=PW))[1] == {"error": "internal_account"}
+    # everybody else as before
+    assert (await (await b.get("/api/state")).json())["billing"]["mode"] == mode
+    if mode == "test":
+        await w.buy(b)
+    switch(w, database, cluster, "a@one.test", False)
+    assert (await (await a.get("/api/state")).json())["billing"]["mode"] == mode
+    assert w.con.execute("SELECT actor,action FROM audit WHERE action LIKE 'billing.internal%' ORDER BY id").fetchall() == [("local", "billing.internal_on"), ("local", "billing.internal_off")]
+
+
+async def test_only_one_and_only_a_customer(w, cluster, database):
+    switch(w, database, cluster, "a@one.test", True)
+    for mail, on, why in (("a@one.test", True, "already"), ("b@two.test", True, "another"), ("b@two.test", False, "not the internal"), ("v@one.test", True, "no active customer"), ("x@x.test", True, "no active")):
+        with pytest.raises(ValueError, match=why):
+            switch(w, database, cluster, mail, on)
+    assert w.con.execute("SELECT count(*) FROM internal_account").fetchone()[0] == 1
+
+
+async def test_with_a_subscription_it_must_be_cancelled_first(w, cluster, database):
+    c = await w.person()
+    await w.choose(c, await w.buy(c))
+    with pytest.raises(ValueError, match="subscription"):
+        switch(w, database, cluster, "a@one.test", True)
+
+
+async def test_the_web_app_cannot_make_itself_internal(w, cluster, database):
+    """Not a missing route but a missing right: none of the roles that programs use may write there."""
+    switch(w, database, cluster, "a@one.test", True)
+    tries = ("INSERT INTO internal_account(org_id,user_id) VALUES(1,1)", "UPDATE internal_account SET ended_at=now()", "DELETE FROM internal_account")
+    for role in (pg.APP, pg.LOGIN, pg.STAFF, pg.OWNER):
+        for sql_ in tries:
+            with cluster.connect(database, pg.SUPER) as con, con.transaction(force_rollback=True):
+                con.execute(f"SET LOCAL ROLE {role}")
+                if role == pg.OWNER:                    # it made the table; the row rules leave it nothing to do
+                    con.execute("SELECT set_config('app.org','2',true)")
+                try:
+                    with con.transaction():
+                        assert con.execute(sql_).rowcount == 0, (role, sql_)
+                except psycopg.errors.InsufficientPrivilege:
+                    pass
+    found = w.con.execute("SELECT grantee,privilege_type FROM information_schema.table_privileges WHERE table_name='internal_account' AND grantee LIKE 'ontagio_%%' AND grantee<>'ontagio_owner'").fetchall()
+    assert set(found) == {(pg.APP, "SELECT"), (pg.LOGIN, "SELECT")}
+    b = await w.person("b@two.test")
+    async with w.db.tenant(w.two) as con:
+        assert await rows(con, "SELECT * FROM internal_account") == []
+    for path, body in (("billing/internal", {"on": True}), ("settings", {"org": "x", "internal": True, "plan": "dora"}), ("billing/checkout", {"plan": "internal", "password": PW})):
+        assert (await b.post("/api/" + path, json=body, headers={"X-Ontagio": "1"})).status in (200, 400, 404)
+    assert (await (await b.get("/api/state")).json())["billing"]["mode"] == "test" and w.con.execute("SELECT count(*) FROM internal_account").fetchone()[0] == 1

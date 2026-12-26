@@ -1,0 +1,36 @@
+[Unit]
+Description=Ontagio, this computer's end of the WireGuard tunnels
+After=network.target
+StartLimitIntervalSec=0
+
+[Service]
+Type=exec
+ExecStart=/usr/bin/python3 -B /opt/ontagio/current/deploy/laptop/tunnel.py
+ExecStopPost=/usr/bin/python3 -B /opt/ontagio/current/deploy/laptop/tunnel.py down
+Restart=always
+RestartSec=5
+RuntimeDirectory=ontagio-tunnel
+RuntimeDirectoryMode=0755
+ConfigurationDirectory=ontagio-tunnel
+ConfigurationDirectoryMode=0700
+NoNewPrivileges=yes
+# Root, but only for the network.
+CapabilityBoundingSet=CAP_NET_ADMIN
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+ProtectClock=yes
+ProtectHostname=yes
+ProtectControlGroups=yes
+ProtectKernelLogs=yes
+ProtectProc=invisible
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryMax=200M
+UMask=0022
+
+[Install]
+WantedBy=multi-user.target

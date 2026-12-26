@@ -1,0 +1,28 @@
+[Unit]
+Description=Ontagio, reads the alerts of the Wazuh manager on this computer
+After=ontagio-manager.service ontagio.service
+StartLimitIntervalSec=0
+
+[Service]
+Type=exec
+# The folder of the alerts belongs to the numbers that Wazuh uses inside its container.
+User=root
+CapabilityBoundingSet=CAP_DAC_READ_SEARCH
+StateDirectory=ontagio-intake
+StateDirectoryMode=0700
+ExecStart=/usr/bin/python3 -B /opt/ontagio/current/deploy/wazuh/ontagio_wazuh.py /var/lib/ontagio-intake/wazuh.json
+Restart=always
+RestartSec=30
+MemoryMax=300M
+UMask=0077
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+IPAddressDeny=any
+IPAddressAllow=localhost
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,15 @@
+[Unit]
+Description=Ontagio, no sleep while the laptop is plugged in
+
+[Service]
+Type=exec
+ExecStart=/opt/ontagio/current/deploy/laptop/awake.sh
+Restart=always
+RestartSec=10
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+
+[Install]
+WantedBy=multi-user.target

@@ -15,6 +15,7 @@ MAX_BODY = 512 * 1024
 MAX_EVENTS = 500
 BODY_SECONDS = 15       # for one body to arrive: a slow sender must not keep a place (db.bodies) for ever
 PART = 100              # events in one transaction: nobody waits longer than that for the company's lock
+WORDS = ("not_found", "no_permission", "no_container", "no_docker", "docker_driver", "unreadable")       # why a log cannot be read
 _UID = re.compile(r"[A-Za-z0-9_.:-]{8,80}")
 
 
@@ -93,15 +94,24 @@ async def take(db, agent, body):
     It is parsed only when its turn has come: parsed, it can take 40 times the memory of its text."""
     org, stored = agent["org_id"], 0
     async with db.messages.take(org):
-        version, good, refused, snap = read(body)
+        version, good, refused, snap, lost, problems = read(body)
+        test = any(e["kind"] == "test.event" for e in good)
         for i in range(0, len(good) or 1, PART):            # at least once: a message without events is a sign of life
             async with db.tenant(org) as con:
                 await lock_org(con, org)
-                if not await one(con, "UPDATE agents SET last_seen=%s,version=%s,snapshot=COALESCE(%s,snapshot) WHERE org_id=%s AND id=%s AND revoked IS NULL "
+                if not await one(con, "UPDATE agents SET last_seen=%s,version=%s,snapshot=COALESCE(%s,snapshot),problems=COALESCE(%s,problems),"
+                                 # The agent counts for ever. A smaller number is an agent that began again: what was lost before stays in ours.
+                                 "lost_at=CASE WHEN %s::bigint>lost_events OR %s::bigint>lost_gaps THEN %s ELSE lost_at END,"
+                                 "lost_events=GREATEST(lost_events,%s),lost_gaps=GREATEST(lost_gaps,%s) WHERE org_id=%s AND id=%s AND revoked IS NULL "
                                  "AND EXISTS(SELECT 1 FROM orgs WHERE id=%s AND deactivated_at IS NULL) RETURNING id",
-                                 (now(), version, Jsonb(snap) if snap is not None and not i else None, org, agent["id"], org)):
+                                 (now(), version, Jsonb(snap) if snap is not None and not i else None, Jsonb(problems) if snap is not None else None,
+                                  *lost, now(), *lost, org, agent["id"], org)):
                     raise Refused("unknown_agent", 401)
                 stored += await _store(con, agent, good[i:i + PART])
+                seen = [e["ts"] for e in good[i:i + PART] if e["kind"] != "test.event"]
+                if seen or test:
+                    await con.execute("UPDATE agents SET last_event=GREATEST(last_event,%s),tested_at=CASE WHEN %s THEN now() ELSE tested_at END WHERE org_id=%s AND id=%s",
+                                      (max(seen, default=None), test, org, agent["id"]))
     return {"stored": stored, "duplicates": len(good) - stored, "refused": refused}
 
 
@@ -118,7 +128,8 @@ async def _store(con, agent, events):
 
 
 def read(body):
-    """(version of the agent, events in the order of their times, how many were refused, snapshot or None). Nothing else of the message is kept."""
+    """(version of the agent, events in the order of their times, how many were refused, snapshot or None, (events lost, gaps), logs that cannot be
+    read). Nothing else of the message is kept."""
     try:
         msg = json.loads(body)
         if not isinstance(msg, dict):
@@ -127,6 +138,9 @@ def read(body):
         if not isinstance(events, list) or len(events) > MAX_EVENTS:
             raise Bad("too many events")
         snap = clean_snapshot(msg["snapshot"]) if "snapshot" in msg else None
+        counted = msg.get("lost") or {}
+        lost = tuple(int(_num(counted.get(k, 0), 0, 10**12)) for k in ("events", "gaps"))
+        problems = [{"log": _text(p["log"], 80), "word": p["word"] if p.get("word") in WORDS else "unreadable"} for p in _list(msg.get("problems", []), 30)]
     except (KeyError, TypeError, AttributeError, RecursionError, ValueError) as exc:
         raise Bad(str(exc) or "bad message") from None
     good, refused = [], 0
@@ -135,4 +149,4 @@ def read(body):
             good.append(clean_event(e, time.time()))
         except (ValueError, TypeError):
             refused += 1
-    return _text(msg.get("version", ""), 20), sorted(good, key=lambda e: e["ts"]), refused, snap
+    return _text(msg.get("version", ""), 20), sorted(good, key=lambda e: e["ts"]), refused, snap, lost, problems

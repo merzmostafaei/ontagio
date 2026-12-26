@@ -82,7 +82,7 @@ async def test_a_unique_value_tells_nothing_about_another_company(db, root):
     found = root.execute("SELECT t.relname,i.indisprimary,(SELECT string_agg(attname,',' ORDER BY k.n) FROM unnest(i.indkey) WITH ORDINALITY k(c,n) JOIN pg_attribute ON attrelid=t.oid AND attnum=k.c) "
                          "FROM pg_index i JOIN pg_class t ON t.oid=i.indrelid WHERE i.indisunique AND t.relnamespace='public'::regnamespace AND has_table_privilege('ontagio_app',t.oid,'INSERT')").fetchall()
     open_ones = {(t, c) for t, primary, c in found if not primary and not c.startswith("org_id,")}
-    assert open_ones <= {("agents", "token")}, "a random token cannot be guessed; anything else must begin with org_id"
+    assert open_ones <= {("agents", "token"), ("agents", "enroll"), ("tunnels", "address"), ("tunnels", "public_key")}, "a random token cannot be guessed; anything else must begin with org_id"
 
 
 def test_times_have_a_zone(root):

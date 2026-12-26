@@ -1,0 +1,19 @@
+[Unit]
+Description=Ontagio, the Wazuh manager in Docker, only inside the tunnel
+After=docker.service ontagio-tunnel.service
+Requires=docker.service
+StartLimitIntervalSec=0
+
+[Service]
+Type=exec
+WorkingDirectory=/var/lib/ontagio-manager
+# Its ports exist only on the address inside the tunnel, so the tunnel comes first.
+ExecStartPre=/bin/sh -c 'for i in 1 2 3 4 5 6 7 8 9 10; do ip -o address show dev ontagio0 2> /dev/null | grep -q 10.77.0.1/ && exit 0; sleep 3; done; exit 1'
+ExecStart=/usr/bin/docker compose --env-file /etc/ontagio-server/wazuh.env -f /opt/ontagio/current/deploy/laptop/wazuh.yml up --no-color
+ExecStop=/usr/bin/docker compose --env-file /etc/ontagio-server/wazuh.env -f /opt/ontagio/current/deploy/laptop/wazuh.yml stop
+Restart=always
+RestartSec=30
+TimeoutStartSec=30min
+
+[Install]
+WantedBy=multi-user.target

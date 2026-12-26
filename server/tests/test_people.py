@@ -13,6 +13,7 @@ from ontagio import mail, pg, people, signin
 from ontagio.__main__ import add_user, leaving
 from ontagio.app import tick
 from ontagio.errors import Refused
+from homes import new_service
 from test_signin import H, PW, World, app_code, deadlocks
 
 MARTA, NAME = "marta.q@one.test", "Marta Quintanilla"
@@ -79,7 +80,7 @@ class Crew(World):
         """What Marta does in some weeks, with her name and address in every place where a person could type them."""
         c = await self.person(MARTA)
         await self.post(c, "settings", org="One", dpo=f"{NAME}, {MARTA.upper()}")
-        _, agent = await self.post(c, "agents", name="host-1", platform="Lab")
+        agent = await new_service(c, "host-1")
         self.agent = agent["token"]
         event = {"uid": "event-0001", "kind": "port.new", "service": "ssh", "ts": time.time(), "src_ip": "203.0.113.9", "data": {"port": 4444}}
         for n in (1, 2, 3):
@@ -286,7 +287,7 @@ async def test_a_viewer_changes_nothing_of_the_company(w):
     await w.history()
     vera = await w.person("vera@one.test")
     before = {t: w.all(t) for t in ("tickets", "incidents", "agents", "orgs", "responses")}
-    for path, body in (("tickets/3", {"action": "resolved"}), ("incidents/1", {"action": "notified"}), ("agents", {"name": "x", "platform": "x"}), ("agents/1/revoke", {}), ("settings", {"org": "x"}),
+    for path, body in (("tickets/3", {"action": "resolved"}), ("incidents/1", {"action": "notified"}), ("services", {"name": "x"}), ("services/1/command", {}), ("services/1/code", {}), ("services/1/cancel", {}), ("agents/1/revoke", {}), ("settings", {"org": "x"}),
                        ("tickets/3/responses", {}), ("triage", {"enabled": True}), ("anything/new", {})):
         assert await w.post(vera, path, **body) == (403, {"error": "not_allowed"}), path
     assert before == {t: w.all(t) for t in before}
@@ -384,7 +385,7 @@ async def test_a_company_at_work_while_people_leave(w):
     jobs = []
     for n in range(6):
         jobs += [w.post(ana, "tickets/3/responses", action="block_address", agent=1, params={"address": f"203.0.113.{n + 20}"}), w.post(ana, "people", name="N", email=f"n{n}@one.test", role="viewer", password=PW),
-                 w.post(c, "agents", name=f"h{n}", platform="x"), w.post(ana, "alerts/settings", email_on=True, min_severity="low", lang="es"), tick(w.ctx),
+                 w.post(c, "services", name=f"h{n}", system="linux", logs=[{"from": "ssh"}]), w.post(ana, "alerts/settings", email_on=True, min_severity="low", lang="es"), tick(w.ctx),
                  c.post("/ingest", json={"events": [{"uid": f"event-10{n}", "kind": "port.new", "service": "x", "ts": time.time(), "data": {"port": 5000 + n}}]}, headers={"Authorization": "Bearer " + w.agent})]
     jobs.insert(9, w.end(MARTA))
     jobs.insert(20, w.close_company("one"))

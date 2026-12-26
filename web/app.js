@@ -6,6 +6,7 @@ import ai from './parts/ai.js';
 import mcp from './parts/mcp.js';
 import response from './parts/response.js';
 import plans from './parts/plans.js';
+import serviceGuide from './parts/services.js';
 
 const $ = (s, r = document) => r.querySelector(s), $$ = (s, r = document) => [...r.querySelectorAll(s)];
 // Names of hosts, services and people come from outside: everything goes through esc() before it becomes HTML.
@@ -74,13 +75,13 @@ const active = () => S.agents.filter(a => a.status === 'active');
 const frow = (k, v) => `<div class="frow"><span>${k}</span><b>${v}</b></div>`;
 const stat = (l, n, d = '', cls = '') => `<div class="card stat" style="padding:11px"><div class="l">${l}</div><div class="n mono ${cls}">${n}</div><div class="d muted">${d}</div></div>`;
 const empty = t => `<div class="empty">${t}</div>`;
-const noAgents = () => empty(L('Aún no hay ningún agente conectado. Añade el primero en <b>Agentes</b>.', 'No agent is connected yet. Add the first one in <b>Agents</b>.'));
+const noAgents = () => PARTS[0].addFirst();
 const subject = t => t.data.src_ip || (t.data.port ? `:${t.data.port}${t.data.process ? ' ' + t.data.process : ''}` : t.data.service) || '';
 
 // --- navigation
 const SECS = {
   panel: ['◎', 'Dashboard', 'Dashboard', 'Tu red, vigilada en tiempo real', 'Your network, watched in real time'],
-  agentes: ['⤓', 'Agentes', 'Agents', 'Instala y gestiona tus agentes', 'Install and manage your agents'],
+  agentes: ['⤓', 'Servicios', 'Services', 'Conecta y vigila tus servicios', 'Connect and watch your services'],
   vpn: ['⇄', 'Conexión VPN', 'VPN connection', 'Cómo viajan los datos del agente', 'How the agent\'s data travels'],
   incidentes: ['⚠', 'Incidentes · AEPD', 'Incidents · AEPD', 'Casos de brecha y plazo de 72 h', 'Breach cases and the 72 h deadline'],
   tickets: ['▤', 'Tickets', 'Tickets', 'L1 y L2 por reglas, L3 humano', 'L1 and L2 by rules, L3 human'],
@@ -107,7 +108,7 @@ const WIDGETS = {
   map: {title: ['Red / mapa', 'Network / map'], at: [0, 0, 8, 6]},
   stats: {title: ['Métricas', 'Metrics'], at: [8, 0, 4, 3], html: () => {
     const c = openCases().length, n = S.agents.reduce((a, x) => a + services(x).length + 1, 0);
-    return `<div class="grid g2 tight">${stat('Security Score', S.score === null ? '—' : S.score, S.score === null ? L('sin agentes', 'no agents') : L('de 100', 'of 100'), S.score === null ? '' : S.score < 60 ? 'warn' : 'ok')}
+    return `<div class="grid g2 tight">${stat('Security Score', S.score === null ? '—' : S.score, S.score === null ? L('sin servicios', 'no services') : L('de 100', 'of 100'), S.score === null ? '' : S.score < 60 ? 'warn' : 'ok')}
       ${stat(L('Eventos sospechosos', 'Suspicious events'), S.suspicious.toLocaleString(loc()), L('últimas 24 h', 'last 24 h'))}
       ${stat(L('Nodos', 'Nodes'), n, `${new Set(S.agents.map(a => a.platform)).size} ${L('plataformas', 'platforms')}`)}
       ${stat(L('Incidentes', 'Incidents'), c, c ? L('brecha — AEPD', 'breach — AEPD') : L('sin brechas abiertas', 'no open breaches'), c ? 'warn' : '')}</div>`; }},
@@ -209,7 +210,7 @@ function save() {
 let mapView = 'world';
 function renderPanel(full) {
   if (!grid) buildGrid();
-  if (full) $('#dashtools').innerHTML = `<button class="btn ghost sm" data-act="add" aria-expanded="false">＋ ${L('Añadir widget', 'Add widget')}</button>
+  if (full) $('#dashtools').innerHTML = `${S.agents.length || S.user.role === 'viewer' ? '' : `<button class="btn sm" data-svc="new">＋ ${L('Añade tu primer servicio', 'Add your first service')}</button>`}<button class="btn ghost sm" data-act="add" aria-expanded="false">＋ ${L('Añadir widget', 'Add widget')}</button>
     <div class="seg">${[['triage', 'Triage', 'Triage'], ['incidente', 'Incidente', 'Incident'], ['ejecutiva', 'Ejecutiva', 'Executive']].map(p => `<button data-preset="${p[0]}">${L(p[1], p[2])}</button>`).join('')}</div>
     <button class="btn ghost sm" data-act="pdf">⇩ ${L('Exportar panel', 'Export board')}</button><button class="btn ghost sm" data-act="mode">${L('Modo', 'Mode')}: ${grid.getFloat() ? L('Libre', 'Free') : L('Mosaico', 'Tiles')}</button>
     <span class="faint" style="font-size:11px;margin-left:auto">${L('se guarda solo', 'saves itself')}</span><div class="addmenu" id="addmenu">${hidden.map(k => `<button data-add="${k}">＋ ${L(...WIDGETS[k].title)}</button>`).join('') || `<div class="empty" style="padding:8px">${L('Ya están todos.', 'All are on the board.')}</div>`}</div>`;
@@ -222,7 +223,7 @@ function renderPanel(full) {
     put($('#viewSeg'), [['world', L('Mundo', 'World')], ['graph', L('Red interna', 'Internal network')]].map(v => `<button data-view="${v[0]}" class="${v[0] === mapView ? 'on' : ''}">${v[1]}</button>`).join(''));
     const bad = hot.size, none = !active().length;
     $('#stageTitle').textContent = mapView === 'world' ? L('A dónde van tus datos', 'Where your data goes') : L('Red interna', 'Internal network');
-    const p = $('#stagePill'); p.lastElementChild.textContent = none ? L('sin agentes activos', 'no active agents') : bad ? bad === 1 ? L('1 servicio en alerta', '1 service in alert') : L(`${bad} servicios en alerta`, `${bad} services in alert`) : L('sin alertas graves', 'no serious alerts');
+    const p = $('#stagePill'); p.lastElementChild.textContent = none ? L('sin servicios activos', 'no active services') : bad ? bad === 1 ? L('1 servicio en alerta', '1 service in alert') : L(`${bad} servicios en alerta`, `${bad} services in alert`) : L('sin alertas graves', 'no serious alerts');
     p.style.color = p.style.borderColor = none ? 'var(--muted)' : bad ? 'var(--alert)' : ''; p.firstElementChild.style.background = none ? 'var(--muted)' : bad ? 'var(--alert)' : '';
     if (scene) { $('.hint', el).textContent = mapView === 'world' ? L('destinos declarados en el agente · arrastra para girar', 'destinations declared in the agent · drag to turn') : L('un punto en movimiento = eventos en 24 h', 'a moving dot = events in 24 h'); scene.setData(S.agents.filter(a => a.status !== 'waiting'), hot); scene.setView(mapView); }
     $$('.zb', el).forEach((b, i) => b.setAttribute('aria-label', i ? L('Alejar', 'Zoom out') : L('Acercar', 'Zoom in')));
@@ -240,16 +241,6 @@ const PAGES = {
   dispositivos: () => `<div class="note" style="margin-bottom:14px">${L('En estos navegadores no pedimos el segundo paso durante 30 días. Quita los que no reconozcas: también se cierra su sesión.', 'These browsers skip the second step for 30 days. Remove any you do not recognise: it is signed out as well.')}</div>
     <div class="card scroll"><h3>${L('Mis dispositivos', 'My devices')}</h3>${!devices ? empty('…') : devices.length ? `<table><thead><tr><th>${L('Navegador', 'Browser')}</th><th>${L('Dispositivo', 'Device')}</th><th>${L('Aprobado', 'Approved')}</th><th>${L('Último uso', 'Last used')}</th><th>${L('Caduca', 'Expires')}</th><th></th></tr></thead><tbody>${devices.map(d =>
       `<tr><td>${esc(d.browser)}${d.here ? ` <span class="pill2 badge-ok">${L('este', 'this one')}</span>` : ''}</td><td>${esc(d.device)}</td><td>${date(d.created)}</td><td>${date(d.last_used)}</td><td>${date(d.expires)}</td><td><button class="btn ghost sm" data-device="${d.id}">${L('Quitar', 'Remove')}</button></td></tr>`).join('')}</tbody></table>` : empty(L('Ningún dispositivo recordado.', 'No remembered device.'))}</div>`,
-  agentes: () => `<div class="grid g3" style="margin-bottom:14px">${stat(L('Agentes activos', 'Active agents'), `${active().length} / ${S.agents.length}`)}
-      ${stat(L('Última señal', 'Last signal'), S.agents.length ? ago(Math.max(...S.agents.map(a => a.last_seen || 0))) : '—')}${stat(L('Eventos en 24 h', 'Events in 24 h'), S.hours.reduce((a, h) => a + h.n, 0).toLocaleString(loc()))}</div>
-    <div class="card" style="margin-bottom:14px"><div class="row"><div style="flex:1;min-width:220px"><h3>${L('Instala el agente en tu servidor', 'Install the agent on your server')}</h3>
-      <p class="cap" style="margin:0">${L('Lee los logs y el estado del servidor y envía solo los datos que reconoce. Las líneas de log completas no salen de tu servidor.', 'It reads the logs and the state of the server and sends only the facts it recognises. Full log lines never leave your server.')}</p></div>
-      <button class="btn" data-act="newagent">＋ ${L('Añadir agente', 'Add agent')}</button><a class="btn ghost" style="text-decoration:none" href="/agent/ontagio_agent.py">⤓ ontagio_agent.py</a></div></div>
-    <div class="card scroll"><h3>${L('Agentes', 'Agents')}</h3>${S.agents.length ? `<table><thead><tr><th>Host</th><th>${L('Plataforma', 'Platform')}</th><th>${L('Estado', 'State')}</th><th>${L('Última señal', 'Last signal')}</th><th>${L('Versión', 'Version')}</th><th></th></tr></thead><tbody>${S.agents.map(a =>
-      `<tr><td class="mono">${esc(a.name)}</td><td>${esc(a.platform)}</td><td>${pill(AGENT, a.status)}</td><td>${ago(a.last_seen)}</td><td class="mono">${esc(a.version || '—')}</td><td><button class="btn ghost sm" data-revoke="${a.id}">${L('Quitar', 'Remove')}</button></td></tr>`).join('')}</tbody></table>` : noAgents()}</div>`,
-  vpn: () => `<div class="note" style="margin-bottom:14px">${L('<b class="hl">Tu panel no necesita VPN.</b> La VPN será solo para el túnel de logs entre tu servidor y Ontagio.', '<b class="hl">Your console does not need a VPN.</b> The VPN will only carry the logs from your server to Ontagio.')}</div>
-    <div class="grid g2"><div class="card"><h3>${L('Ahora', 'Now')}</h3><p class="cap">${L('El agente envía por HTTPS con una clave propia. Se niega a enviar sin cifrar a otro equipo. Puedes quitar un agente en cualquier momento y su clave deja de valer.', 'The agent sends over HTTPS with its own key. It refuses to send unencrypted to another computer. You can remove an agent at any time and its key stops working.')}</p></div>
-    <div class="card"><h3>${L('Túnel WireGuard', 'WireGuard tunnel')} <span class="pill2">${L('aún no disponible', 'not available yet')}</span></h3><p class="cap">${L('Llegará con el servidor central: claves que se renuevan solas y estado de cada túnel en esta página.', 'It comes with the central server: keys that renew themselves, and the state of each tunnel on this page.')}</p></div></div>`,
   incidentes: () => {
     const o = openCases();
     return `<div class="grid g3" style="margin-bottom:14px">${stat(L('Casos abiertos', 'Open cases'), o.length, '', o.length ? 'warn' : '')}${stat(L('Plazo más próximo', 'Next deadline'), o[0] ? clockEl(o[0]) : '—', 'RGPD · art. 33', o[0] ? 'warn' : '')}
@@ -271,9 +262,11 @@ const PAGES = {
   guia: () => {
     const step = (n, t, s) => `<div class="step"><div class="num">${n}</div><div><div class="t">${t}</div><div class="s">${s}</div></div></div>`;
     return `<div class="card" style="margin-bottom:14px"><h3>${L('Cómo empezar en 4 pasos', 'Start in 4 steps')}</h3>
-      ${step(1, L('Añade un agente', 'Add an agent'), L('En <b class="hl">Agentes</b>, da un nombre a tu servidor. Recibes un archivo de configuración con su clave.', 'In <b class="hl">Agents</b>, name your server. You get a configuration file with its key.'))}
-      ${step(2, L('Ponlo en tu servidor', 'Put it on your server'), L('Copia <span class="mono">ontagio_agent.py</span> y <span class="mono">agent.json</span>. Solo necesita Python 3.', 'Copy <span class="mono">ontagio_agent.py</span> and <span class="mono">agent.json</span>. It only needs Python 3.'))}
-      ${step(3, L('Mira qué se envía', 'See what is sent'), '<span class="mono">python3 ontagio_agent.py agent.json --show</span>')}${step(4, L('Arráncalo', 'Start it'), '<span class="mono">python3 ontagio_agent.py agent.json</span>')}</div>`; },
+      ${step(1, L('Añade un servicio', 'Add a service'), L('En <b class="hl">Servicios</b>, di cómo se llama, qué sistema usa y qué registros se pueden leer.', 'In <b class="hl">Services</b>, say its name, its system and which logs may be read.'))}
+      ${step(2, L('Pega un comando en su servidor', 'Paste one command on its server'), L('Antes de cambiar nada enseña lo que va a hacer y pregunta.', 'Before it changes anything it shows what it will do and asks.'))}
+      ${step(3, L('Sigue los pasos en Ontagio', 'Follow the steps in Ontagio'), L('Ontagio comprueba cada paso. Si algo falla, dice por qué y cómo arreglarlo.', 'Ontagio checks each step. If something fails, it says why and how to fix it.'))}
+      ${step(4, L('Mira que dice «Conectado»', 'See that it says “Connected”'), L('Desde ese momento, si el servicio deja de dar señal, Ontagio te avisa.', 'From then on Ontagio tells you when the service stops sending.'))}
+      ${S.user.role === 'viewer' ? '' : `<button class="btn sm" data-svc="new" style="margin-top:10px">＋ ${L('Añadir servicio', 'Add a service')}</button>`}</div>`; },
   ajustes: () => `<div class="grid g2"><form class="card" id="settings"><h3>${L('Cuenta', 'Account')}</h3><div class="field"><label for="fOrg">${L('Empresa', 'Company')}</label><input id="fOrg" value="${esc(S.org.name)}" maxlength="100" required></div>
       <div class="field"><label>Email</label><div class="mono">${esc(S.user.email)}</div></div><div class="field"><label for="fDpo">${L('Contacto DPO (para la AEPD)', 'DPO contact (for the AEPD)')}</label><input id="fDpo" value="${esc(S.org.dpo)}" maxlength="200" placeholder="dpo@…"></div><button class="btn sm">${L('Guardar', 'Save')}</button></form>
     <div class="card"><h3>${L('Seguridad y datos', 'Security and data')}</h3>${frow(L('Sesión', 'Session'), L('12 horas', '12 hours'))}${frow(L('Segundo paso', 'Second step'), `<span id="factor">${S.user.totp ? L('app de autenticación', 'authenticator app') : L('aprobación por email', 'approval by e-mail')}</span>`)}${frow(L('Eventos guardados', 'Events kept'), L('30 días', '30 days'))}${frow(L('Tickets, casos y registro', 'Tickets, cases and log'), L('sin borrado automático', 'no automatic deletion'))}
@@ -284,7 +277,7 @@ const PAGES = {
 // --- the parts that live in files of their own (web/parts/). What each may export is described in parts/README.md.
 const state = () => S;
 const kit = {L, $, $$, esc, api, toast, fail, after, dialog: (...a) => dialog(...a), closeDialog: () => dlg.close(), state, lang: () => lang, w, pill, who, date, ago, stat, frow, empty, F, PW, CODE, RULE, SEV, render: () => render(true), refresh: () => refresh(true), go, download};
-const PARTS = [people, alerts, ai, mcp, response, plans].map(make => make(kit));
+const PARTS = [serviceGuide, people, alerts, ai, mcp, response, plans].map(make => make(kit));
 for (const p of PARTS) { Object.assign(SECS, p.sections); Object.assign(PAGES, p.pages); }
 const cards = k => PARTS.map(p => p.cards?.[k]?.() || '').join('');
 
@@ -317,19 +310,6 @@ function caseDialog(n) {
       <details><summary class="muted">${L('No hay que notificar', 'It does not have to be notified')}</summary><div class="field" style="margin-top:8px"><label for="reason">${L('Motivo (queda documentado, art. 33.5)', 'Reason (it is documented, Art. 33(5))')}</label><textarea id="reason"></textarea></div><button class="btn ghost sm" data-cact="dismiss" data-n="${n}">${L('Cerrar sin notificar', 'Close without notifying')}</button></details>` : ''}
     ${c.status === 'dismissed' && S.user.role !== 'viewer' ? `<details id="reopen" style="margin-top:12px"><summary class="muted">${L('¿Fue un error? Reabrir el caso', 'Was it a mistake? Reopen the case')}</summary><p class="cap">${L(`Las 72 h no se han parado: cuentan desde la misma hora de conocimiento y terminan el ${date(c.deadline)}. El borrador debe aprobarse otra vez.`, `The 72 h never stopped: they count from the same time of awareness and end on ${date(c.deadline)}. The draft must be approved again.`)}</p><div class="field"><label for="reason">${L('Motivo (queda en el historial)', 'Reason (it stays in the history)')}</label><textarea id="reason" maxlength="4000"></textarea></div><button class="btn ghost sm" data-cact="reopen" data-n="${n}">${L('Reabrir', 'Reopen')}</button></details>` : ''}`);
 }
-function agentDialog() {
-  dialog(L('Añadir agente', 'Add agent'), `<form id="agentForm"><div class="field"><label for="aName">${L('Nombre del servidor', 'Server name')}</label><input id="aName" required maxlength="60" placeholder="lab-01"></div>
-    <div class="field"><label for="aPlat">${L('Plataforma', 'Platform')}</label><input id="aPlat" required maxlength="60" placeholder="Ximeron Lab"></div>
-    <div class="field"><label for="aKind">${L('Qué vigila', 'What it watches')}</label><select id="aKind"><option value="lab">Ximeron Lab + SSH</option><option value="asterisk">Asterisk + SSH</option><option value="ssh">SSH</option></select></div><button class="btn">${L('Crear', 'Create')}</button></form>`);
-}
-function agentConfig(name, kind, token) {
-  const ssh = {journal: 'ssh.service', parser: 'ssh', service: 'ssh'};
-  return JSON.stringify({url: location.origin, token, name, every_seconds: 15,
-    logs: [...(kind === 'lab' ? [{journal: 'ximeron-lab.service', parser: 'lab', service: 'lab'}] : kind === 'asterisk' ? [{file: '/var/log/asterisk/messages.log', parser: 'asterisk', service: 'asterisk'}] : []), ssh],
-    services: kind === 'lab' ? [{name: 'lab', url: 'http://127.0.0.1:8080/healthz'}, {name: 'nginx', unit: 'nginx'}] : kind === 'asterisk' ? [{name: 'asterisk', unit: 'asterisk'}] : [],
-    disks: ['/'], location: null, destinations: []}, null, 2);
-}
-
 // --- account
 const recoveryHtml = codes => `<div class="note amber">${L('<b>Guarda estos códigos ahora</b>, fuera de este equipo. No se vuelven a mostrar. Cada uno sirve una vez si pierdes la app.', '<b>Keep these codes now</b>, away from this computer. They are not shown again. Each works once if you lose the app.')}</div><pre class="code" id="recovery" style="margin:12px 0">${codes.join('\n')}</pre>`;
 const qrHtml = r => `<p class="cap">${L('Escanea esta imagen con tu app de autenticación, o escribe la clave.', 'Scan this picture with your authenticator app, or type the key.')}</p><div style="text-align:center"><img src="${r.picture}" alt="QR" width="190" height="190" style="border-radius:8px"></div><pre class="code" id="secret" style="margin:10px 0">${esc(r.secret)}</pre>`;
@@ -399,18 +379,14 @@ document.addEventListener('click', e => {
     if (dirty && a !== 'dismiss') return toast(L('Guarda primero los cambios', 'Save your changes first'));
     if (a === 'pdf') return casePdf(c);
     api('incidents/' + n, {action: a, reason: $('#reason')?.value}).then(async () => { await refresh(true); caseDialog(n); toast(L('Hecho', 'Done')); }).catch(fail);
-  } else if (b = q('[data-revoke]')) {
-    const a = S.agents.find(x => x.id === +b.dataset.revoke);
-    dialog(L('Quitar agente', 'Remove agent'), `<p>${L('La clave de', 'The key of')} <b>${esc(a.name)}</b> ${L('dejará de valer ahora. Sus tickets y casos se conservan.', 'stops working now. Its tickets and cases are kept.')}</p><button class="btn sm" data-revokeyes="${a.id}">${L('Quitar', 'Remove')}</button>`);
-  } else if (b = q('[data-revokeyes]')) { dlg.close(); after(api(`agents/${b.dataset.revokeyes}/revoke`, {}), L('Agente quitado', 'Agent removed')); }
+  }
   else if (b = q('[data-acct]')) acctDialog(b.dataset.acct);
   else if (b = q('[data-device]')) api(`devices/${b.dataset.device}/remove`, {}).then(loadDevices).catch(fail);
   else if (b = q('[data-step]')) stepAction(b.dataset.step);
   else if (b = q('[data-act]')) ({
-    add: () => { const o = menu.classList.toggle('open'); b.setAttribute('aria-expanded', o); }, close: () => dlg.close(), newagent: agentDialog,
+    add: () => { const o = menu.classList.toggle('open'); b.setAttribute('aria-expanded', o); }, close: () => dlg.close(),
     mode: () => { grid.float(!grid.getFloat()); save(); renderPanel(true); },
     pdf: () => pdf('ontagio-panel.pdf', L('Ontagio · resumen del panel', 'Ontagio · board summary'), $$('.grid-stack-item').filter(i => i.dataset.w !== 'map').map(i => [L(...WIDGETS[i.dataset.w].title), rowsOf($('.wbody', i)).map(r => r.filter(Boolean).join(': ')).join('\n')])),
-    savecfg: () => download('agent.json', $('#cfg').textContent, 'application/json'),
   })[b.dataset.act]?.();
 });
 document.addEventListener('submit', e => {
@@ -422,9 +398,6 @@ document.addEventListener('submit', e => {
   if (f.id === 'acctForm') acctSend(f).catch(fail);
   if (f.id === 'settings') after(api('settings', {org: $('#fOrg').value, dpo: $('#fDpo').value}), L('Guardado', 'Saved'));
   if (f.id === 'caseForm') { const n = +f.dataset.n, c = S.incidents.find(x => x.number === n); api('incidents/' + n, {action: 'save', fields: Object.fromEntries(Object.keys(c.fields).map(k => [k, $('#f_' + k).value]))}).then(async () => { await refresh(true); caseDialog(n); toast(L('Guardado', 'Saved')); }).catch(fail); }
-  if (f.id === 'agentForm') { const name = $('#aName').value.trim(), kind = $('#aKind').value; api('agents', {name, platform: $('#aPlat').value}).then(async r => { await refresh(true);
-    dialog(L('Agente creado', 'Agent created'), `<div class="note amber">${L('Guarda este archivo ahora: la clave no se vuelve a mostrar.', 'Save this file now: the key is not shown again.')}</div><pre class="code" id="cfg" style="margin:12px 0">${esc(agentConfig(name, kind, r.token))}</pre>
-      <div class="row"><button class="btn sm" data-act="savecfg">⤓ agent.json</button><a class="btn ghost sm" style="text-decoration:none" href="/agent/ontagio_agent.py">⤓ ontagio_agent.py</a></div><p class="cap" style="margin-top:12px">${L('En tu servidor', 'On your server')}: <span class="mono">chmod 600 agent.json; python3 ontagio_agent.py agent.json</span></p>`); }).catch(fail); }
 });
 document.addEventListener('keydown', e => { if (e.key === 'Escape') $('.widget.max')?.classList.remove('max'); });
 
@@ -435,7 +408,7 @@ function render(full) {
   $('#footOrg').textContent = S.org.name; $('#ava').textContent = S.org.name.slice(0, 1).toUpperCase(); $('#footPlan').textContent = S.user.email; $('#demo').hidden = !S.demo;
   const st = $('#status'), silent = S.agents.filter(a => a.status === 'silent').length, l3 = S.tickets.filter(t => t.stage === 'L3').length, bad = silent || l3;
   st.className = 'pill2 ' + (!S.agents.length ? '' : bad ? 'badge-warn' : 'badge-ok');
-  st.textContent = '● ' + (!S.agents.length ? L('Sin agentes', 'No agents') : l3 ? L(`${l3} para revisar`, `${l3} to review`) : silent ? L(`${silent} sin señal`, `${silent} silent`) : L('Operativo', 'Operational'));
+  st.textContent = '● ' + (!S.agents.length ? L('Sin servicios', 'No services') : l3 ? L(`${l3} para revisar`, `${l3} to review`) : silent ? L(`${silent} sin señal`, `${silent} silent`) : L('Operativo', 'Operational'));
   if (sec === 'panel') return renderPanel(full);
   scene?.run(false);
   const c = $('#content');

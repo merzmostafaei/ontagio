@@ -10,3 +10,11 @@ web/dev/shots/
 .venv
 node_modules
 *.dump
+.env
+.env.*
+*.key
+*.pem
+*.age
+*.gpg
+*.log
+wg*.conf

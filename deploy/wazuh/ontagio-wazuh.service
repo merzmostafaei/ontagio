@@ -1,19 +1,20 @@
-# The Ontagio agent, ON THE CLIENT'S SERVER. How to install, check, update and remove it: README.md in this folder.
+# OPTIONAL: the Ontagio intake for Wazuh, ON THE CLIENT'S SERVER. How to install, check, update and remove it: README.md in this folder.
 [Unit]
-Description=Ontagio agent (only reads)
+Description=Ontagio intake for Wazuh (only reads)
 After=network-online.target
 Wants=network-online.target
 
 [Service]
 Type=exec
-User=ontagio-agent
-Group=ontagio-agent
-# Which logs it may read is decided by the groups of the user ontagio-agent, not here.
+User=ontagio-wazuh
+Group=ontagio-wazuh
+# Which alerts it may read is decided by the groups of the user ontagio-wazuh, or by SupplementaryGroups= in a file
+# of your own (Wazuh in Docker), not here.
 # The settings with the key, and beside them the queue of events that are not sent yet. Only this user can read them.
-StateDirectory=ontagio-agent
+StateDirectory=ontagio-wazuh
 StateDirectoryMode=0700
-WorkingDirectory=/var/lib/ontagio-agent
-ExecStart=/usr/bin/python3 -B /opt/ontagio-agent/ontagio_agent.py /var/lib/ontagio-agent/agent.json
+WorkingDirectory=/var/lib/ontagio-wazuh
+ExecStart=/usr/bin/python3 -B /opt/ontagio-wazuh/ontagio_wazuh.py /var/lib/ontagio-wazuh/wazuh.json
 Restart=always
 RestartSec=30
 MemoryMax=300M
@@ -34,8 +35,8 @@ ProtectKernelLogs=yes
 ProtectKernelModules=yes
 ProtectKernelTunables=yes
 ProtectProc=invisible
-# AF_UNIX: systemctl is-active. AF_NETLINK: ss, the list of open ports.
-RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK
+# AF_UNIX: name look-ups through systemd-resolved.
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
 RestrictNamespaces=yes
 RestrictRealtime=yes
 RestrictSUIDSGID=yes

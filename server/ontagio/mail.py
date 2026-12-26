@@ -117,12 +117,18 @@ class MemoryMailer:
         pass
 
 
+LOCAL = ("127.0.0.1", "::1")
+
+
 class SmtpMailer:
-    """A real mail account, always over TLS with the certificate and the name checked. There is no way back to clear text."""
+    """A real mail account, always over TLS with the certificate and the name checked. There is no way back to clear text.
+    The one exception is security "local": a mailbox for tests on this same computer, reached at 127.0.0.1 and nowhere else."""
     real = True
 
     def __init__(self, cfg, context=None):
         self.cfg, self.context = cfg, context or ssl.create_default_context()
+        self.local = cfg["security"] == "local"
+        assert not self.local or cfg["host"] in LOCAL
         self.context.minimum_version = ssl.TLSVersion.TLSv1_2
         self.closing, self.turn, self.going = threading.Event(), threading.Semaphore(4), set()
 
@@ -135,6 +141,10 @@ class SmtpMailer:
             raise Failed("address", final=True) from None
         kind = {"timeout": TIMEOUT, "local_hostname": domain(c["from"])}        # without it smtplib tells the name of this machine
         try:
+            if self.local:
+                s = smtplib.SMTP(c["host"], c["port"], **kind)
+                s.send_message(message, parseaddr(c["from"])[1], [to])
+                return
             if c["security"] == "tls":
                 s = smtplib.SMTP_SSL(c["host"], c["port"], context=self.context, **kind)
             else:
@@ -217,15 +227,20 @@ def check(c):
         if c["user"] or c["password"] or c["from"]:
             bad("host is missing")
         return False
-    if not re.fullmatch(r"[A-Za-z0-9]([A-Za-z0-9.-]{0,250}[A-Za-z0-9])?", c["host"]):
+    if c["security"] == "local":
+        if c["host"] not in LOCAL:
+            bad('security "local" is only for a mailbox on this computer: host must be 127.0.0.1')
+        if c["user"] or c["password"]:
+            bad('security "local" has no user and no password')
+    elif not re.fullmatch(r"[A-Za-z0-9]([A-Za-z0-9.-]{0,250}[A-Za-z0-9])?", c["host"]):
         bad("host must be a plain name, for example smtp.provider.eu")
     if isinstance(c["port"], bool) or not isinstance(c["port"], int) or not 0 < c["port"] < 65536:
         bad("port must be a number from 1 to 65535")
-    if c["security"] not in ("starttls", "tls"):
+    if c["security"] not in ("starttls", "tls", "local"):
         bad('security must be "starttls" (usual on port 587) or "tls" (usual on port 465). Without TLS nothing is sent.')
     if c["port"] == 465 and c["security"] != "tls" or c["port"] == 587 and c["security"] != "starttls":
         bad('port 587 goes with "starttls", port 465 with "tls"')
-    if not c["user"] or not c["password"]:
+    if c["security"] != "local" and (not c["user"] or not c["password"]):
         bad("user or password is missing (the password may also come from ONTAGIO_MAIL_PASSWORD)")
     if not (c["user"] + c["password"]).isascii() or re.search(r"[\x00-\x1f\x7f]", c["user"] + c["password"]):
         bad("user and password may only have plain letters, numbers and signs")

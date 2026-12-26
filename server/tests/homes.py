@@ -1,5 +1,7 @@
 """One installation of Ontagio for a test: a data folder, a settings file and a PostgreSQL cluster of its own."""
 import os
+import re
+import secrets
 import shutil
 import socket
 import subprocess
@@ -18,6 +20,18 @@ def free_port():
     with socket.socket() as s:
         s.bind(("127.0.0.1", 0))
         return s.getsockname()[1]
+
+
+async def new_service(c, name="host", logs=({"from": "ssh"},), **more):
+    """Adds a service and lets its machine sign in, as the installer does. {"id", "token": its own key, "command"}, or the error."""
+    r = await c.post("/api/services", json={"name": name, "system": "linux", "logs": list(logs), **more}, headers={"X-Ontagio": "1"})
+    out = await r.json()
+    if r.status != 200:
+        return out
+    key = "ont_" + secrets.token_urlsafe(32)
+    r = await c.post("/enroll", json={"token": re.search(r"--token (\S+)", out["command"]).group(1), "key": key, "version": "test", "system": "linux"})
+    assert r.status == 200, await r.text()
+    return out | {"token": key}
 
 
 class Home:

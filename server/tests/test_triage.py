@@ -16,6 +16,7 @@ from ontagio.__main__ import add_user
 from ontagio.app import make_app, tick
 from ontagio.demo import seed
 from ontagio.web_tools import Ctx
+from homes import new_service
 
 KEY = "invented-key-for-the-tests"
 KEEP = {"recommendation": "keep", "confidence": "high", "reason": "common_fault"}
@@ -89,7 +90,7 @@ async def switch(c, enabled=True):
     return (await c.post("/api/triage", json={"enabled": enabled}, headers=H)).status
 
 
-async def fault(c, token, start=0, n=5, service="lab"):
+async def fault(c, token, start=0, n=5, service="app"):
     """Repeated service errors: an L1 ticket."""
     r = await send(c, token, [ev(start + i, "service.error", ago=60, ip="", service=service) for i in range(n)])
     assert (await r.json())["stored"] == n
@@ -162,7 +163,7 @@ async def test_only_listed_facts_leave(make, api, root):
     ctx, client = await make()
     c = await client()
     await c.post("/api/settings", json={"org": HOSTILE, "dpo": HOSTILE}, headers=H)
-    token = (await (await c.post("/api/agents", json={"name": HOSTILE[:60], "platform": HOSTILE[:60]}, headers=H)).json())["token"]
+    token = (await new_service(c, HOSTILE[:60]))["token"]
     snapshot = {"host": HOSTILE, "os": HOSTILE, "services": [{"name": HOSTILE, "up": True}], "ports": [{"port": 4444, "process": HOSTILE}], "disks": [{"mount": "/SECRET-9", "percent": 99}]}
     n = 0
     for kind, ip in (("service.error", ""), ("service.error", "203.0.113.9"), ("disk.high", "")):

@@ -1,12 +1,15 @@
 #!/usr/bin/env python3
 """Ontagio intake for Wazuh 4.x: reads the manager's alerts.json and sends only recognised facts. Python 3.9+, no packages.
-Keep it next to ontagio_agent.py.
+It uses the Ontagio agent (folder agent/ of this repository, or ontagio_agent.py beside it).
 
     python3 ontagio_wazuh.py wazuh.json            run
     python3 ontagio_wazuh.py wazuh.json --show     print what the last alerts would send, and send nothing
 
 What is sent: kind of event, time, service, remote address, port, and the Wazuh agent's name if "send_agent_names" is true.
 Log text, user names and commands never leave. Alerts without a translation are only counted, on this machine.
+
+"central": true in the settings: this Wazuh belongs to Ontagio itself and runs on the same computer. Then only changed system files,
+possible malicious programs and a Wazuh agent that stopped are handed over, each with the tunnel address of its machine, and Ontagio finds the service.
 
 Another product: write a function like translate() and give it to main().
 """
@@ -20,7 +23,8 @@ import re
 import sys
 import time
 
-import ontagio_agent as oa
+sys.path.insert(1, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "agent"))
+import ontagio_agent as oa  # noqa: E402
 
 ALERTS = "/var/ossec/logs/alerts/alerts.json"
 COUNT_EVERY = 3600
@@ -50,6 +54,10 @@ PROGRAMS = {"nginx": "nginx", "apache": "apache", "web": "web", "mysql_log": "my
             "postfix": "postfix", "dovecot": "dovecot", "named": "dns", "asterisk": "asterisk", "vsftpd": "ftp",
             "proftpd": "ftp", "wordpress": "wordpress", "nextcloud": "nextcloud", "windows": "windows"}
 WITH_ADDRESS = {"ssh.accepted", "ssh.failed", "sip.failed", "signin.refused"}
+# Only for "central". Rule numbers of syscheck (550 changed, 553 deleted, 554 new; 594-598 the Windows registry) and rootcheck (510).
+MACHINE = (("file.changed", {"550", "553", "554", "594", "597", "598"}), ("malware.suspected", {"510"}),
+           ("service.down", {"504", "506"}), ("service.up", {"501", "503"}))           # the Wazuh agent of that machine
+SYSTEM_PLACES = re.compile(r"(?:/(?:etc|usr|bin|sbin|boot|Library)/|[A-Za-z]:\\(?:windows|programdata)\\|HKEY_)", re.I)      # no names of people in there
 LISTENING = re.compile(r"^(tcp|udp)6? (\S+):(\d{1,5}) ", re.M)
 
 
@@ -120,6 +128,17 @@ def translate(alert):
             "host": part(alert, "agent", "name"), "data": data}
 
 
+def of_machine(alert):
+    """For "central": {kind, service, ts, src_ip, machine, data}, or None."""
+    number, machine = part(alert, "rule", "id"), address(part(alert, "agent", "ip"))
+    kind = next((k for k, numbers in MACHINE if number in numbers), None)
+    if not kind or not machine:
+        return None
+    path = part(alert, "syscheck", "path")
+    data = {"reason": path[:80]} if kind == "file.changed" and isinstance(path, str) and SYSTEM_PLACES.match(path) else {}
+    return {"kind": kind, "service": "wazuh-agent" if kind.startswith("service.") else "files", "ts": when(alert.get("timestamp")), "src_ip": "", "machine": machine, "data": data}
+
+
 def label(alert):
     """Groups and number of an alert, safe to print."""
     groups = part(alert, "rule", "groups")
@@ -132,6 +151,8 @@ class Intake(oa.Agent):
 
     def __init__(self, config, state_path, translate=translate):
         super().__init__(config, state_path)
+        self.central = config.get("central") is True
+        translate = of_machine if self.central else translate
         self.path_in, self.translate = config.get("alerts_file", ALERTS), translate
         self.skipped, self.counted = collections.Counter(), time.time()
 
@@ -164,7 +185,10 @@ class Intake(oa.Agent):
             if not e or e["kind"] == "service.up" and not host:
                 self.skip(label(alert))
                 continue
+            before = len(self.queue)
             self.add(e["kind"], e["service"] + (f"@{host}" if host else ""), e["src_ip"], e["ts"], "alert:" + line, **e["data"])
+            if self.central and len(self.queue) > before:
+                self.queue[-1]["machine"] = e["machine"]
 
     def host(self, e):
         name = e.get("host")
@@ -179,6 +203,9 @@ class Intake(oa.Agent):
             print(f"not sent: {n} x {what}", file=sys.stderr, flush=True)
         self.skipped.clear()
         self.counted = time.time()
+
+    def send(self, msg):
+        return oa.ask(self.c, "/ingest/wazuh", {"events": msg["events"]}, self.c["key"]) if self.central else super().send(msg)
 
     def message(self):
         self.read_logs()

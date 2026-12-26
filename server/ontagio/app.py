@@ -3,21 +3,19 @@ import asyncio
 import ipaddress
 import json
 import logging
-import secrets
 import time
 from pathlib import Path
 
 from aiohttp import web
 from psycopg.types.json import Jsonb
 
-from . import auth, cases, features, ingest, rules, signin
+from . import auth, cases, features, ingest, rules, services, signin
 from .db import EVERYBODY, ago, audit, one, rows
 from .errors import Refused
 from .web_tools import IP, USER, Ctx, answer, body_of
 
 log = logging.getLogger("ontagio")
 WEB = Path(__file__).resolve().parents[2] / "web"
-AGENT = Path(__file__).resolve().parents[2] / "agent" / "ontagio_agent.py"
 PROXY = web.AppKey("proxy", bool)
 CTX = web.AppKey("ctx", Ctx)
 GATE = web.AppKey("gate", auth.Gate)
@@ -99,7 +97,6 @@ async def respond(request, handler):
 def make_app(ctx, *, secure_cookie=False, retention_days=30, background=True):
     app = web.Application(middlewares=[guard], client_max_size=ingest.MAX_BODY)
     app[CTX], app[PROXY], app[GATE] = ctx, secure_cookie, auth.Gate()
-    agents = auth.Gate()
     db, door, demo = ctx.db, ctx.door, ctx.demo
     routes = web.RouteTableDef()
 
@@ -178,30 +175,12 @@ def make_app(ctx, *, secure_cookie=False, retention_days=30, background=True):
         async with db.acting(u) as con:
             return answer(await cases.incident_action(con, u, int(request.match_info["n"]), b))
 
-    @routes.post("/api/agents")
-    async def add_agent(request):
-        b, u = await body_of(request), request[USER]
-        name, platform = str(b.get("name", "")).strip()[:60], str(b.get("platform", "")).strip()[:60]
-        if not name or not platform:
-            raise cases.Refused("name_needed")
-        token = "ont_" + secrets.token_urlsafe(32)
-        async with db.acting(u) as con:
-            n = (await one(con, "INSERT INTO agents(org_id,name,platform,token) VALUES(%s,%s,%s,%s) RETURNING id",
-                           (u["org_id"], name, platform, auth.token_hash(token))))["id"]
-            await audit(con, u["org_id"], u["id"], "agent.add", f"agent:{n}", name=name)
-        agents.remember(token)
-        return answer({"id": n, "token": token})
-
     @routes.post("/api/agents/{n:[0-9]{1,9}}/revoke")
     async def revoke(request):
-        u, n = request[USER], int(request.match_info["n"])
+        u = request[USER]
         async with db.acting(u) as con:
-            if not (await con.execute("UPDATE agents SET revoked=now() WHERE id=%s AND org_id=%s AND revoked IS NULL", (n, u["org_id"]))).rowcount:
-                raise LookupError
-            await audit(con, u["org_id"], u["id"], "agent.revoke", f"agent:{n}")
-            t = await one(con, "SELECT id,number FROM tickets WHERE org_id=%s AND dedupe=%s AND stage<>'closed' AND verdict=''", (u["org_id"], f"agent_silent:{n}:agent"))
-            if t:               # one that is marked as breach or risk stays open: removing an agent says nothing about that
-                await rules.close(con, u["org_id"], t["id"], t["number"], u["id"], "resolved")
+            await services.remove(con, u, int(request.match_info["n"]))
+        await ctx.services.tell()
         return answer({})
 
     @routes.post("/api/settings")
@@ -223,26 +202,6 @@ def make_app(ctx, *, secure_cookie=False, retention_days=30, background=True):
         async with db.acting(u, EVERYBODY) as con:
             await con.execute("UPDATE users SET layout=%s WHERE org_id=%s AND id=%s", (Jsonb(b.get("layout")), u["org_id"], u["id"]))
         return answer({})
-
-    @routes.post("/ingest")
-    async def take(request):
-        token = request.headers.get("Authorization", "").removeprefix("Bearer ")
-
-        async def find():
-            async with db.door() as con:
-                return await one(con, "SELECT a.id,a.org_id FROM agents a JOIN orgs o ON o.id=a.org_id WHERE a.token=%s AND a.revoked IS NULL AND o.deactivated_at IS NULL",
-                                 (auth.token_hash(token),))
-        agent = await agents.look(request[IP], token, find)
-        if not agent:
-            return answer({"error": "unknown_agent"}, status=401)
-        db.say_if_full()
-        async with db.bodies.take(agent["org_id"]), db.all_bodies.take(None):
-            try:
-                async with asyncio.timeout(ingest.BODY_SECONDS):
-                    raw = await request.read()
-            except TimeoutError:
-                raise Refused("busy", 503) from None
-            return answer(await ingest.take(db, agent, raw))
 
     @routes.get("/healthz")
     async def health(request):
@@ -266,10 +225,6 @@ def make_app(ctx, *, secure_cookie=False, retention_days=30, background=True):
         async def demo_mail_list(request):
             return answer(ctx.mailer.box[::-1])
 
-    @routes.get("/agent/ontagio_agent.py")
-    async def agent_file(request):
-        return web.FileResponse(AGENT, headers={"Content-Disposition": "attachment"})
-
     app.add_routes(routes)
     features.setup(app, ctx)
     app.router.add_static("/static", WEB)
@@ -288,6 +243,17 @@ def make_app(ctx, *, secure_cookie=False, retention_days=30, background=True):
         await asyncio.gather(task, return_exceptions=True)
     if background:
         app.cleanup_ctx.append(ticker)
+    return app
+
+
+def make_entrance(ctx):
+    """For the address inside the tunnel: agents may sign in, send, and load their program. The console is not here."""
+    @web.middleware
+    async def guard_inside(request, handler):
+        request[IP] = request.remote or ""
+        return await respond(request, handler)
+    app = web.Application(middlewares=[guard_inside], client_max_size=ingest.MAX_BODY)
+    services.entrance(app, ctx, inside=True)
     return app
 
 

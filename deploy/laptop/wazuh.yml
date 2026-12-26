@@ -1,0 +1,40 @@
+# The Wazuh manager on the laptop. Reachable only at the address inside the tunnel. Files checked, never started here: see docs/todo.md.
+name: ontagio-manager
+services:
+  manager:
+    image: wazuh/wazuh-manager:4.14.12
+    hostname: wazuh.manager
+    restart: "no"               # ontagio-manager.service starts it again, after the tunnel
+    mem_limit: 3g
+    ulimits:
+      nofile: {soft: 655360, hard: 655360}
+    ports:
+      - "10.77.0.1:1514:1514"
+      - "10.77.0.1:1515:1515"
+    environment:
+      API_USERNAME: ${WAZUH_API_USER:?}
+      API_PASSWORD: ${WAZUH_API_PASSWORD:?}
+    volumes:
+      - /var/lib/ontagio-manager/logs:/var/ossec/logs
+      - /etc/ontagio-server/wazuh-manager.conf:/wazuh-config-mount/etc/ossec.conf:ro
+      - api:/var/ossec/api/configuration
+      - etc:/var/ossec/etc
+      - queue:/var/ossec/queue
+      - multigroups:/var/ossec/var/multigroups
+      - integrations:/var/ossec/integrations
+      - active_response:/var/ossec/active-response/bin
+      - agentless:/var/ossec/agentless
+      - wodles:/var/ossec/wodles
+      - filebeat_etc:/etc/filebeat
+      - filebeat_var:/var/lib/filebeat
+volumes:
+  api:
+  etc:
+  queue:
+  multigroups:
+  integrations:
+  active_response:
+  agentless:
+  wodles:
+  filebeat_etc:
+  filebeat_var:

@@ -25,7 +25,7 @@ REPO = Path(__file__).resolve().parents[2]
 SERVER = REPO / "deploy" / "server"
 SCRIPTS = sorted(SERVER.glob("*.sh"))
 UNITS = sorted((SERVER / "systemd").iterdir())
-AGENT_UNITS = sorted((REPO / "deploy" / "agent").glob("*.service"))
+AGENT_UNITS = sorted((REPO / "deploy" / "wazuh").glob("*.service"))
 
 # $T is the temporary "/". The invented database is a file with the names of the migrations it has had.
 STUBS = {
@@ -99,7 +99,7 @@ class Machine:
 
     def archive(self, version, migrations=("0001_first.sql",), broken=False, extra=None):
         src = self.root / "in" / version
-        for name in ("server/ontagio/__main__.py", "server/requirements.txt", "web/index.html", *(f"server/migrations/{m}" for m in migrations),
+        for name in ("server/ontagio/__main__.py", "server/requirements.txt", "web/index.html", "agent/ontagio_agent.py", *(f"server/migrations/{m}" for m in migrations),
                      *(["server/BROKEN"] if broken else []), *([extra] if extra else [])):
             (src / name).parent.mkdir(parents=True, exist_ok=True)
             (src / name).write_text(version)
@@ -237,7 +237,7 @@ def test_units_with_systemd(tmp_path):
     names = []
     for f in [*UNITS, *AGENT_UNITS]:
         text = re.sub(r"(?m)^(Exec\w+=)\S+", r"\1/bin/true", f.read_text())
-        (tmp_path / f.name).write_text(text.replace("/opt/ontagio/current/server", "/").replace("WorkingDirectory=/var/lib/ontagio-agent", "WorkingDirectory=/").replace("WorkingDirectory=/var/lib/ontagio-wazuh", "WorkingDirectory=/"))
+        (tmp_path / f.name).write_text(text.replace("/opt/ontagio/current/server", "/").replace("WorkingDirectory=/var/lib/ontagio-wazuh", "WorkingDirectory=/"))
         names.append(str(tmp_path / f.name))
     done = subprocess.run(["systemd-analyze", "verify", "--man=no", "--recursive-errors=no", *names], capture_output=True, text=True, timeout=30,
                           env={**os.environ, "SYSTEMD_UNIT_PATH": f"{tmp_path}:"})
@@ -356,7 +356,7 @@ def test_the_proxy_knows_every_entrance():
     assert {"/", "/ingest", "/mcp", "/healthz", "/static"} <= served
     for path in served:
         known = path in passed or f"{path}/*" in passed or any(p.endswith("/*") and path.startswith(p[:-1]) for p in passed)
-        assert known != path.startswith("/demo/"), path
+        assert known != path.startswith(("/demo/", "/ingest/wazuh")), path             # the last is only for a program of the same computer
 
 
 # --- the Python packages
@@ -389,21 +389,21 @@ def test_example_settings():
     assert response.own_networks({"own_addresses": ["192.88.1.7", "2a0e:1:2:3::/64"]}, "https://x.invalid")
 
 
-# --- the agent on a client's server
+# --- the intake for a customer's own Wazuh
 def test_agent_units():
-    assert [f.name for f in AGENT_UNITS] == ["ontagio-agent.service", "ontagio-wazuh.service"]
-    guide = (REPO / "deploy/agent/README.md").read_text()
+    assert [f.name for f in AGENT_UNITS] == ["ontagio-wazuh.service"]
+    guide = (REPO / "deploy/wazuh/README.md").read_text()
     for f in AGENT_UNITS:
         p = configparser.RawConfigParser(strict=False, delimiters=("=",), comment_prefixes=("#",))
         p.optionxform = str
         p.read_string(f.read_text())
         s, user = p["Service"], f.stem
         python, _, script, settings = s["ExecStart"].split()
-        assert python == "/usr/bin/python3" and (REPO / "agent" / Path(script).name).is_file() and script.startswith("/opt/ontagio-agent/")
+        assert python == "/usr/bin/python3" and (REPO / "deploy/wazuh" / Path(script).name).is_file() and script.startswith("/opt/ontagio-wazuh/")
         assert s["User"] == s["Group"] == s["StateDirectory"] == user and Path(settings).parent == Path("/var/lib") / user      # its state goes beside it
         assert settings in guide and (s["StateDirectoryMode"], s["UMask"], s["Restart"]) == ("0700", "0077", "always")
         assert (s["ProtectSystem"], s["NoNewPrivileges"], s["CapabilityBoundingSet"]) == ("strict", "yes", "") and "ReadWritePaths" not in s
-        assert "AF_UNIX" in s["RestrictAddressFamilies"] and ("AF_NETLINK" in s["RestrictAddressFamilies"]) == (user == "ontagio-agent")
+        assert "AF_UNIX" in s["RestrictAddressFamilies"] and "AF_NETLINK" not in s["RestrictAddressFamilies"]
 
 
 # --- never on the wrong machine
@@ -472,7 +472,7 @@ def test_bad_archives(machine):
     assert "outside" in m.run("update.sh", m.root / "in/ontagio-4.tar.gz", ok=False)
     with tarfile.open(m.root / "in/ontagio-5.tar.gz", "w:gz") as t:
         t.add(good, "prefix/server/ontagio/__main__.py")
-    assert "--prefix" in m.run("update.sh", m.root / "in/ontagio-5.tar.gz", ok=False)
+    assert "make-release.sh" in m.run("update.sh", m.root / "in/ontagio-5.tar.gz", ok=False)
     m.run("update.sh", ok=False)
     assert m.calls() == before and m.current() == "1.0" and m.state() == "active"
 

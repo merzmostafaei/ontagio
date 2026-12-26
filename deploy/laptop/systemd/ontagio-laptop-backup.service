@@ -1,0 +1,11 @@
+[Unit]
+Description=Ontagio, daily encrypted backup
+After=ontagio.service
+
+[Service]
+Type=oneshot
+ExecStart=/opt/ontagio/current/deploy/laptop/ontagio-laptop.sh backup-daily
+Nice=10
+IOSchedulingClass=idle
+TimeoutStartSec=2h
+UMask=0077

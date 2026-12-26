@@ -23,6 +23,7 @@ from ontagio import alerts, config, keys, mail, signin
 from ontagio.__main__ import add_user
 from ontagio.app import make_app, tick
 from ontagio.web_tools import Ctx
+from homes import new_service
 from test_server import H, PW, sign_in
 
 TOKEN = "123456:" + "fake-token-for-tests"
@@ -688,7 +689,7 @@ async def test_ingest_does_not_wait_for_a_slow_channel(w):
         assert go_on.wait(30)
         sent.append(a)
     w.box.once = once
-    r = await (await c.post("/api/agents", json={"name": "h", "platform": "x"}, headers=H)).json()
+    r = await new_service(c, "h")
     try:
         for i in range(3):
             events = [{"uid": f"event-{i}-{n:05d}", "kind": k, "service": "ssh", "ts": time.time(), "src_ip": f"203.0.113.{i}"} for n, k in enumerate(["ssh.failed"] * 6 + ["ssh.accepted"])]

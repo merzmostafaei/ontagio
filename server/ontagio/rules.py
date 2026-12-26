@@ -20,6 +20,7 @@ KINDS = {
     "ssh.failed": True, "ssh.accepted": False, "sip.failed": True, "signin.refused": True,
     "session.start": False, "session.end": False, "service.error": False, "service.failed_start": False,
     "service.down": False, "service.up": False, "port.new": True, "disk.high": False,
+    "file.changed": False, "malware.suspected": True, "test.event": False,
 }
 # kind: (rule, how many events from the same address or service in ten minutes, severity)
 THRESHOLD = {
@@ -31,6 +32,8 @@ THRESHOLD = {
     "service.down": ("service_down", 1, "medium"),
     "port.new": ("new_port", 1, "medium"),
     "disk.high": ("disk_high", 1, "low"),
+    "file.changed": ("file_changed", 1, "low"),
+    "malware.suspected": ("malware_suspected", 1, "medium")          # these scans are often wrong: a person must look,
 }
 
 

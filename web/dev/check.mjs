@@ -1,4 +1,4 @@
-// Opens the console in Chrome: demo mode first, then a real server with the real agent and an invented Lab log.
+// Opens the console in Chrome: demo mode first, then a real server with the real agent and an invented log.
 //   node web/dev/check.mjs        pictures go to web/dev/shots/. One part only: check.mjs board/cases/real/staff
 // Five servers share one throw-away PostgreSQL cluster. CHECK_PORT: first of the five ports (18091).
 // Whatever happens, everything that it starts is stopped and its folder removed; after LIMIT seconds it gives up.
@@ -12,7 +12,7 @@ import {chromium} from 'playwright-core';
 
 const root = fileURLToPath(new URL('../..', import.meta.url)), shots = join(root, 'web/dev/shots'), py = join(root, '.venv/bin/python');
 mkdirSync(shots, {recursive: true});
-const tmp = mkdtempSync(join(existsSync('/dev/shm') ? '/dev/shm' : tmpdir(), 'ontagio-check-')), kids = [], browsers = [], LIMIT = 170;
+const tmp = mkdtempSync(join(existsSync('/dev/shm') ? '/dev/shm' : tmpdir(), 'ontagio-check-')), kids = [], browsers = [], LIMIT = 200;
 const BOARD = +(process.env.CHECK_PORT || 18091), REAL = BOARD + 1, CASES = BOARD + 2, STAFF = BOARD + 3, INSIDE = BOARD + 4;
 const own = {ONTAGIO_DATA: join(tmp, 'data'), ONTAGIO_CONFIG: join(tmp, 'settings.local.json'), ONTAGIO_PG_FAST: '1'};
 const ended = k => k.exitCode !== null || k.signalCode !== null;
@@ -42,7 +42,7 @@ async function open(browser, port, size, map = true) {
   const ctx = await browser.newContext({viewport: size, reducedMotion: 'reduce', acceptDownloads: true}), p = await ctx.newPage();
   if (!map) await p.addInitScript(() => { const get = HTMLCanvasElement.prototype.getContext; HTMLCanvasElement.prototype.getContext = function (kind, ...a) { return /webgl/.test(kind) ? null : get.call(this, kind, ...a); }; });
   p.on('pageerror', e => problems.push('page: ' + e.message));
-  p.on('console', m => { if (m.type() === 'error' && !/401/.test(m.text()) && (map || !/WebGL/.test(m.text()))) problems.push(m.text()); });
+  p.on('console', m => { if (m.type() === 'error' && !/status of 40[01] /.test(m.text()) && (map || !/WebGL/.test(m.text()))) problems.push(m.text()); });
   p.on('request', r => { if (!r.url().startsWith(`http://localhost:${port}`) && !/^(blob|data):/.test(r.url())) problems.push('outside request ' + r.url()); });
   await p.goto(`http://localhost:${port}`); return p;
 }
@@ -232,20 +232,34 @@ c.stop_if_idle()`], env);
   start(['-m', 'ontagio', 'serve', '--port', String(REAL)], env);
   await until('the real server starts', async () => (await fetch(`http://localhost:${REAL}/healthz`)).ok, 30000);
   const box = join(tmp, 'data/mail'), p = await open(browser, REAL, wide); await login(p, mail, pass, async () => { await new Promise(r => setTimeout(r, 400)); return readFileSync(join(box, readdirSync(box).sort().at(-1)), 'utf8'); });
-  check('no demo mark, no invented numbers', !(await p.isVisible('#demo')) && (await p.textContent('[data-w=stats]')).includes('sin agentes'));
+  check('no demo mark, no invented numbers', !(await p.isVisible('#demo')) && (await p.textContent('[data-w=stats]')).includes('sin servicios'));
   await p.screenshot({path: join(shots, 'real-empty.png')});
-  await p.click('[data-sec=agentes]'); await p.click('[data-act=newagent]');
-  await p.fill('#aName', 'laptop'); await p.fill('#aPlat', 'Ximeron Lab'); await p.click('#agentForm .btn'); await p.waitForSelector('#cfg');
-  const cfg = JSON.parse(await p.textContent('#cfg')), lab = join(tmp, 'lab.log');
-  writeFileSync(lab, '');
-  Object.assign(cfg, {every_seconds: 5, logs: [{file: lab, parser: 'lab', service: 'lab'}], services: [{name: 'console', url: `http://localhost:${REAL}/healthz`}], location: {label: 'ES', lat: 40.4, lon: -3.7}, destinations: [{label: 'Google', lat: 37.4, lon: -122.1}]});
-  writeFileSync(join(tmp, 'agent.json'), JSON.stringify(cfg));
-  const agent = start([join(root, 'agent/ontagio_agent.py'), join(tmp, 'agent.json')], {}, tmp);
-  await p.click('[data-act=close]');
-  await until('the agent appears as active', async () => (await p.textContent('#content')).includes('● activo'), 15000);
-  let text = '2026-12-24 20:00:00,1 INFO lab.sessions start user=g:SECRET machine=m1\n';
-  for (let i = 0; i < 12; i++) text += `2026-12-24 20:00:0${i % 10},1 INFO lab.http sign-in refused: SECRET\n`;
-  appendFileSync(lab, text);
+  // The guide, as a person goes it. The installer itself is tried in a container (docs/laptop.md); here its last steps are done by hand.
+  const log = join(tmp, 'shop.log'); writeFileSync(log, '');
+  check('an empty account shows the way', (await p.textContent('#dashtools')).includes('Añade tu primer servicio'));
+  const connect = async (name, file, shot) => {
+    await p.click('[data-sec=agentes]'); await p.click('#content [data-svc=new]');
+    await p.fill('#svName', name); await p.click('[data-svc=system][data-id=windows]'); await p.click('[data-svc=system][data-id=linux]'); check(`${name}: the name stays when the system changes`, await p.inputValue('#svName') === name);
+    await p.uncheck('#svSsh'); await p.click('#svcForm button.btn:not([type=button])'); await until('without a log it says so', async () => (await p.textContent('#toast')).includes('al menos un registro'));
+    await p.click('[data-svc=addLog]'); await p.fill('[data-k=name]', 'shop.log'); await p.click('#svcForm button.btn:not([type=button])'); await until('a short path is refused', async () => (await p.textContent('#toast')).includes('completa'));
+    await p.fill('[data-k=name]', file); if (shot) await p.screenshot({path: join(shots, 'service-form.png')});
+    await p.click('#svcForm button.btn:not([type=button])'); await p.waitForSelector('#svcCommand');
+    if (shot) await p.screenshot({path: join(shots, 'service-command.png')});
+    const words = (await p.textContent('#svcCommand')).split(' ontagio ')[1].split(' '), o = Object.fromEntries(words.flatMap((w, i) => w.startsWith('--') ? [[w.slice(2), words[i + 1]]] : []));
+    const conf = join(tmp, name + '.json'); writeFileSync(conf, JSON.stringify({url: `http://localhost:${REAL}`, every_seconds: 5, logs: [{file, parser: 'app', service: name}], services: [{name: 'console', url: `http://localhost:${REAL}/healthz`}], location: {label: 'ES', lat: 40.4, lon: -3.7}, destinations: [{label: 'Google', lat: 37.4, lon: -122.1}]}));
+    const prog = join(root, 'agent/ontagio_agent.py'), one = spawnSync('python3', ['-B', prog, 'enroll', conf], {input: o.token + '\n', encoding: 'utf8'}); check(`${name}: signs in with the one-time token`, one.stdout.includes('Connected as: ' + name), one.stdout + one.stderr);
+    const run = start(['-B', prog, 'run', conf], {}, tmp);
+    await until(`${name}: the page goes on by itself`, async () => await p.locator('[data-step-name=test]').count() === 1, 12000); if (shot) await p.screenshot({path: join(shots, 'service-check.png')});
+    spawnSync('python3', ['-B', prog, 'test', conf]);
+    await until(`${name}: Connected`, async () => (await p.textContent('#svcDone')).includes('Conectado'), 12000); if (shot) await p.screenshot({path: join(shots, 'service-done.png')});
+    await p.click('[data-svc=finish]'); await p.waitForSelector('#svcEvents'); return run;
+  };
+  const agent = await connect('shop', log, true), second = await connect('other', join(tmp, 'other.log'));
+  let text = '{"event": "session_start", "user": "SECRET"}\n';
+  for (let i = 0; i < 12; i++) text += `{"event": "login_failed", "user": "SECRET", "src_ip": "203.0.113.9"}\n`;
+  appendFileSync(log, text);
+  await p.click('[data-sec=agentes]');
+  check('both services in the list', await p.locator('#svcList tbody tr').count() === 2); await p.screenshot({path: join(shots, 'services.png')});
   await p.click('[data-sec=tickets]');
   await until('refused sign-ins become a ticket', async () => (await p.textContent('#content')).includes('Muchos inicios de sesión rechazados'), 15000);
   // The other program on the same database: an operator writes, and the company reads it.
@@ -262,6 +276,13 @@ c.stop_if_idle()`], env);
   const st = await p.evaluate(async () => (await fetch('/api/state')).text());
   check('no private text from the log', !st.includes('SECRET') && JSON.parse(st).agents[0].snapshot.ports.length > 0);
   check('the agent has no complaints', agent.out === '', agent.out);
+  await p.click('[data-sec=agentes]'); await p.click('tr:has-text("shop") [data-svc=open]'); await until('its own events and alerts', async () => (await p.textContent('#svcEvents')).includes('203.0.113.') && (await p.textContent('#svcTickets')).includes('Muchos inicios')); await p.screenshot({path: join(shots, 'service.png'), fullPage: true});
+  await p.click('[data-svc=remove]'); await p.locator('#dlg').screenshot({path: join(shots, 'service-remove.png')}); await p.click('[data-svc=removeYes]');
+  await until('one is removed, the other stays', async () => await p.locator('#svcList tbody tr').count() === 1 && (await p.textContent('#svcList')).includes('other'));
+  await until('the removed one is refused', async () => agent.out.includes('unknown_agent'), 15000);
+  await until('the other still sends', async () => (await p.textContent('#svcList')).includes('● activo') && second.out.replace(/cannot read[^\n]*\n/g, '') === '', 8000);
+  await p.click('[data-sec=tickets]'); check('its past stays', (await p.textContent('#content')).includes('Muchos inicios'));
+  await p.click('#app [data-l=en]'); await p.click('[data-sec=agentes]'); await p.click('#content [data-svc=new]'); check('the guide in English', (await p.textContent('#svcForm')).includes('What do you want to watch?')); await p.setViewportSize({width: 390, height: 800}); await p.waitForTimeout(200); await p.screenshot({path: join(shots, 'service-form-phone.png'), fullPage: true});
 }
 // Staff app: password, then the setup code from the server, then the authenticator app. Gives the recovery codes.
 async function enrol(p, mail, pw, setup, shot) {

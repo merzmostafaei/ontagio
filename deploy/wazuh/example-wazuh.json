@@ -1,6 +1,6 @@
 {
   "url": "https://ontagio.example",
-  "token": "ont_...",
+  "key": "ont_...",
   "name": "wazuh-01",
   "alerts_file": "/var/ossec/logs/alerts/alerts.json",
   "every_seconds": 15,

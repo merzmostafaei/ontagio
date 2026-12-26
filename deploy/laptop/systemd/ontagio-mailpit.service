@@ -1,0 +1,26 @@
+[Unit]
+Description=Ontagio, the mailbox for sign-in e-mails (only on this computer)
+
+[Service]
+Type=exec
+DynamicUser=yes
+StateDirectory=ontagio-mailpit
+ExecStart=/opt/ontagio-mailpit/mailpit --smtp 127.0.0.1:1025 --listen 127.0.0.1:8025 --database /var/lib/ontagio-mailpit/mail.db --max 500 --disable-version-check --smtp-disable-rdns
+Restart=always
+RestartSec=5
+MemoryMax=300M
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+ProtectSystem=strict
+ProtectHome=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK
+# It can talk to this computer only, so no message can ever leave.
+IPAddressDeny=any
+IPAddressAllow=localhost
+
+[Install]
+WantedBy=multi-user.target

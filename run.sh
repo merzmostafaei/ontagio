@@ -7,6 +7,7 @@
 # ./run.sh add-staff | reset-2fa | reset-password | check-log   other local commands
 # ./run.sh deactivate-user | erase-user | deactivate-org   each asks for a typed confirmation
 # ./run.sh backup | restore FILE | import-sqlite FILE | new-key (only if server.key is lost for good)
+# ./run.sh internal-account on|off   the owner's own account: every feature, no payment
 # ./run.sh alert-operator backup_failed   e-mail to the operator in the settings
 # ./run.sh test       automatic tests
 # The database (PostgreSQL, only for Ontagio) starts by itself and stops with the last program that uses it.
@@ -23,7 +24,7 @@ case "${1:-serve}" in
   staff-demo) exec "$PY" -m ontagio serve-staff --demo ;;
   stop|add-user|add-staff|reset-2fa|reset-password|check-log|deactivate-user|erase-user|deactivate-org|backup|new-key) exec "$PY" -m ontagio "$1" ;;
   restore|import-sqlite) exec "$PY" -m ontagio "$1" "$FILE" ${3:+"$3"} ;;
-  alert-operator) exec "$PY" -m ontagio "$1" "${2:-}" ;;
+  alert-operator|internal-account) exec "$PY" -m ontagio "$1" "${2:-}" ;;
   test) shift; exec "$PY" tests/run_all.py "$@" ;;
-  *) sed -n '2,11p' ../run.sh; exit 2 ;;
+  *) sed -n '2,12p' ../run.sh; exit 2 ;;
 esac

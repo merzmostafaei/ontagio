@@ -52,7 +52,7 @@ RAISE = {"raise_l2": ("L2", ["L1"]), "raise_l3": ("L3", ["L1", "L2"])}
 # The only words about a ticket that can leave.
 RULES = tuple(r for r, _, _ in THRESHOLD.values())
 SERVICES = {"ssh": "remote_access", "sshd": "remote_access", "asterisk": "telephony", "sip": "telephony", "nginx": "web", "apache2": "web", "caddy": "web",
-            "postgres": "database", "postgresql": "database", "mysql": "database", "mariadb": "database", "redis": "database", "lab": "application", "api": "application"}
+            "postgres": "database", "postgresql": "database", "mysql": "database", "mariadb": "database", "redis": "database", "app": "application", "api": "application"}
 HOURS = ("night", "morning", "afternoon", "evening")
 
 SYSTEM = """You help a small security team sort tickets of the lowest level (L1). Fixed rules opened each ticket. You get a few facts about one ticket as JSON; a missing fact is unknown.

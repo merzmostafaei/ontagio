@@ -49,6 +49,7 @@ export default ({L, $, esc, api, state, toast, fail, dialog, closeDialog, refres
   return {
     sections: {planes: ['◆', 'Planes', 'Plans', 'Planes previstos', 'Planned plans']},
     pages: {planes: () => { const b = state().billing, on = b.mode === 'test';
+      if (b.mode === 'internal') return `<div class="card" id="internalAccount"><h3>${L('Cuenta interna de Ontagio', 'Internal account of Ontagio')}</h3><p class="cap">${L('Tiene todas las funciones que existen. No se paga nada.', 'It has every feature that exists. Nothing is paid.')}</p>${b.features.map(f => frow(L(...FEATURE[f.id]), f.ready ? L('incluido', 'included') : L('aún no existe', 'does not exist yet'))).join('')}</div>`;
       return `${on ? test() + account(b) : `<div class="note amber" style="margin-bottom:14px">${L('Precios y contenido previstos. Aún no se puede contratar.', 'Planned prices and content. Sign-up is not open yet.')}</div>`}<div class="grid g3">${b.plans.map(p => card(b, p)).join('')}</div>
         ${on ? `<p class="cap" style="margin-top:10px">${esc(b.tax[lang()])}</p>${history(b)}` : ''}`; }},
     onClick: (e, q) => { const p = q('[data-plan]:not(form)'), c = q('[data-bill]'); if (p) ask(p.dataset.plan); if (c) ask(); return !!(p || c); },

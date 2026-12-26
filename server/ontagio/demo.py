@@ -14,7 +14,7 @@ async def seed_staff(db, keys, add_user, password):
     for user in orgs[:2]:
         await seed(db, user)
     async with db.tenant(orgs[1]["org_id"]) as con:
-        await con.execute("UPDATE agents SET last_seen=%s WHERE org_id=%s AND name='lab-demo'", (ago(7200), orgs[1]["org_id"]))
+        await con.execute("UPDATE agents SET last_seen=%s WHERE org_id=%s AND name='web-demo'", (ago(7200), orgs[1]["org_id"]))
     people, codes = {role: await add_user(db, "Ontagio", f"{role}@example.com", role.capitalize(), password, role) for role in signin.STAFF}, []
     async with db.company_door(orgs[0]["org_id"]) as con:
         await assign(con, orgs[0]["org_id"], people["staff"]["id"], people["admin"]["id"])
@@ -30,7 +30,7 @@ async def seed(db, user):
         await con.execute("UPDATE orgs SET plan='aepd' WHERE id=%s", (org_id,))
     es, de, us = ({"label": "ES", "lat": 40.4, "lon": -3.7}, {"label": "DE", "lat": 50.1, "lon": 8.7}, {"label": "US-E", "lat": 38.9, "lon": -77})
     hosts = [
-        ("lab-demo", "Lab (demo)", de, [("lab", True), ("nginx", True), ("ssh", True)], [(443, "nginx", True), (22, "sshd", True), (8080, "python", False)], [us, es]),
+        ("web-demo", "Web (demo)", de, [("app", True), ("nginx", True), ("ssh", True)], [(443, "nginx", True), (22, "sshd", True), (8080, "python", False)], [us, es]),
         ("voz-demo", "Voz (demo)", es, [("asterisk", True), ("api", True), ("postgres", True), ("ssh", True)],
          [(5060, "asterisk", True), (443, "nginx", True), (5432, "postgres", False)], [us, de, {"label": "GB", "lat": 51.5, "lon": -0.1}]),
     ]
@@ -42,12 +42,12 @@ async def seed(db, user):
         return {"uid": f"demo-{n:06d}", "kind": kind, "service": service, "ts": now - ago, "src_ip": ip, "data": data}
     for name, platform, loc, services, ports, dest in hosts:
         async with db.tenant(org_id) as con:
-            aid = (await one(con, "INSERT INTO agents(org_id,name,platform,token) VALUES(%s,%s,%s,%s) RETURNING id",
+            aid = (await one(con, "INSERT INTO agents(org_id,name,platform,token,enrolled_at) VALUES(%s,%s,%s,%s,now()) RETURNING id",
                              (org_id, name, platform, auth.token_hash(f"demo {org_id} {name}"))))["id"]
         events = [ev("session.start", services[0][0], rnd.random() * 86000) for _ in range(90)]
-        if name == "lab-demo":
+        if name == "web-demo":
             events += [ev("ssh.failed", "ssh", 5000 - i * 9, "203.0.113.45") for i in range(34)]
-            events += [ev("service.error", "lab", 9000 - i * 40) for i in range(6)]
+            events += [ev("service.error", "app", 9000 - i * 40) for i in range(6)]
         else:
             events += [ev("sip.failed", "asterisk", 3000 - i * 6, "198.51.100.23") for i in range(60)]
             events += [ev("ssh.failed", "ssh", 1500 - i * 8, "192.0.2.77") for i in range(12)]

@@ -1,5 +1,6 @@
 """python -m ontagio serve [--demo] | serve-staff [--demo] | stop | add-user | add-staff | reset-2fa | reset-password | check-log |
-deactivate-user | erase-user | deactivate-org | backup | restore FILE [--key-lost] | new-key | import-sqlite FILE | alert-operator WORD"""
+deactivate-user | erase-user | deactivate-org | backup | restore FILE [--key-lost] | new-key | import-sqlite FILE | alert-operator WORD |
+internal-account on|off"""
 import argparse
 import asyncio
 import getpass
@@ -10,14 +11,15 @@ import os
 import re
 import secrets
 import signal
+import socket
 import sys
 import time
 from pathlib import Path
 
 from aiohttp import web
 
-from . import alerts, auth, authlog, config, keys as keyfile, mail, people, pg, restore, signin, sqlite_import, staff
-from .app import make_app
+from . import alerts, auth, authlog, billing, config, keys as keyfile, mail, people, pg, restore, signin, sqlite_import, staff
+from .app import make_app, make_entrance
 from .cases import AEPD_SECONDS
 from .db import DB, StaffDB, lock_org, now, one, rows
 from .demo import seed, seed_staff
@@ -26,7 +28,7 @@ from .people import STAFF_ORG
 from .web_tools import Ctx
 
 COMMANDS = ("serve", "serve-staff", "stop", "add-user", "add-staff", "reset-2fa", "reset-password", "check-log",
-            "deactivate-user", "erase-user", "deactivate-org", "backup", "restore", "new-key", "import-sqlite", "alert-operator")
+            "deactivate-user", "erase-user", "deactivate-org", "backup", "restore", "new-key", "import-sqlite", "alert-operator", "internal-account")
 
 
 async def add_user(db, org, email, name, password, role="customer"):
@@ -228,6 +230,28 @@ def new_key(cluster, database, folder, stamp):
     return keyfile.replace(folder / "server.key", stamp)
 
 
+async def tunnel_entrance(ctx):
+    """The second address, for agents only, inside the tunnel. IP_FREEBIND: it may be opened before the tunnel exists and while it is away."""
+    runner = web.AppRunner(make_entrance(ctx), access_log=None)
+    await runner.setup()
+    try:
+        while True:
+            try:
+                s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+                s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+                s.setsockopt(socket.IPPROTO_IP, getattr(socket, "IP_FREEBIND", 15), 1)
+                s.bind((ctx.services.own, ctx.services.cfg["port"]))
+                await web.SockSite(runner, s).start()
+                break
+            except OSError as exc:
+                s.close()
+                logging.getLogger("ontagio").error("the entrance for agents cannot open: %s. Trying again in 30 seconds", exc.strerror)
+                await asyncio.sleep(30)
+        await asyncio.Event().wait()
+    finally:
+        await runner.cleanup()
+
+
 def serve(a, cluster, database, folder):
     if not ipaddress.ip_address(a.host).is_loopback:
         sys.exit("Ontagio only listens on this machine. For the network, put an HTTPS proxy in front (--behind-https).")
@@ -266,7 +290,11 @@ def serve(a, cluster, database, folder):
         else:
             print(f"{here}   " + (f"E-mail goes out through {cfg['mail']['host']}." if mailer.real else
                                  f"No mail account yet: messages are NOT sent, only saved in {folder / 'mail'}"), flush=True)
+        inner = asyncio.create_task(tunnel_entrance(ctx)) if not a.demo and not inside and ctx.services.tunnel else None
         yield
+        if inner:
+            inner.cancel()
+            await asyncio.gather(inner, return_exceptions=True)
         await door.close()
         await asyncio.to_thread(mailer.close)
         await db.close()
@@ -297,7 +325,7 @@ def main():
     folder = Path(os.environ.get("ONTAGIO_DATA", Path(__file__).resolve().parents[1] / "data")).resolve()
     if a.command == "alert-operator":           # before anything that needs the database
         return alerts.tell_operator(str(a.file or ""), folder)
-    if (a.command in ("restore", "import-sqlite")) != bool(a.file) or a.file and not a.file.is_file():
+    if a.command != "internal-account" and ((a.command in ("restore", "import-sqlite")) != bool(a.file) or a.file and not a.file.is_file()):
         sys.exit(f"{a.command}: a file is needed" if a.command in ("restore", "import-sqlite") else "No file is expected here.")
     os.umask(0o077)
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
@@ -324,6 +352,16 @@ def main():
                   "without it the authenticator apps stop working, and together with the backup it opens them.")
         elif a.command == "restore":
             restore.run(cluster, database, a.file, stamp, None if a.key_lost else keyfile.load(folder / "server.key"))
+        elif a.command == "internal-account":
+            if str(a.file) not in ("on", "off"):
+                sys.exit("internal-account on, or internal-account off")
+            cluster.prepare(database)
+            with cluster.connect(database, pg.SUPER) as con:
+                try:
+                    billing.set_internal(con, input("E-mail of the account: ").strip().lower(), str(a.file) == "on")
+                except ValueError as exc:
+                    sys.exit(f"Nothing was changed: {exc}.")
+            print("Done. It is in the activity log of the company.")
         else:
             cluster.prepare(database)
             old = a.command == "import-sqlite"

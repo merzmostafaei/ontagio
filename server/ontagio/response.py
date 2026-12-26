@@ -205,10 +205,10 @@ def preview(action, params, number, agent, own):
                         f"If all is well and you want more than 15 minutes: {_cmd('sudo', 'systemctl', 'stop', table + '.timer')}"]}
     elif params["key"] == "agent":
         what = {"es": f"Se cambiaría la clave con la que el agente de «{server}» envía a Ontagio.", "en": f"The key that the agent of “{server}” uses to send to Ontagio would be changed."}
-        steps = {"es": ["En la página Agentes, añade un agente nuevo para ese servidor y guarda su archivo.", "En el servidor, cambia agent.json por el archivo nuevo y reinicia el agente.",
-                        "Cuando el agente nuevo aparezca como activo, quita el anterior en la página Agentes. Su clave deja de valer en ese momento."],
-                 "en": ["On the Agents page, add a new agent for that server and keep its file.", "On the server, replace agent.json with the new file and restart the agent.",
-                        "When the new agent shows as active, remove the old one on the Agents page. Its key stops working at that moment."]}
+        steps = {"es": ["En la página Servicios, abre ese servicio y pulsa «Conectar otra vez».", "Pega el comando nuevo en el servidor. El agente crea una clave nueva.",
+                        "Cuando Ontagio diga «Conectado», la clave anterior ya no vale. El servicio conserva su historial."],
+                 "en": ["On the Services page, open that service and choose “Connect again”.", "Paste the new command on the server. The agent makes a new key.",
+                        "When Ontagio says “Connected”, the old key no longer works. The service keeps its history."]}
     else:
         what = {"es": f"Se cambiarían las claves con las que el servidor «{server}» se identifica por SSH.", "en": f"The keys that identify the server “{server}” over SSH would be changed."}
         kept = f"/root/ssh-host-keys-{number}"

@@ -56,7 +56,8 @@ TITLES = {
     "ssh_success_after_failures": ("Entrada después de varios fallos", "Sign-in after several failures"),
     "service_errors": ("Errores repetidos", "Repeated errors"), "failed_starts": ("Fallos al arrancar", "Failures to start"),
     "service_down": ("Algo ha dejado de funcionar", "Something stopped working"), "new_port": ("Un puerto nuevo abierto", "A new open port"),
-    "disk_high": ("Falta espacio", "Low on space"), "agent_silent": ("Falta la señal de un servidor", "The signal of a server is missing"),
+    "disk_high": ("Falta espacio", "Low on space"), "file_changed": ("Ha cambiado un archivo del sistema", "A file of the system changed"),
+    "malware_suspected": ("Posible programa malicioso", "Possible malicious program"), "agent_silent": ("Falta la señal de un servidor", "The signal of a server is missing"),
     "second_factor_guessing": ("Alguien prueba códigos de acceso", "Somebody is trying access codes"), "signin_denied": ("Un inicio de sesión no reconocido", "A sign-in that was not recognised"),
 }
 OTHER = ("Aviso de seguridad", "Security alert")

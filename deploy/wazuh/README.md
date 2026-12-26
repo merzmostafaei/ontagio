@@ -1,6 +1,6 @@
 # Wazuh for Ontagio (optional)
 
-Wazuh collects logs from many machines and raises alerts. `agent/ontagio_wazuh.py` reads those alerts and sends the few facts
+Wazuh collects logs from many machines and raises alerts. `ontagio_wazuh.py` in this folder reads those alerts and sends the few facts
 Ontagio understands. For one or two servers the small Ontagio agent is enough and Wazuh is not needed.
 
 **State: these files were checked with `docker compose config` only. They have never been started.** Try them on a test server first.
@@ -33,10 +33,22 @@ Stop: `docker compose down`. This keeps the volumes and `logs/`.
 
 ## Connect the intake
 
-1. In Ontagio, **Agentes**, add an agent for this Wazuh and keep its token.
-2. Install the intake as in `deploy/agent/README.md`, part "With Wazuh": its own user, a unit with a sandbox, the key in a file 0600.
-   In `wazuh.json` set `url`, `token` and `alerts_file` (here: the full path of `logs/alerts/alerts.json`).
-3. `--show` prints what the last alerts would send, and sends nothing. Then start the unit.
+This is for a customer who already has a Wazuh of their own. (The Wazuh of an Ontagio laptop is set up by `deploy/laptop/install.sh`.)
+
+1. In Ontagio, **Servicios**, add a service for the server where Wazuh runs, and run its command there. This makes a key: `key` in
+   `/var/lib/ontagio-agent/ID/agent.json`. Stop that agent (`systemctl disable --now ontagio-agent@ID`): one key, one program.
+2. As root on that server:
+   ```
+   useradd --system --user-group --no-create-home --shell /usr/sbin/nologin ontagio-wazuh
+   install -d /opt/ontagio-wazuh
+   install -m 644 ontagio_wazuh.py /opt/ontagio-agent/current/ontagio_agent.py /opt/ontagio-wazuh/
+   install -d -m 700 -o ontagio-wazuh -g ontagio-wazuh /var/lib/ontagio-wazuh
+   install -m 600 -o ontagio-wazuh -g ontagio-wazuh example-wazuh.json /var/lib/ontagio-wazuh/wazuh.json
+   install -m 644 ontagio-wazuh.service /etc/systemd/system/ && systemctl daemon-reload
+   ```
+   In `/var/lib/ontagio-wazuh/wazuh.json` set `url`, `key`, `bind` (if there is a tunnel) and `alerts_file` (here: the full path of
+   `logs/alerts/alerts.json`, which the user `ontagio-wazuh` must be allowed to read).
+3. `--show` prints what the last alerts would send, and sends nothing. Then `systemctl enable --now ontagio-wazuh`.
 
 `"send_agent_names": false` (the default) sends no machine names. All machines then look like one in Ontagio, and a "service is
 down" ticket is closed by a person, not by the "service is back" event. With `true` the service is shown as `ssh@web-01`.

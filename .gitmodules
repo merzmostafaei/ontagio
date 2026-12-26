@@ -1,0 +1,3 @@
+[submodule "agent"]
+	path = agent
+	url = ../ontagio-agent.git

@@ -46,10 +46,37 @@ CHECKOUTS_PER_HOUR = 20                     # per company
 MESSAGES = 200                              # per checkout, on the pretend page: each one reads all the others
 
 
-def includes(plan, feature):
-    """Does this plan have this feature? The only place that knows. Today nothing is locked with it, on purpose (decision 11.6)."""
+def includes(plan, feature, internal=False):
+    """Does this plan have this feature? The only place that knows. Today nothing is locked with it, on purpose (decision 11.6).
+    internal: the owner's own account has everything that exists."""
     first, exists = FEATURES[feature]
-    return exists and plan in LEVEL and LEVEL.index(plan) >= LEVEL.index(first)
+    return exists and (internal or plan in LEVEL and LEVEL.index(plan) >= LEVEL.index(first))
+
+
+async def is_internal(con, org):
+    """Is this the company of the owner's own account? Only a local command writes that table (0015_internal_account.sql)."""
+    return bool(await one(con, "SELECT 1 FROM internal_account WHERE org_id=%s AND ended_at IS NULL", (org,)))
+
+
+def set_internal(con, email, on):
+    """For the local command, as the superuser of our cluster: the web app has no right to do this. con: a psycopg connection."""
+    with con.transaction():
+        con.execute("LOCK TABLE internal_account IN EXCLUSIVE MODE")
+        u = con.execute("SELECT id,org_id,role FROM users WHERE email=%s AND deactivated_at IS NULL", (email,)).fetchone()
+        now_ = con.execute("SELECT id,org_id,user_id FROM internal_account WHERE ended_at IS NULL").fetchone()
+        if not u or u[2] != "customer":
+            raise ValueError("there is no active customer account with this e-mail")
+        if on and con.execute("SELECT 1 FROM billing_accounts WHERE org_id=%s AND state IN ('active','past_due')", (u[1],)).fetchone():
+            raise ValueError("this company has a subscription. Cancel it first")
+        if on and now_:
+            raise ValueError("it is this account already" if now_[2] == u[0] else "another account is the internal one. Switch that off first")
+        if not on and (not now_ or now_[2] != u[0]):
+            raise ValueError("this is not the internal account")
+        if on:
+            con.execute("INSERT INTO internal_account(org_id,user_id) VALUES(%s,%s)", (u[1], u[0]))
+        else:
+            con.execute("UPDATE internal_account SET ended_at=now() WHERE id=%s", (now_[0],))
+        con.execute("INSERT INTO audit(org_id,actor,action,target) VALUES(%s,'local',%s,%s)", (u[1], "billing.internal_on" if on else "billing.internal_off", f"user:{u[0]}"))
 
 
 def check(cfg, demo=False):
@@ -292,6 +319,8 @@ class Billing:
         price = {"plan": plan, "amount": self.prices[plan], "currency": self.cfg["currency"]}       # never from the browser
         async with self.door.work() as con:
             a = await self.person(con, u, pw)
+            if await is_internal(con, org):
+                raise Refused("internal_account")
             if a and a["state"] in ("active", "past_due"):
                 raise Refused("already_paying")
             if a and a["state"] == "waiting" and not a["messages"] and a["expires"] > now() and price == {k: a[k] for k in price}:
@@ -374,6 +403,8 @@ class Billing:
 
 async def state(ctx, con, user):
     b, org, may = ctx.billing, user["org_id"], user["role"] in MAY
+    if await is_internal(con, org):             # no prices and no payment, whatever the mode is
+        return {"mode": "internal", "features": [{"id": f, "ready": includes(user["plan"], f, internal=True)} for f in FEATURES]}
     out = {"mode": b.mode, "currency": b.cfg["currency"], "tax": b.cfg["tax"],
            "plans": [{"id": p, "cents": cents, "features": [{"id": f, "ready": ready} for f, (first, ready) in FEATURES.items() if first == p]} for p, cents in b.prices.items()]}
     if b.mode == "off":
