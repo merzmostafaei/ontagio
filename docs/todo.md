@@ -15,6 +15,7 @@ Most important first. "Untested" means: written, but never run in the real thing
 9. **E-mails stay on the laptop** (Mailpit). A real mail account is needed to reach a person who is not at the laptop.
 10. **Payments are a simulation.** No provider is connected.
 11. **Legal texts** (privacy notice, contract as a processor, the AEPD form) need a lawyer.
+    **Launch checklist, before the first real customer:** approving an agent of the catalog must need a second person (phase 2); DORA deadlines checked by a lawyer.
 
 ## Limits to know
 

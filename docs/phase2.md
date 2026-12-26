@@ -1,6 +1,6 @@
 # Phase 2: who does each SOC job
 
-**State: a plan. No code before the owner approves it.** Phase 1 (laptop kit, agent, "Connect a service", checklist and alerts) is separate and finished first.
+**State: approved by the owner on 2026-12-26, with the answers below. Being built on the branch `phase2`; how, and what is done: [phase2-build.md](phase2-build.md).** Phase 1 (laptop kit, agent, "Connect a service", checklist and alerts) is separate and finished first.
 Goal: for L1, L2 and L3 the user chooses a person or an AI agent. Everything works with no AI at all.
 
 Words: an **alert** is a row of `tickets`. "Case" in the order means this; "case" in the program (`incidents`) is a data breach case. The pages keep "ticket" and "AEPD case".
@@ -69,16 +69,26 @@ Branch `phase2`. Each step ends with its tests, the whole suite and the secrets 
 | A bad agent in the catalog | settings only, tools per level, fixed commit, review, disable at once. No guarantee, and the page says so |
 | server.key lost | saved keys cannot be opened: the user types them again |
 
-## Open questions
+## Decisions of the owner (2026-12-26)
 
-1. Alerts marked as harmless by L1: may low ones close by themselves after a person has allowed it, or always one click? Proposal: always one click.
-2. New role "analyst" (works on alerts, no settings, no payments) for teammates? Proposal: yes.
-3. Which providers first? Proposal: Anthropic and every OpenAI-compatible URL.
-4. Are agents part of every plan? Proposal: yes with an own key; Ontagio pays for no AI.
-5. May the owner approve an agent that the owner submitted, while there is one person? Proposal: on the laptop yes, recorded as "approved by its creator".
-6. Languages of answers: the user's language at that moment? Proposal: yes.
-7. How long are runs with the exact text kept? Proposal: 90 days, the result without the text for as long as the alert.
-8. Public GitHub repositories only? Proposal: yes.
+The solutions to the conflicts above are accepted.
+
+1. **No alert closes by itself.** The owner confirms with one click. Several suggested false alarms can be selected and confirmed together, never serious alerts.
+2. New role "analyst": works on alerts; no settings, keys or payments.
+3. Anthropic and any OpenAI-compatible address first.
+4. Agents in every plan, with the user's own key.
+5. The owner may approve an own agent for now, and it is recorded. **Before the first real customer, approval must need a second person** (launch checklist in todo.md).
+6. Answers in the user's own language.
+7. The text sent to a model is deleted after **30 days**. Result, reason, agent version, cost and time stay in the audit log, without personal data where possible. Evidence that belongs to a case follows the case's own retention rule.
+8. Public GitHub repositories only.
+
+Also:
+- Phase 1 is tagged `phase-1` in both repositories. The laptop installs that tag and moves to phase 2 only when the owner runs the update.
+- The update makes a backup first. Going back to phase 1 must work without losing data. Both are tested in the container.
+- DORA deadlines are clearly marked "not legally checked" until a lawyer has checked them.
+- No paid AI calls. agents.ontagio is not published.
+- If something in the plan must change while building: stop and ask the owner.
+- At the end, a report in Persian: done, not tested, next steps.
 
 ## Phase 3 (only noted, not built)
 
