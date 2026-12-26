@@ -1,5 +1,5 @@
 // The app of Ontagio's own staff. Its server is server/ontagio/staff.py; the customer's console serves only the folder web/. words.js and the styles come from there.
-import {RULE, KIND, SEV, VERDICT, AGENT, CASE, FIELD} from './words.js';
+import {RULE, KIND, SEV, VERDICT, AGENT, CASE, FIELD, WATCH, loadWatch} from './words.js';
 
 const $ = (s, r = document) => r.querySelector(s), $$ = (s, r = document) => [...r.querySelectorAll(s)];
 // Names of companies, servers and people come from outside: everything goes through esc() before it becomes HTML.
@@ -237,5 +237,5 @@ function showStep() {
   }[step.step]();
   $('#login').innerHTML = `<div class="card">${head()}${body}${step.step === 'recovery' ? '' : `<p style="text-align:center;margin:12px 0 0"><button type="button" class="linkbtn" data-act="restart">${L('Empezar otra vez', 'Start again')}</button></p>`}</div>`;
 }
-async function start() { await refresh(true); $('#login').hidden = true; $('#login').innerHTML = ''; $('#app').hidden = false; poll(); }
+async function start() { if (!WATCH.rules.length) await loadWatch(); await refresh(true); $('#login').hidden = true; $('#login').innerHTML = ''; $('#app').hidden = false; poll(); }
 start().catch(e => { if (e.message !== 'signed_out') { showLogin(); fail(e); } });

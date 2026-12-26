@@ -1,0 +1,540 @@
+{
+ "about": "The checklist of 'what the service has', the event types that a service may send itself, and all rules. Read by server/ontagio/watch.py and by the web pages. Texts: [Spanish, English]. Rules: docs/watch.md",
+ "groups": [
+  {
+   "id": "access",
+   "name": ["Acceso", "Access"],
+   "items": [
+    {
+     "id": "accounts",
+     "name": ["Cuentas de usuario e inicio de sesión", "User accounts and sign-in"],
+     "why": ["La gente entra con contraseña, enlace o una cuenta de otra web.", "People sign in with a password, a link or an account of another site."]
+    },
+    {
+     "id": "admin",
+     "name": ["Panel de administración", "Admin panel"],
+     "why": ["Una zona donde tu equipo lo puede cambiar todo.", "A place where your team can change everything."]
+    },
+    {"id": "api", "name": ["API pública", "Public API"], "why": ["Otros programas hablan con el tuyo.", "Other programs talk to yours."]}
+   ]
+  },
+  {
+   "id": "communication",
+   "name": ["Comunicación", "Communication"],
+   "items": [
+    {
+     "id": "voice",
+     "name": ["Llamadas de voz", "Voice calls"],
+     "why": ["Por teléfono, por internet o con un asistente.", "By phone, over the internet or with an assistant."]
+    },
+    {"id": "video", "name": ["Videollamadas", "Video calls"], "why": ["Reuniones o llamadas con imagen.", "Meetings or calls with a picture."]},
+    {"id": "sms", "name": ["SMS", "SMS"], "why": ["Tu servicio envía mensajes a teléfonos.", "Your service sends messages to phones."]},
+    {
+     "id": "chat",
+     "name": ["Chat o mensajes", "Chat or messages"],
+     "why": ["Los usuarios se escriben dentro de tu servicio.", "Users write to each other inside your service."]
+    },
+    {"id": "email", "name": ["Correo electrónico", "E-mail"], "why": ["Tu servicio envía correos.", "Your service sends e-mails."]}
+   ]
+  },
+  {
+   "id": "ai",
+   "name": ["Inteligencia artificial", "AI"],
+   "items": [
+    {"id": "chatbot", "name": ["Chatbot", "Chatbot"], "why": ["Un programa que contesta a las personas.", "A program that answers people."]},
+    {
+     "id": "ai_agent",
+     "name": ["Agente de IA", "AI agent"],
+     "why": ["Una IA que hace cosas por su cuenta, no solo contesta.", "An AI that does things by itself, not only answers."]
+    },
+    {
+     "id": "ai_provider",
+     "name": ["Proveedor de IA externo", "External AI provider"],
+     "why": ["Pagas a otra empresa por usar su IA, con una clave.", "You pay another company to use its AI, with a key."]
+    }
+   ]
+  },
+  {
+   "id": "money",
+   "name": ["Dinero", "Money"],
+   "items": [
+    {"id": "payments", "name": ["Pagos", "Payments"], "why": ["Se cobra o se devuelve dinero.", "Money is charged or given back."]},
+    {
+     "id": "subscriptions",
+     "name": ["Suscripciones", "Subscriptions"],
+     "why": ["Cobros que se repiten cada mes o cada año.", "Charges that repeat every month or year."]
+    },
+    {"id": "shop", "name": ["Tienda online", "Online shop"], "why": ["Pedidos y productos.", "Orders and products."]}
+   ]
+  },
+  {
+   "id": "data",
+   "name": ["Datos", "Data"],
+   "items": [
+    {"id": "database", "name": ["Base de datos", "Database"], "why": ["Guarda información para después.", "It keeps information for later."]},
+    {"id": "uploads", "name": ["Subida de archivos o fotos", "File or photo uploads"], "why": ["Los usuarios envían archivos.", "Users send files."]},
+    {
+     "id": "personal",
+     "name": ["Datos personales", "Personal data"],
+     "why": ["Nombres, correos, teléfonos, direcciones…", "Names, e-mails, phone numbers, addresses…"]
+    },
+    {
+     "id": "sensitive",
+     "name": ["Datos de salud o financieros", "Health or financial data"],
+     "why": ["Datos que hacen más daño si se filtran.", "Data that does more harm if it leaks."]
+    }
+   ]
+  },
+  {
+   "id": "technical",
+   "name": ["Técnico", "Technical"],
+   "items": [
+    {"id": "website", "name": ["Página web", "Website"], "why": ["Algo que se abre en un navegador.", "Something people open in a browser."]},
+    {
+     "id": "mobile",
+     "name": ["Servidor de una app móvil", "Mobile app backend"],
+     "why": ["La parte de una app que está en tu servidor.", "The part of an app that is on your server."]
+    },
+    {"id": "iot", "name": ["Dispositivos conectados (IoT)", "IoT devices"], "why": ["Cámaras, sensores, máquinas…", "Cameras, sensors, machines…"]},
+    {
+     "id": "platforms",
+     "name": ["Conexión con otras plataformas", "Connections to other platforms"],
+     "why": ["Intercambia datos con servicios de otras empresas.", "It exchanges data with services of other companies."]
+    },
+    {"id": "server", "name": ["Solo un servidor", "Plain server"], "why": ["Un ordenador sin nada de lo anterior.", "A computer with none of the above."]}
+   ]
+  }
+ ],
+ "events": {
+  "signin.refused": {"name": ["Inicio de sesión rechazado", "Refused sign-in"], "suspicious": true, "shows": ["accounts"]},
+  "signin.accepted": {"name": ["Inicio de sesión", "Sign-in"], "suspicious": false, "shows": ["accounts"]},
+  "access.other_user": {"name": ["Petición de datos de otro usuario", "Request for another user's data"], "suspicious": true, "shows": ["accounts"]},
+  "admin.added": {"name": ["Nuevo administrador", "New administrator"], "suspicious": true, "shows": ["admin"]},
+  "call.login_failed": {"name": ["Llamadas: registro rechazado", "Calls: refused sign-in"], "suspicious": true, "shows": ["voice", "video"], "as": "sip.failed"},
+  "call.expensive": {"name": ["Llamada cara", "Expensive call"], "suspicious": true, "shows": ["voice"]},
+  "call.join_denied": {"name": ["Entrada en una llamada sin permiso", "Joining a call without permission"], "suspicious": true, "shows": ["video", "voice"]},
+  "call.spam": {"name": ["Llamada basura", "Spam call"], "suspicious": true, "shows": ["voice", "video"]},
+  "message.sent": {"name": ["Mensajes enviados", "Messages sent"], "suspicious": false, "shows": ["sms", "chat", "email"]},
+  "ai.usage": {"name": ["Uso de IA", "AI usage"], "suspicious": false, "shows": ["ai_provider", "chatbot", "ai_agent"]},
+  "ai.key_leaked": {"name": ["Clave de IA filtrada", "Leaked AI key"], "suspicious": true, "shows": ["ai_provider"]},
+  "payment.unusual": {"name": ["Pago fuera de lo normal", "Unusual payment"], "suspicious": true, "shows": ["payments"]},
+  "payment.refund": {"name": ["Devolución de dinero", "Refund"], "suspicious": false, "shows": ["payments"]},
+  "data.export": {"name": ["Exportación grande de datos", "Large export of data"], "suspicious": true, "shows": ["database"]},
+  "upload.dangerous": {"name": ["Archivo peligroso", "Dangerous file"], "suspicious": true, "shows": ["uploads"]},
+  "device.unknown": {"name": ["Dispositivo desconocido", "Unknown device"], "suspicious": true, "shows": ["iot"]}
+ },
+ "rules": [
+  {
+   "id": "ssh_bruteforce",
+   "basic": true,
+   "kind": "ssh.failed",
+   "count": 10,
+   "severity": "medium",
+   "what": [
+    "Desde una misma dirección han intentado entrar muchas veces en el servidor y han fallado.",
+    "Somebody at one address tried many times to get into the server and failed."
+   ],
+   "why": ["Pasa a menudo en internet. Solo es peligroso si aciertan.", "It happens all the time on the internet. It is only dangerous if they succeed."],
+   "next": [
+    "Usa claves SSH en vez de contraseñas y bloquea esa dirección en tu cortafuegos si insiste.",
+    "Use SSH keys instead of passwords, and block that address in your firewall if it goes on."
+   ]
+  },
+  {
+   "id": "ssh_success_after_failures",
+   "basic": true,
+   "kind": "ssh.accepted",
+   "count": 1,
+   "severity": "high",
+   "leak": true,
+   "code": true,
+   "what": [
+    "Alguien ha entrado en el servidor justo después de fallar varias veces desde la misma dirección.",
+    "Somebody got into the server right after failing several times from the same address."
+   ],
+   "why": ["Puede ser una persona que se equivocó, o alguien que ha acertado la contraseña.", "It can be a person who mistyped, or somebody who guessed the password."],
+   "next": [
+    "Pregunta ahora a quien tiene acceso. Si nadie lo reconoce: cierra esa sesión, cambia las contraseñas y mira qué se tocó.",
+    "Ask now who has access. If nobody recognises it: end that session, change the passwords and look at what was touched."
+   ]
+  },
+  {
+   "id": "sip_bruteforce",
+   "basic": true,
+   "kind": "sip.failed",
+   "count": 20,
+   "severity": "medium",
+   "higher": ["voice", "video"],
+   "what": ["Han intentado registrarse muchas veces en tu sistema de llamadas y han fallado.", "Somebody tried many times to sign in to your call system and failed."],
+   "why": ["Quien entra puede llamar a números caros a tu costa.", "Whoever gets in can call expensive numbers at your cost."],
+   "next": [
+    "Comprueba que las extensiones tienen contraseñas largas y bloquea esa dirección.",
+    "Check that the extensions have long passwords, and block that address."
+   ]
+  },
+  {
+   "id": "signin_refused",
+   "basic": true,
+   "kind": "signin.refused",
+   "count": 10,
+   "severity": "medium",
+   "what": ["Muchos inicios de sesión han sido rechazados en diez minutos.", "Many sign-ins were refused within ten minutes."],
+   "why": [
+    "Alguien puede estar probando contraseñas robadas en las cuentas de tus usuarios.",
+    "Somebody may be trying stolen passwords on the accounts of your users."
+   ],
+   "next": [
+    "Mira si es una sola dirección y bloquéala. Limita los intentos por minuto en tu programa.",
+    "See whether it is one address and block it. Limit the tries per minute in your program."
+   ]
+  },
+  {
+   "id": "account_takeover",
+   "name": ["Entrada en una cuenta tras muchos fallos", "Sign-in to an account after many failures"],
+   "basic": true,
+   "kind": "signin.accepted",
+   "count": 1,
+   "severity": "high",
+   "leak": true,
+   "after": {"kind": "signin.refused", "count": 5},
+   "what": [
+    "Desde una dirección que falló varias veces, alguien ha conseguido entrar en una cuenta.",
+    "From an address that failed several times, somebody got into an account."
+   ],
+   "why": ["Puede que hayan acertado la contraseña de un usuario.", "They may have guessed the password of a user."],
+   "next": [
+    "Busca esa entrada en tu programa, avisa al dueño de la cuenta, cierra sus sesiones y pide una contraseña nueva.",
+    "Find that sign-in in your program, tell the owner of the account, end its sessions and ask for a new password."
+   ]
+  },
+  {
+   "id": "service_errors",
+   "basic": true,
+   "kind": "service.error",
+   "count": 5,
+   "severity": "low",
+   "what": ["El programa escribe errores una y otra vez.", "The program writes errors again and again."],
+   "why": ["Puede fallar para tus usuarios, y a veces un ataque empieza así.", "It may fail for your users, and sometimes an attack begins like this."],
+   "next": ["Abre el registro del programa a esa hora y mira el primer error.", "Open the log of the program at that time and look at the first error."]
+  },
+  {
+   "id": "failed_starts",
+   "basic": true,
+   "kind": "service.failed_start",
+   "count": 3,
+   "severity": "medium",
+   "what": ["Algo intenta arrancar y no puede.", "Something tries to start and cannot."],
+   "why": ["Una parte del servicio no está funcionando.", "A part of the service is not working."],
+   "next": ["Mira en el servidor qué programa es y qué dice al arrancar.", "See on the server which program it is and what it says when it starts."]
+  },
+  {
+   "id": "service_down",
+   "basic": true,
+   "kind": "service.down",
+   "count": 1,
+   "severity": "medium",
+   "what": ["Un programa vigilado se ha parado, o su registro no se puede leer.", "A watched program stopped, or its log cannot be read."],
+   "why": ["Mientras tanto Ontagio no ve lo que pasa ahí.", "Meanwhile Ontagio does not see what happens there."],
+   "next": [
+    "Arranca el programa. Si funciona, comprueba en la página del servicio que el registro se puede leer.",
+    "Start the program. If it runs, check on the page of the service that its log can be read."
+   ]
+  },
+  {
+   "id": "new_port",
+   "basic": true,
+   "kind": "port.new",
+   "count": 1,
+   "severity": "medium",
+   "what": [
+    "El servidor ha empezado a aceptar conexiones en un puerto que antes no usaba.",
+    "The server began to accept connections on a port that it did not use before."
+   ],
+   "why": ["Es una puerta nueva. Si no la abriste tú, puede ser un programa malicioso.", "It is a new door. If you did not open it, it can be a malicious program."],
+   "next": [
+    "¿Has instalado o cambiado algo? Si no, mira qué programa usa ese puerto y páralo.",
+    "Did you install or change something? If not, see which program uses that port and stop it."
+   ]
+  },
+  {
+   "id": "disk_high",
+   "basic": true,
+   "kind": "disk.high",
+   "count": 1,
+   "severity": "low",
+   "what": ["El disco está casi lleno.", "The disk is almost full."],
+   "why": ["Con el disco lleno el servicio se para y se pierden registros.", "With a full disk the service stops and logs are lost."],
+   "next": ["Borra copias o registros viejos, o amplía el disco.", "Delete old backups or logs, or make the disk larger."]
+  },
+  {
+   "id": "file_changed",
+   "basic": true,
+   "kind": "file.changed",
+   "count": 1,
+   "severity": "low",
+   "what": ["Ha cambiado un archivo del sistema del servidor.", "A system file of the server changed."],
+   "why": ["Es normal después de una actualización. Si no hubo ninguna, alguien lo cambió.", "It is normal after an update. If there was none, somebody changed it."],
+   "next": [
+    "Piensa si hoy actualizaste algo. Si no, mira quién entró en el servidor.",
+    "Think whether you updated something today. If not, see who got into the server."
+   ]
+  },
+  {
+   "id": "malware_suspected",
+   "basic": true,
+   "kind": "malware.suspected",
+   "count": 1,
+   "severity": "medium",
+   "leak": true,
+   "what": ["La revisión del servidor ha visto algo que parece un programa malicioso.", "The scan of the server saw something that looks like a malicious program."],
+   "why": ["Esta revisión se equivoca a veces, pero si acierta es grave.", "This scan is sometimes wrong, but if it is right it is serious."],
+   "next": [
+    "Que lo mire hoy una persona que conozca el servidor. No borres nada antes: puede hacer falta como prueba.",
+    "Let a person who knows the server look at it today. Delete nothing before: it may be needed as proof."
+   ]
+  },
+  {
+   "id": "agent_silent",
+   "basic": true,
+   "count": 1,
+   "severity": "medium",
+   "code": true,
+   "what": ["El servidor no da señal desde hace más de cinco minutos.", "The server has given no signal for more than five minutes."],
+   "why": [
+    "Mientras tanto Ontagio no ve nada: que no haya alertas no significa que todo vaya bien.",
+    "Meanwhile Ontagio sees nothing: no alerts does not mean that all is well."
+   ],
+   "next": [
+    "Comprueba que el servidor está encendido y con red. Allí: sudo ontagio-agent status",
+    "Check that the server is on and has a network. There: sudo ontagio-agent status"
+   ]
+  },
+  {
+   "id": "signin_denied",
+   "basic": true,
+   "count": 1,
+   "severity": "high",
+   "code": true,
+   "account": true,
+   "what": [
+    "Alguien puso una contraseña correcta de Ontagio, y su dueño contestó que no era él.",
+    "Somebody typed a correct password of Ontagio, and its owner answered that it was not them."
+   ],
+   "why": ["Esa contraseña la conoce otra persona.", "Another person knows that password."],
+   "next": ["Cambia esa contraseña ahora, aquí y donde se use la misma.", "Change that password now, here and wherever the same one is used."]
+  },
+  {
+   "id": "second_factor_guessing",
+   "basic": true,
+   "count": 1,
+   "severity": "high",
+   "code": true,
+   "account": true,
+   "what": ["Con una contraseña correcta de Ontagio, alguien está probando códigos.", "With a correct password of Ontagio, somebody is trying codes."],
+   "why": ["Esa contraseña la conoce otra persona.", "Another person knows that password."],
+   "next": ["Cambia esa contraseña ahora.", "Change that password now."]
+  },
+  {
+   "id": "service_report",
+   "name": ["Aviso de seguridad del propio servicio", "Security warning from the service itself"],
+   "basic": true,
+   "kind": "service.event",
+   "count": 1,
+   "severity": "medium",
+   "code": true,
+   "what": [
+    "Tu programa ha avisado él mismo de algo que considera un problema de seguridad.",
+    "Your program itself reported something that it sees as a security problem."
+   ],
+   "why": ["Quien hizo el programa pensó que esto se debe mirar.", "Whoever made the program thought that somebody should look at this."],
+   "next": [
+    "Busca ese aviso en el registro del programa: el tipo y el motivo están arriba.",
+    "Look for that warning in the log of the program: its type and reason are above."
+   ]
+  },
+  {
+   "id": "call_expensive",
+   "name": ["Llamada cara o internacional fuera de lo normal", "Unusual expensive or international call"],
+   "for": ["voice"],
+   "kind": "call.expensive",
+   "count": 1,
+   "severity": "high",
+   "what": [
+    "Tu sistema de llamadas ha avisado de una llamada cara o internacional que no es normal.",
+    "Your call system reported an expensive or international call that is not normal."
+   ],
+   "why": ["Un fraude telefónico puede costar miles de euros en una noche.", "A phone fraud can cost thousands of euros in one night."],
+   "next": [
+    "Mira qué cuenta llamó. Si no lo reconoces, bloquea esa cuenta y las llamadas internacionales, y habla con tu operador.",
+    "See which account made the call. If you do not recognise it, block that account and international calls, and talk to your operator."
+   ]
+  },
+  {
+   "id": "call_joined",
+   "name": ["Entrada en una llamada sin permiso", "Joining a call without permission"],
+   "for": ["voice", "video"],
+   "kind": "call.join_denied",
+   "count": 1,
+   "severity": "high",
+   "leak": true,
+   "what": ["Alguien ha intentado entrar, o ha entrado, en una llamada sin permiso.", "Somebody tried to join, or joined, a call without permission."],
+   "why": ["Otra persona podría escuchar lo que se dice.", "Another person could hear what is said."],
+   "next": [
+    "Termina esa llamada o echa a esa persona, y usa un enlace nuevo con sala de espera.",
+    "End that call or remove that person, and use a new link with a waiting room."
+   ]
+  },
+  {
+   "id": "call_spam",
+   "name": ["Llamadas basura", "Call spam"],
+   "for": ["voice", "video"],
+   "kind": "call.spam",
+   "count": 1,
+   "severity": "medium",
+   "what": ["Tu servicio ha detectado llamadas basura.", "Your service detected spam calls."],
+   "why": ["Molestan a la gente, y tu número puede acabar bloqueado.", "They bother people, and your number can end up blocked."],
+   "next": ["Mira de qué cuenta o dirección salen y bloquéala.", "See which account or address they come from and block it."]
+  },
+  {
+   "id": "mass_sending",
+   "name": ["Envío masivo repentino", "Sudden mass sending"],
+   "for": ["sms", "chat", "email"],
+   "kind": "message.sent",
+   "count": 300,
+   "sudden": 5,
+   "severity": "medium",
+   "what": ["En diez minutos han salido muchos más mensajes de lo habitual.", "Within ten minutes many more messages went out than usual."],
+   "why": ["Alguien puede estar usando tu servicio para enviar basura, y pagas tú.", "Somebody may be using your service to send spam, and you pay for it."],
+   "next": [
+    "¿Es una campaña tuya? Si no, para el envío y mira qué cuenta lo hace.",
+    "Is it a campaign of yours? If not, stop the sending and see which account does it."
+   ]
+  },
+  {
+   "id": "ai_key_leaked",
+   "name": ["Clave de IA filtrada", "Leaked AI key"],
+   "for": ["chatbot", "ai_agent", "ai_provider"],
+   "kind": "ai.key_leaked",
+   "count": 1,
+   "severity": "critical",
+   "what": ["La clave de tu proveedor de IA puede estar en manos de otros.", "The key of your AI provider may be in the hands of others."],
+   "why": ["Con ella gastan tu dinero y pueden ver lo que envías.", "With it they spend your money and may see what you send."],
+   "next": [
+    "Anula esa clave ahora en la página del proveedor, crea otra y mira el gasto de hoy.",
+    "Cancel that key now on the page of the provider, make another one and look at what was spent today."
+   ]
+  },
+  {
+   "id": "ai_usage",
+   "name": ["Subida repentina del uso de IA", "Sudden rise in AI usage"],
+   "for": ["chatbot", "ai_agent", "ai_provider"],
+   "kind": "ai.usage",
+   "count": 200,
+   "sudden": 5,
+   "severity": "medium",
+   "what": ["En diez minutos se ha usado la IA mucho más de lo habitual.", "Within ten minutes the AI was used much more than usual."],
+   "why": ["Puede ser un abuso o un error que repite peticiones, y la factura sube.", "It can be abuse or a mistake that repeats requests, and the bill grows."],
+   "next": [
+    "Mira qué usuario o proceso lo hace. Pon un límite de gasto en la página del proveedor.",
+    "See which user or process does it. Set a spending limit on the page of the provider."
+   ]
+  },
+  {
+   "id": "other_user_data",
+   "name": ["Acceso a datos de otro usuario", "Access to another user's data"],
+   "for": ["accounts", "admin", "api", "mobile", "platforms", "website"],
+   "kind": "access.other_user",
+   "count": 1,
+   "severity": "high",
+   "leak": true,
+   "what": ["Un usuario ha pedido datos que son de otro.", "A user asked for data that belongs to another one."],
+   "why": ["Si tu programa se los dio, es una fuga de datos.", "If your program gave them, it is a data leak."],
+   "next": [
+    "Comprueba si la petición fue rechazada o si se vieron los datos. Si se vieron, cierra ese fallo antes que nada.",
+    "Check whether the request was refused or the data was seen. If it was seen, close that hole before anything else."
+   ]
+  },
+  {
+   "id": "new_admin",
+   "name": ["Nuevo administrador", "New administrator"],
+   "for": ["accounts", "admin", "database"],
+   "kind": "admin.added",
+   "count": 1,
+   "severity": "medium",
+   "what": ["Una cuenta ha recibido permisos de administrador.", "An account got administrator rights."],
+   "why": ["Un administrador puede verlo y cambiarlo todo.", "An administrator can see and change everything."],
+   "next": [
+    "Mira en tu programa si de verdad pasó y quién fue. Si no lo reconoces, corta el acceso de esa cuenta y cambia sus claves.",
+    "Look in your program whether it really happened and who did it. If you do not recognise it, cut the access of that account and change its keys."
+   ]
+  },
+  {
+   "id": "payment_unusual",
+   "name": ["Pago fuera de lo normal", "Unusual payment"],
+   "for": ["payments", "subscriptions", "shop"],
+   "kind": "payment.unusual",
+   "count": 1,
+   "severity": "high",
+   "what": ["Tu programa ha avisado de un pago que no es normal.", "Your program reported a payment that is not normal."],
+   "why": ["Puede ser una tarjeta robada, y el banco te pedirá el dinero de vuelta.", "It can be a stolen card, and the bank will ask you for the money back."],
+   "next": [
+    "No envíes el producto todavía. Mira el pago en la página de tu proveedor de pagos.",
+    "Do not send the product yet. Look at the payment on the page of your payment provider."
+   ]
+  },
+  {
+   "id": "refunds",
+   "name": ["Muchas devoluciones de dinero", "Many refunds"],
+   "for": ["payments", "subscriptions", "shop"],
+   "kind": "payment.refund",
+   "count": 5,
+   "severity": "high",
+   "what": ["Se han hecho varias devoluciones en diez minutos.", "Several refunds were made within ten minutes."],
+   "why": ["Alguien con acceso puede estar sacando dinero.", "Somebody with access may be taking money out."],
+   "next": [
+    "Mira en tu programa si de verdad pasó y quién fue. Si no lo reconoces, corta el acceso de esa cuenta y cambia sus claves.",
+    "Look in your program whether it really happened and who did it. If you do not recognise it, cut the access of that account and change its keys."
+   ]
+  },
+  {
+   "id": "data_export",
+   "name": ["Exportación grande de datos", "Large export of data"],
+   "for": ["database", "personal", "sensitive"],
+   "kind": "data.export",
+   "count": 1,
+   "severity": "high",
+   "leak": true,
+   "what": ["Alguien ha sacado muchos datos de una vez.", "Somebody took out a lot of data at once."],
+   "why": ["Así empiezan muchas fugas de datos.", "Many data leaks begin like this."],
+   "next": [
+    "Mira en tu programa si de verdad pasó y quién fue. Si no lo reconoces, corta el acceso de esa cuenta y cambia sus claves.",
+    "Look in your program whether it really happened and who did it. If you do not recognise it, cut the access of that account and change its keys."
+   ]
+  },
+  {
+   "id": "upload_dangerous",
+   "name": ["Archivo peligroso subido", "Dangerous file uploaded"],
+   "for": ["uploads"],
+   "kind": "upload.dangerous",
+   "count": 1,
+   "severity": "medium",
+   "what": ["Alguien ha subido un archivo de un tipo peligroso, por ejemplo un programa.", "Somebody uploaded a file of a dangerous kind, for example a program."],
+   "why": ["Puede dañar tu servidor o a quien lo abra.", "It can harm your server or whoever opens it."],
+   "next": [
+    "No lo abras. Bórralo, mira qué cuenta lo subió y acepta solo los tipos que necesitas.",
+    "Do not open it. Delete it, see which account uploaded it, and accept only the kinds that you need."
+   ]
+  },
+  {
+   "id": "unknown_device",
+   "name": ["Dispositivo desconocido", "Unknown device"],
+   "for": ["iot"],
+   "kind": "device.unknown",
+   "count": 1,
+   "severity": "medium",
+   "what": ["Un dispositivo que no está en tu lista ha intentado conectarse.", "A device that is not on your list tried to connect."],
+   "why": ["Puede hacerse pasar por uno tuyo y enviar datos falsos.", "It can pretend to be one of yours and send false data."],
+   "next": ["Si lo acabas de instalar, añádelo a la lista. Si no, bloquéalo.", "If you have just installed it, add it to the list. If not, block it."]
+  }
+ ]
+}

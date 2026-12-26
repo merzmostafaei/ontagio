@@ -6,9 +6,10 @@ from datetime import timedelta
 
 from psycopg.types.json import Jsonb
 
+from . import watch
 from .db import ago, audit, lock_org, next_number, now, one, rows
+from .watch import SEVERITIES
 
-SEVERITIES = ("low", "medium", "high", "critical")
 STAGE = {"low": "L1", "medium": "L2", "high": "L3", "critical": "L3"}
 PENALTY = {"low": 1, "medium": 5, "high": 15, "critical": 30}
 SILENT_AFTER = 300              # seconds without a signal from an agent
@@ -20,21 +21,11 @@ KINDS = {
     "ssh.failed": True, "ssh.accepted": False, "sip.failed": True, "signin.refused": True,
     "session.start": False, "session.end": False, "service.error": False, "service.failed_start": False,
     "service.down": False, "service.up": False, "port.new": True, "disk.high": False,
-    "file.changed": False, "malware.suspected": True, "test.event": False,
+    "file.changed": False, "malware.suspected": True, "test.event": False, watch.OWN: True,
+    **{t: e["suspicious"] for t, e in watch.EVENTS.items() if "as" not in e},          # what a service may report itself
 }
-# kind: (rule, how many events from the same address or service in ten minutes, severity)
-THRESHOLD = {
-    "ssh.failed": ("ssh_bruteforce", 10, "medium"),
-    "sip.failed": ("sip_bruteforce", 20, "medium"),
-    "signin.refused": ("signin_refused", 10, "medium"),
-    "service.error": ("service_errors", 5, "low"),
-    "service.failed_start": ("failed_starts", 3, "medium"),
-    "service.down": ("service_down", 1, "medium"),
-    "port.new": ("new_port", 1, "medium"),
-    "disk.high": ("disk_high", 1, "low"),
-    "file.changed": ("file_changed", 1, "low"),
-    "malware.suspected": ("malware_suspected", 1, "medium")          # these scans are often wrong: a person must look,
-}
+# kind: (rule, how many events from the same address or service in ten minutes, severity). The basic rules of web/watch.json: always on.
+THRESHOLD = {r["kind"]: (r["id"], r["count"], r["severity"]) for r in watch.DATA["rules"] if r.get("basic") and not r.get("code") and not r.get("after")}
 
 
 def mark(con):
@@ -43,11 +34,16 @@ def mark(con):
 
 
 async def raise_ticket(con, org_id, agent_id, rule, key, severity, ts, count, data):
-    """agent_id None: Ontagio itself opens the ticket. The caller holds lock_org."""
+    """agent_id None: Ontagio itself opens the ticket. The caller holds lock_org. While a ticket is open the same thing only counts up on it;
+    if it is more serious this time, the ticket becomes so. It never becomes less serious by itself."""
     dedupe = f"{rule}:{agent_id or 0}:{key}"
-    old = await one(con, "UPDATE tickets SET count=count+1,last_ts=GREATEST(last_ts,%s) WHERE org_id=%s AND dedupe=%s AND stage<>'closed' RETURNING id",
+    old = await one(con, "UPDATE tickets SET count=count+1,last_ts=GREATEST(last_ts,%s) WHERE org_id=%s AND dedupe=%s AND stage<>'closed' RETURNING id,number,severity,stage",
                     (ts, org_id, dedupe))
     if old:
+        if SEVERITIES.index(severity) > SEVERITIES.index(old["severity"]):
+            await con.execute("UPDATE tickets SET severity=%s,stage=%s,data=data||%s WHERE org_id=%s AND id=%s", (severity, max(STAGE[severity], old["stage"]), Jsonb(data), org_id, old["id"]))
+            await audit(con, org_id, "rules", "ticket.raise", f"ticket:{old['number']}", severity=severity)
+            mark(con)
         return old["id"]
     n = await next_number(con, "tickets", org_id)
     new = await one(con, "INSERT INTO tickets(org_id,agent_id,number,rule,dedupe,severity,stage,count,first_ts,last_ts,data) "
@@ -56,6 +52,43 @@ async def raise_ticket(con, org_id, agent_id, rule, key, severity, ts, count, da
     await audit(con, org_id, "rules", "ticket.open", f"ticket:{n}", rule=rule, severity=severity)
     mark(con)
     return new["id"]
+
+
+async def _has(con, org_id, agent_id):
+    return (await one(con, "SELECT has FROM agents WHERE org_id=%s AND id=%s", (org_id, agent_id)) or {"has": []})["has"]
+
+
+async def _optional(con, org_id, agent_id, e, has):
+    """The rules that ticks switch on. An event can say count (300 messages): then that is what counts."""
+    kind, ts, ip, service, data = e["kind"], e["ts"], e["src_ip"], e["service"], e["data"]
+    wanted = watch.rules_for(kind, has)
+    for r in wanted:
+        n = data.get("count", 1)
+        if r["count"] > 1:
+            n = await _sum(con, org_id, agent_id, kind, ts - timedelta(seconds=WINDOW), ts)
+            if n < r["count"]:
+                continue
+            if r.get("sudden"):         # much more than usual: the average of ten minutes in the seven days before
+                usual = await _sum(con, org_id, agent_id, kind, ts - timedelta(days=7), ts - timedelta(seconds=WINDOW)) * WINDOW / (7 * 86400 - WINDOW)
+                if n < usual * r["sudden"]:
+                    continue
+        severity, more = watch.weigh(r["id"], r["severity"], has, data.get("severity"))
+        await raise_ticket(con, org_id, agent_id, r["id"], ip or service, severity, ts, 1, {"src_ip": ip, "service": service, **data, **more, **({"amount": n} if r["count"] > 1 else {})})
+    if wanted or kind in THRESHOLD:
+        return
+    # Nothing ticked asks for it. A single event that is serious by itself is still shown, as the service's own warning.
+    single = [r for r in watch.BY_KIND.get(kind, ()) if r["count"] == 1 and not r.get("basic")]
+    if single or kind == watch.OWN and data.get("severity") != "info" and not data.get("sends"):
+        said = data.get("severity")
+        base = single[0]["severity"] if single else said if said in SEVERITIES else "medium"
+        severity, more = watch.weigh(single[0]["id"] if single else "service_report", base, has, said)
+        what = data.get("type") or kind
+        await raise_ticket(con, org_id, agent_id, "service_report", f"{what}:{ip or service}", severity, ts, 1, {"src_ip": ip, "service": service, **data, **more, "type": what})
+
+
+async def _sum(con, org_id, agent_id, kind, start, end):
+    return (await one(con, "SELECT COALESCE(SUM(COALESCE((data->>'count')::bigint,1)),0)::float8 AS n FROM events WHERE org_id=%s AND agent_id=%s AND kind=%s AND ts>%s AND ts<=%s",
+                      (org_id, agent_id, kind, start, end)))["n"]
 
 
 async def _recent(con, org_id, agent_id, kind, ts, src_ip, service):
@@ -67,11 +100,20 @@ async def _recent(con, org_id, agent_id, kind, ts, src_ip, service):
 async def on_event(con, org_id, agent_id, e):
     """e: a stored event as a dict (kind, ts, service, src_ip, data)."""
     kind, ts, ip, service = e["kind"], e["ts"], e["src_ip"], e["service"]
+    if kind in watch.EVENTS or kind == watch.OWN:
+        await _optional(con, org_id, agent_id, e, await _has(con, org_id, agent_id))
+    for r in watch.BY_KIND.get(kind, ()):
+        if r.get("after") and ip:
+            failures = await _recent(con, org_id, agent_id, r["after"]["kind"], ts, ip, service)
+            if failures >= r["after"]["count"]:
+                severity, more = watch.weigh(r["id"], r["severity"], await _has(con, org_id, agent_id), e["data"].get("severity"))
+                await raise_ticket(con, org_id, agent_id, r["id"], ip, severity, ts, failures, {"src_ip": ip, "service": service, "failures": failures, **more})
     if kind == "ssh.accepted" and ip:
         failures = await _recent(con, org_id, agent_id, "ssh.failed", ts, ip, service)
         if failures >= 5:
-            await raise_ticket(con, org_id, agent_id, "ssh_success_after_failures", ip, "high", ts, failures,
-                               {"src_ip": ip, "service": service, "failures": failures})
+            severity, more = watch.weigh("ssh_success_after_failures", "high", await _has(con, org_id, agent_id))
+            await raise_ticket(con, org_id, agent_id, "ssh_success_after_failures", ip, severity, ts, failures,
+                               {"src_ip": ip, "service": service, "failures": failures, **more})
         return
     if kind == "service.up":
         for t in await rows(con, "SELECT id,number FROM tickets WHERE org_id=%s AND dedupe=%s AND stage='L2' AND verdict=''",
@@ -85,7 +127,8 @@ async def on_event(con, org_id, agent_id, e):
     if n < needed:
         return
     key = str(e["data"].get("port", "")) if kind == "port.new" else ip or service
-    await raise_ticket(con, org_id, agent_id, rule, key, severity, ts, n, {"src_ip": ip, "service": service, **e["data"]})
+    severity, more = watch.weigh(rule, severity, await _has(con, org_id, agent_id), e["data"].get("severity"))
+    await raise_ticket(con, org_id, agent_id, rule, key, severity, ts, n, {"src_ip": ip, "service": service, **e["data"], **more})
 
 
 async def close(con, org_id, ticket_id, number, who, verdict):

@@ -12,8 +12,17 @@ export const KIND = {
   'signin.refused': ['Inicio de sesión rechazado', 'Refused sign-in'], 'session.start': ['Sesión iniciada', 'Session started'], 'session.end': ['Sesión terminada', 'Session ended'],
   'service.error': ['Error del servicio', 'Service error'], 'service.failed_start': ['Fallo al arrancar', 'Failed start'], 'service.down': ['Servicio caído', 'Service down'],
   'service.up': ['Servicio recuperado', 'Service back'], 'port.new': ['Nuevo puerto abierto', 'New open port'], 'disk.high': ['Disco casi lleno', 'Disk almost full'],
-  'file.changed': ['Archivo del sistema cambiado', 'System file changed'], 'malware.suspected': ['Posible programa malicioso', 'Possible malicious program'], 'test.event': ['Prueba (inofensiva)', 'Test (harmless)'],
+  'file.changed': ['Archivo del sistema cambiado', 'System file changed'], 'malware.suspected': ['Posible programa malicioso', 'Possible malicious program'], 'test.event': ['Prueba (inofensiva)', 'Test (harmless)'], 'service.event': ['Aviso del propio servicio', 'Report from the service itself'],
 };
+// The names of the other rules and events, the checklist and all explanations are in watch.json, which the server reads too.
+export let WATCH = {groups: [], events: {}, rules: []};
+export async function loadWatch() {
+  const r = await fetch('/static/watch.json');
+  if (!r.ok) throw Error('offline');
+  WATCH = await r.json();
+  for (const x of WATCH.rules) if (x.name) RULE[x.id] = x.name;
+  for (const [t, e] of Object.entries(WATCH.events)) KIND[t] ||= e.name;
+}
 export const SEV = {low: ['bajo', 'low', 's-b'], medium: ['medio', 'medium', 's-m'], high: ['alto', 'high', 's-a'], critical: ['crítico', 'critical', 's-c']};
 export const VERDICT = {risk: ['riesgo', 'risk', 'risk'], breach: ['brecha · AEPD', 'breach · AEPD', 'breach'], false_positive: ['falso positivo', 'false positive', 'fp'], resolved: ['resuelto', 'resolved', 'fp'], recovered: ['recuperado', 'recovered', 'fp'], quiet: ['sin novedades 24 h', 'quiet for 24 h', 'fp']};
 export const AGENT = {active: ['activo', 'active', 'badge-ok'], silent: ['sin señal', 'silent', 'badge-warn'], waiting: ['esperando', 'waiting', '']};

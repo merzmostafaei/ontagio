@@ -193,7 +193,7 @@ Known limits: while a tunnel is changed the agent keeps up to 4500 events and th
 | 7.1 | Wazuh is pinned to 4.14.12, not 5.0 | 5.0 has another rule format; this intake reads the 4.x `alerts.json` | image tag in `deploy/wazuh/docker-compose.yml`, `translate()` |
 | 7.2 | Only the Wazuh manager, without indexer and dashboard | Ontagio needs only the alert file; the full set needs 8 GB of memory | the official `single-node` files |
 | 7.3 | Machine names are not sent unless `send_agent_names` is true. Without names, "service is back" is not sent either | Fewer data leave; without a name, one machine would close the ticket of another | `wazuh.json` |
-| 7.4 | Alerts without a translation are counted on the Wazuh server and never sent | No unknown text can leave | `TABLE` in `agent/ontagio_wazuh.py` |
+| 7.4 | Alerts without a translation are counted on the Wazuh server and never sent | No unknown text can leave | `TABLE` in `deploy/wazuh/ontagio_wazuh.py` |
 | 7.5 | PAM and general syslog sign-in alerts are left out | sshd reports the same sign-in; it would count twice | `IGNORED` |
 | 7.6 | A visitor's address is sent only for sign-in events | It is personal data and not needed elsewhere | `WITH_ADDRESS` |
 | 7.7 | Ports open only on this machine or the VPN address; the management API only on this machine; no default passwords | New Wazuh agents can register without a password | `.env` |
@@ -225,8 +225,8 @@ Known limit: Wazuh was not run. The mapping was checked against the official 4.1
 | 12b.1 | Python packages are installed only with the exact versions and hashes of `requirements.txt`; pytest is in its own file and never reaches a server | A changed file on pypi.org must not get in | `docs/dependencies.md`, "How to do it again" |
 | 12b.2 | One file for Python 3.11 and 3.12, Intel/AMD and Arm | The four results were the same, line by line | compile again when a package differs |
 | 12b.3 | `install.sh` wants `PUBLIC_ADDRESSES`, filled in by hand, and writes them as `response.own_addresses` | Guessing could be wrong (tunnel, private network), and looking it up would ask an outside service | `server.env`; later the settings file |
-| 12b.4 | The agent runs as its own user without login. Its settings with the key and its state are in `/var/lib/ontagio-agent`, 0700 and 0600 | The program looks for its state beside the settings, so nothing has to be added to the file from the console | the unit in `deploy/agent/` |
-| 12b.5 | Which logs the agent may read is decided by groups. For the journal that is the whole journal | Linux has no smaller right without root | `usermod`, `deploy/agent/README.md` |
+| 12b.4 | The agent runs as its own user without login. Its settings with the key and its state are in `/var/lib/ontagio-agent`, 0700 and 0600 | The program looks for its state beside the settings, so nothing has to be added to the file from the console | `agent/linux/` |
+| 12b.5 | Which logs the agent may read is decided by groups. For the journal that is the whole journal | Linux has no smaller right without root | `make_user()` in `agent/install.sh` |
 | 12b.6 | The agent gets no right to see the names of other users' programs, so a port arrives without its program | That right would be close to root | not advised |
 | 12b.7 | The WireGuard listener is settled: `deploy/server/wireguard/ingest.caddy`. Caddy 2.11.9 accepts it together with our `Caddyfile`; no certificate was ever asked for it | It is still optional | `docs/deploy.md`, "Optional: WireGuard" |
 | 12b.8 | PostgreSQL must be 16.16 or newer; checked by hand once a month | Before that, row security had a hole (CVE-2026-120154) | `docs/deploy.md`, step 14 |
@@ -416,3 +416,23 @@ Known limits: after a restart nothing is remembered. If somebody then floods fro
 keep their events, and signing in again works at once. A flood from thousands of different addresses can do the same (measured: with 5000 at once a good session was "busy" the first time). A flood that keeps the processor itself busy still makes everything slow: that is for the firewall or the provider.
 If the time of awareness was typed wrong, do not dismiss the case: that says "no need to notify". Write the right time and what happened into the draft ("nature") and save it; the
 history keeps it with name and time. The clock and the reminders keep following the first time.
+
+## Laptop: one laptop that runs all day, and "Connect a service"
+
+| # | Decision | Why | Where to change it |
+|---|---|---|---|
+| L.1 | The laptop calls the servers; servers listen on UDP 51820-51839. Addresses 10.77.0.0/20, never used twice | A laptop behind a home router cannot be reached, and no port may be needed there | `services.DEFAULTS`, `deploy/laptop/tunnel.py` |
+| L.2 | Ontagio has no right over the network. It writes the wanted tunnels into a file; a small root program reads it as text from a stranger and checks every field | A mistake in the web app must not become a command of root | `clean()` in `tunnel.py` |
+| L.3 | Inside the tunnel there is a second entrance with four paths only: version, program, enroll, ingest | The dashboard must not exist for a server | `make_entrance()` in `app.py` |
+| L.4 | The pasted command holds the whole installer | The repositories are private, and no GitHub login may lie on a server | `Program` in `services.py` |
+| L.5 | One-time token: 24 hours, stored as a hash, ends with use, with a new command, with cancel and with removal. The machine makes its own key; Ontagio keeps only the hash | A lost command must be worth nothing | `services.py`, `0016_services.sql` |
+| L.6 | One tunnel for each machine, shared by its services, closed with the last one. It belongs to one company | Two tunnels with one address cannot work | `tunnels` |
+| L.7 | The internal account: a row that no role of the web programs may write; only `ontagio internal-account on` on the computer | The owner never pays, and nobody can give this to themselves in the browser | `0015_internal_account.sql`, `billing.set_internal()` |
+| L.8 | Mail without TLS only to 127.0.0.1 or ::1 and without password (`security: "local"`) | Mailpit on the same computer; real servers still need TLS | `mail.check()` |
+| L.9 | Facts of the laptop's Wazuh come over one entrance for this computer only and are matched by tunnel address. They never count as a sign of life | Wazuh must not hide that the agent is silent | `wazuh.py` |
+| L.10 | In another network the tunnels are renewed at once | wireguard-go went on sending from the old address for three minutes (measured) | `round()` in `tunnel.py` |
+| L.11 | Checklist, event types, rules and their texts in one file read by server and pages | New items need no change of the program | `web/watch.json`, `watch.py` |
+| L.12 | A serious event of an item that is not ticked still opens an alert, as the service's own warning | A forgotten tick must not hide it | `_optional()` in `rules.py` |
+| L.13 | A program can announce which events it sends; only then a rule that has never fired is "active" | Otherwise the page would promise too much, or never say "active" | `"sends"`, `watch.view()` |
+| L.14 | Type and reason of an own event are single code words without four digits in a row; checked in the agent and again here | No name, number or message can travel in them | `own_event()` |
+| L.15 | An open alert becomes more serious if the same thing happens in a more serious form, never less | One alert for each thing, with the right place in the list | `raise_ticket()` |

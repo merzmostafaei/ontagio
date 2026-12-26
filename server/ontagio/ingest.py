@@ -7,7 +7,7 @@ from datetime import datetime, timezone
 
 from psycopg.types.json import Jsonb
 
-from . import rules
+from . import rules, watch
 from .db import lock_org, now, one
 from .errors import Refused
 
@@ -60,9 +60,29 @@ def clean_event(e, now):
     for k in ("process", "reason"):
         if k in raw:
             data[k] = _text(raw[k], 80)
+    kind = e["kind"]
+    if kind == watch.OWN:               # the program reported it itself (docs/events.md of the agent)
+        kind, data = own_event(raw)
     ts = float(_num(e.get("ts"), now - 7 * 86400, now + 300))
-    return {"uid": str(e["uid"]), "ts": datetime.fromtimestamp(min(ts, now), timezone.utc), "kind": e["kind"], "service": _text(e.get("service", ""), 60),
+    return {"uid": str(e["uid"]), "ts": datetime.fromtimestamp(min(ts, now), timezone.utc), "kind": kind, "service": _text(e.get("service", ""), 60),
             "src_ip": ip, "data": data}
+
+
+def own_event(raw):
+    """(kind, facts). Only short words of code pass, never a sentence: a reason with a name, a number or a message in it is left out."""
+    if raw.get("sends") is not None:            # which types this program reports: so the page knows that a rule can work before anything bad happens
+        return watch.OWN, {"sends": sorted({t for t in map(watch.slug, _list(raw["sends"], 40)) if t in watch.EVENTS})}
+    name = watch.slug(raw.get("type"))
+    if not name:
+        raise Bad("no type")
+    data = {"type": name}
+    if raw.get("severity") in ("info", *watch.SEVERITIES):
+        data["severity"] = raw["severity"]
+    if watch.slug(raw.get("reason")):
+        data["reason"] = watch.slug(raw["reason"])
+    if "count" in raw:
+        data["count"] = int(_num(raw["count"], 1, 10**9))
+    return watch.kind_of(name) or watch.OWN, data
 
 
 def clean_snapshot(s):
@@ -108,11 +128,17 @@ async def take(db, agent, body):
                                   *lost, now(), *lost, org, agent["id"], org)):
                     raise Refused("unknown_agent", 401)
                 stored += await _store(con, agent, good[i:i + PART])
-                seen = [e["ts"] for e in good[i:i + PART] if e["kind"] != "test.event"]
-                if seen or test:
-                    await con.execute("UPDATE agents SET last_event=GREATEST(last_event,%s),tested_at=CASE WHEN %s THEN now() ELSE tested_at END WHERE org_id=%s AND id=%s",
-                                      (max(seen, default=None), test, org, agent["id"]))
+                await note(con, agent, good[i:i + PART], test)
     return {"stored": stored, "duplicates": len(good) - stored, "refused": refused}
+
+
+async def note(con, agent, events, test=False):
+    """When the last real event came, and which kinds have come at all: from that the page knows which rules can work."""
+    real, today = [e for e in events if e["kind"] != "test.event"], datetime.now(timezone.utc).strftime("%Y-%m-%d")
+    seen = {k: today for e in real for k in (map(watch.kind_of, e["data"]["sends"]) if e["data"].get("sends") else [e["kind"]])}
+    if real or test:
+        await con.execute("UPDATE agents SET last_event=GREATEST(last_event,%s),seen=CASE WHEN seen@>%s THEN seen ELSE seen||%s END,tested_at=CASE WHEN %s THEN now() ELSE tested_at END "
+                          "WHERE org_id=%s AND id=%s", (max((e["ts"] for e in real), default=None), Jsonb(seen), Jsonb(seen), test, agent["org_id"], agent["id"]))
 
 
 async def _store(con, agent, events):

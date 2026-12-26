@@ -237,13 +237,13 @@ c.stop_if_idle()`], env);
   // The guide, as a person goes it. The installer itself is tried in a container (docs/laptop.md); here its last steps are done by hand.
   const log = join(tmp, 'shop.log'); writeFileSync(log, '');
   check('an empty account shows the way', (await p.textContent('#dashtools')).includes('Añade tu primer servicio'));
-  const connect = async (name, file, shot) => {
+  const connect = async (name, file, has, shot) => {
     await p.click('[data-sec=agentes]'); await p.click('#content [data-svc=new]');
     await p.fill('#svName', name); await p.click('[data-svc=system][data-id=windows]'); await p.click('[data-svc=system][data-id=linux]'); check(`${name}: the name stays when the system changes`, await p.inputValue('#svName') === name);
-    await p.uncheck('#svSsh'); await p.click('#svcForm button.btn:not([type=button])'); await until('without a log it says so', async () => (await p.textContent('#toast')).includes('al menos un registro'));
+    for (const h of has) await p.check(`[data-has=${h}]`); await p.uncheck('#svSsh'); await p.click('#svcForm button.btn:not([type=button])'); await until('without a log it says so', async () => (await p.textContent('#toast')).includes('al menos un registro'));
     await p.click('[data-svc=addLog]'); await p.fill('[data-k=name]', 'shop.log'); await p.click('#svcForm button.btn:not([type=button])'); await until('a short path is refused', async () => (await p.textContent('#toast')).includes('completa'));
     await p.fill('[data-k=name]', file); if (shot) await p.screenshot({path: join(shots, 'service-form.png')});
-    await p.click('#svcForm button.btn:not([type=button])'); await p.waitForSelector('#svcCommand');
+    await p.click('#svcForm button.btn:not([type=button])'); await p.waitForSelector('#svcCommand'); await until(`${name}: says what it will watch and what not yet`, async () => (await p.locator('#svcWatch [data-state=listening]').count()) > 0 && (await p.locator('#svcWatch details[data-state=needs]').count()) > 0);
     if (shot) await p.screenshot({path: join(shots, 'service-command.png')});
     const words = (await p.textContent('#svcCommand')).split(' ontagio ')[1].split(' '), o = Object.fromEntries(words.flatMap((w, i) => w.startsWith('--') ? [[w.slice(2), words[i + 1]]] : []));
     const conf = join(tmp, name + '.json'); writeFileSync(conf, JSON.stringify({url: `http://localhost:${REAL}`, every_seconds: 5, logs: [{file, parser: 'app', service: name}], services: [{name: 'console', url: `http://localhost:${REAL}/healthz`}], location: {label: 'ES', lat: 40.4, lon: -3.7}, destinations: [{label: 'Google', lat: 37.4, lon: -122.1}]}));
@@ -254,14 +254,18 @@ c.stop_if_idle()`], env);
     await until(`${name}: Connected`, async () => (await p.textContent('#svcDone')).includes('Conectado'), 12000); if (shot) await p.screenshot({path: join(shots, 'service-done.png')});
     await p.click('[data-svc=finish]'); await p.waitForSelector('#svcEvents'); return run;
   };
-  const agent = await connect('shop', log, true), second = await connect('other', join(tmp, 'other.log'));
+  const agent = await connect('shop', log, ['accounts', 'personal'], true), second = await connect('other', join(tmp, 'other.log'), ['iot']);
   let text = '{"event": "session_start", "user": "SECRET"}\n';
   for (let i = 0; i < 12; i++) text += `{"event": "login_failed", "user": "SECRET", "src_ip": "203.0.113.9"}\n`;
-  appendFileSync(log, text);
+  text += '{"ontagio": 1, "type": "access.other_user", "reason": "order_of_somebody_else", "src_ip": "203.0.113.9", "text": "SECRET"}\n{"ontagio": 1, "type": "call.spam"}\n';
+  appendFileSync(log, text); appendFileSync(join(tmp, 'other.log'), '{"ontagio": 1, "type": "device.unknown"}\n');
   await p.click('[data-sec=agentes]');
   check('both services in the list', await p.locator('#svcList tbody tr').count() === 2); await p.screenshot({path: join(shots, 'services.png')});
   await p.click('[data-sec=tickets]');
   await until('refused sign-ins become a ticket', async () => (await p.textContent('#content')).includes('Muchos inicios de sesión rechazados'), 15000);
+  await until('the most important alert comes first, for personal data as critical', async () => /datos de otro usuario/.test(await p.textContent('.kcol:nth-child(3) .kc >> nth=0')) && (await p.textContent('.kcol:nth-child(3) .kc >> nth=0')).includes('crítico'), 15000);
+  await p.click('.kc:has-text("datos de otro usuario")'); check('it says what, why and what next, and asks for a person', (t => ['Qué ha pasado', 'Por qué importa', 'Cuentas de usuario', 'Qué hacer ahora', 'order_of_somebody_else'].every(x => t.includes(x)))(await p.textContent('#dlg')) && (await p.textContent('#review')).includes('72 horas'));
+  await p.locator('#dlg').screenshot({path: join(shots, 'alert.png')}); await p.click('[data-act=close]'); check('no case was opened by a rule', await p.evaluate(async () => (await (await fetch('/api/state')).json()).incidents.length === 0));
   // The other program on the same database: an operator writes, and the company reads it.
   start(['-m', 'ontagio', 'serve-staff', '--port', String(INSIDE)], env);
   await until('the staff app starts beside the console', async () => (await fetch(`http://localhost:${INSIDE}/healthz`)).ok, 30000);
@@ -277,10 +281,13 @@ c.stop_if_idle()`], env);
   check('no private text from the log', !st.includes('SECRET') && JSON.parse(st).agents[0].snapshot.ports.length > 0);
   check('the agent has no complaints', agent.out === '', agent.out);
   await p.click('[data-sec=agentes]'); await p.click('tr:has-text("shop") [data-svc=open]'); await until('its own events and alerts', async () => (await p.textContent('#svcEvents')).includes('203.0.113.') && (await p.textContent('#svcTickets')).includes('Muchos inicios')); await p.screenshot({path: join(shots, 'service.png'), fullPage: true});
+  await until('a suggestion, not a tick', async () => (await p.textContent('#svcSuggest')).includes('Llamadas de voz') && !(await p.textContent('#svcHas')).includes('Llamadas')); await p.click('[data-svc=yes][data-item=voice]'); await until('one click ticks it', async () => (await p.textContent('#svcHas')).includes('Llamadas de voz') && !(await p.locator('#svcSuggest').count()));
+  await p.click('#content [data-svc=has]'); await p.uncheck('#dlg [data-has=accounts]'); await p.check('#dlg [data-has=uploads]'); await p.fill('#dlg #svOther', 'mesas'); await p.locator('#dlg').screenshot({path: join(shots, 'service-has.png')}); await p.click('#svcHasForm button.btn'); await until('the ticks change, and the rules follow', async () => (await p.textContent('#svcHas')).includes('Subida de archivos') && await p.locator('#svcWatch [data-rule=upload_dangerous]').count() === 1 && await p.locator('#svcWatch [data-rule=other_user_data]').count() === 0);
+  await p.click('#svcWatch details[data-rule=upload_dangerous] summary'); await p.screenshot({path: join(shots, 'service-watch.png'), fullPage: true}); await p.locator('#svcWatch').screenshot({path: join(shots, 'service-watch-card.png')});
   await p.click('[data-svc=remove]'); await p.locator('#dlg').screenshot({path: join(shots, 'service-remove.png')}); await p.click('[data-svc=removeYes]');
   await until('one is removed, the other stays', async () => await p.locator('#svcList tbody tr').count() === 1 && (await p.textContent('#svcList')).includes('other'));
   await until('the removed one is refused', async () => agent.out.includes('unknown_agent'), 15000);
-  await until('the other still sends', async () => (await p.textContent('#svcList')).includes('● activo') && second.out.replace(/cannot read[^\n]*\n/g, '') === '', 8000);
+  await until('the other still sends', async () => (await p.textContent('#svcList')).includes('● activo') && second.out.replace(/can(?:not)? read[^\n]*\n/g, '') === '', 8000);
   await p.click('[data-sec=tickets]'); check('its past stays', (await p.textContent('#content')).includes('Muchos inicios'));
   await p.click('#app [data-l=en]'); await p.click('[data-sec=agentes]'); await p.click('#content [data-svc=new]'); check('the guide in English', (await p.textContent('#svcForm')).includes('What do you want to watch?')); await p.setViewportSize({width: 390, height: 800}); await p.waitForTimeout(200); await p.screenshot({path: join(shots, 'service-form-phone.png'), fullPage: true});
 }

@@ -16,6 +16,7 @@ CHANGES = {
     "/api/services": ("services", {"name": "late", "system": "linux", "logs": [{"from": "ssh"}]}),
     f"/api/agents/{N}/revoke": ("agents/1/revoke", {}),
     f"/api/services/{N}/command": ("services/1/command", {}), f"/api/services/{N}/cancel": ("services/1/cancel", {}),
+    f"/api/services/{N}/has": ("services/1/has", {"has": ["voice"], "other": "x"}),
     "/api/settings": ("settings", {"org": "Late", "dpo": "x"}),
     "/api/layout": ("layout", {"layout": {"late": 1}}),
     "/api/alerts/{job}": ("alerts/settings", {"email_on": True, "min_severity": "low", "lang": "es"}),

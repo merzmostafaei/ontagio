@@ -53,9 +53,9 @@ def setup(app, ctx):
             for i in range(0, len(events), ingest.PART):
                 async with ctx.db.tenant(a["org_id"]) as con:
                     await lock_org(con, a["org_id"])
-                    if not await one(con, "UPDATE agents SET last_event=GREATEST(last_event,%s) WHERE org_id=%s AND id=%s AND revoked IS NULL RETURNING id",
-                                     (max(e["ts"] for e in events[i:i + ingest.PART]), a["org_id"], a["id"])):
+                    if not await one(con, "SELECT id FROM agents WHERE org_id=%s AND id=%s AND revoked IS NULL", (a["org_id"], a["id"])):
                         break
+                    await ingest.note(con, a, events[i:i + ingest.PART])
                     stored += await ingest._store(con, a, events[i:i + ingest.PART])
         return answer({"stored": stored, "unknown": unknown, "refused": refused})
     app.router.add_post("/ingest/wazuh", take)

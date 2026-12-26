@@ -135,21 +135,20 @@ Your computer, in the Ontagio folder, everything committed. Nothing goes to GitH
 
 ```sh
 ./run.sh test && ./secrets-check.sh
-V=1.0.0                                        # a new name each time
-git archive --format=tar.gz -o ontagio-$V.tar.gz HEAD
-sha256sum ontagio-$V.tar.gz
-scp ontagio-$V.tar.gz root@console.your-domain.es:/root/
+F=$(deploy/make-release.sh .)                  # with the agent; prints ontagio-VERSION.tar.gz
+sha256sum $F
+scp $F root@console.your-domain.es:/root/
 ```
 
 On the server:
 
 ```sh
-cd /root && sha256sum ontagio-1.0.0.tar.gz     # the same number?
-mkdir unpacked && tar -xzf ontagio-1.0.0.tar.gz -C unpacked
+cd /root && sha256sum ontagio-VERSION.tar.gz     # the same number?
+mkdir unpacked && tar -xzf ontagio-VERSION.tar.gz -C unpacked
 cp unpacked/deploy/server/server.env.example /etc/ontagio-server/server.env
 ip -br address show scope global               # which public addresses has this server?
 nano /etc/ontagio-server/server.env            # DOMAIN, PUBLIC_ADDRESSES and ADMIN_ADDRESSES
-unpacked/deploy/server/install.sh /root/ontagio-1.0.0.tar.gz
+unpacked/deploy/server/install.sh /root/ontagio-VERSION.tar.gz
 ```
 
 **`PUBLIC_ADDRESSES`**: the IPv4 address, and for IPv6 the network: from `2a01:…:1::1/64` write `2a01:…:1::/64`. Compare them with
@@ -235,11 +234,11 @@ backup. Without it nobody with an authenticator app can sign in; together with a
 
 ## 9. Connect the first agent
 
-1. In the console: **Agentes** → add → save `agent.json`. Its token is shown once.
-2. On the client's server, copy `agent.json` and `ontagio_agent.py` (from `https://console.your-domain.es/agent/ontagio_agent.py`).
-3. `chmod 600 agent.json`, then `python3 ontagio_agent.py agent.json --show`: read what would be sent. Nothing is sent yet.
-4. Install it as a service with its own user: `deploy/agent/README.md`. There is also how to update and remove it.
-5. The console shows the agent as active in about 30 seconds.
+1. In the console: **Servicios** → "Añade tu primer servicio", and follow the page. It shows one command for the client's server, valid once and for a limited time.
+2. Paste it there. It shows what it will change and asks first. The server needs no access to our repositories.
+3. The page says "Conectado" when the test event has arrived.
+
+On a server with a public address no tunnel is needed (`services.tunnel` is false). How to check, update and remove the agent: `agent/README.md`.
 
 The agent also works without the WireGuard tunnel. For the tunnel see the end of this page.
 
@@ -352,7 +351,7 @@ You find a problem hours after an update:
 
 ```sh
 /opt/ontagio/current/deploy/server/rollback.sh             # to the release before
-/opt/ontagio/current/deploy/server/rollback.sh 1.0.0       # or to this one
+/opt/ontagio/current/deploy/server/rollback.sh VERSION     # or to this one
 ```
 
 **When the database must go back too.** Changes of the database only go forward. If the newer release changed it, the older one

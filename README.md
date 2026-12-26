@@ -1,7 +1,6 @@
 # Ontagio
 
-Security operations and GDPR/AEPD compliance for products built with AI. First clients: Ximeron Lab, then Ximeron.
-Plan and decisions: `docs/plan.md`. Original designs: `design/`.
+Security operations and GDPR/AEPD compliance for products built with AI. Plan and decisions: `docs/plan.md`. What is missing or untested: `docs/todo.md`. Original designs: `design/`.
 
 ## Start
 
@@ -31,13 +30,15 @@ Before a commit: `./secrets-check.sh`.
 
 It listens only on this machine. How the parts fit together: `server/ontagio/features.py` and `web/parts/README.md`.
 
-## Connect a server
+## On a laptop that runs all day
 
-In **Agentes**, add an agent and save its `agent.json`. On the server: `chmod 600 agent.json`, look at what would be sent with
-`python3 ontagio_agent.py agent.json --show`, then start it without `--show`. `agent/example-lab.json` is an example for Ximeron Lab.
+`sudo ./deploy/laptop/install.sh` on a fresh Ubuntu 24.04 (clone with `--recurse-submodules`). Install, sign in, update, backup, restore: `docs/laptop.md` (Persian).
 
-The agent only reads. It sends kinds of events, times, services, remote addresses, open ports and disk/CPU/memory use;
-never log lines, user names or session ids.
+## Connect a service
+
+In Ontagio open **Servicios**, then "Añade tu primer servicio", and follow the page. It gives one command for Linux, macOS or Windows; the program itself is in
+its own repository, `ontagio-agent`, here as the submodule `agent/`. The agent only reads. It sends kinds of events, times, services, remote addresses,
+open ports and disk/CPU/memory use; never log lines, user names or session ids.
 
 ## Works now
 
@@ -50,4 +51,4 @@ console (simulation only), plans with a mock payment provider, and the files for
 ## Not done
 
 No real payment provider, no sign-up by strangers, no command is ever carried out on a client's server.
-Not ready for real customers: it has never run on a real server, no person from outside has reviewed its security, and the AEPD draft needs a review by a data protection officer.
+Not ready for real customers: it has only run in test containers, no person from outside has reviewed its security, and the AEPD draft needs a review by a data protection officer.

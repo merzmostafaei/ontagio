@@ -1,0 +1,32 @@
+# What is missing, broken or untested
+
+Most important first. "Untested" means: written, but never run in the real thing.
+
+## Before real customers
+
+1. **Untested: the kit on a real laptop.** Install, update, backup and restore ran in an Ubuntu 24.04 container. Closing the lid, real sleep, a real reboot and weeks of running did not.
+2. **Untested: a real server on the internet.** Tunnels ran between containers, also behind a simulated router. Provider firewalls, real NAT and networks that block UDP did not.
+3. **Untested: Wazuh.** Its files were only checked. Never started: the central part on the laptop, the agent beside ours, "a system file changed", "possible malicious program".
+4. **Untested: Windows installer.** Only its syntax was read. Tasks, permissions, WireGuard and the event log were never run.
+5. **Untested: macOS installer.** Never run.
+6. **The disk of the laptop is not encrypted** (decided for now). Whoever holds the laptop can read the data.
+7. **The nightly backup stays on the same disk** until its folder is changed to a USB disk (docs/laptop.md, part 7).
+8. **Nobody is told when the laptop itself is off.** Nothing outside watches it.
+9. **E-mails stay on the laptop** (Mailpit). A real mail account is needed to reach a person who is not at the laptop.
+10. **Payments are a simulation.** No provider is connected.
+11. **Legal texts** (privacy notice, contract as a processor, the AEPD form) need a lawyer.
+
+## Limits to know
+
+12. **Most of the new rules need the service to write its own events** (agent/docs/events.md): expensive calls, leaked keys, exports, refunds… No log of a program we do not know says this. Until then the page shows "needs this log".
+13. **"Active" for a rule fed by the service itself means that the program said it can send the event.** Ontagio cannot check that it really will.
+14. **A server behind a home router cannot be reached**, unless it is in the same network as the laptop. The page explains it. A small relay server would solve it, and costs money.
+15. **"Sudden mass sending" and "sudden rise in AI usage" compare with the last seven days.** In the first week only the fixed limit (300 and 200 in ten minutes) counts.
+16. The response console only simulates. Ontagio blocks nothing.
+17. The AI (Claude API) is off. Its part was only tested against a stand-in.
+18. The GitHub workflow that tries the macOS and Windows installers is started by hand only: private repositories have limited free minutes.
+
+## Smaller
+
+19. Corrections from the last reviews of S2 and S11: see [plan.md](plan.md).
+20. New alert types have a general title in e-mails; the full text is in the console.

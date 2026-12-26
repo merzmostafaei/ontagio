@@ -29,7 +29,7 @@ from aiohttp import web
 from psycopg.errors import UniqueViolation
 from psycopg.types.json import Jsonb
 
-from . import auth, ingest, rules
+from . import auth, ingest, rules, watch
 from .db import ago, audit, lock_org, now, one, rows
 from .errors import Refused
 from .web_tools import IP, USER, answer, body_of
@@ -218,12 +218,12 @@ class Services:
             raise Refused("name_needed")
         if system not in SYSTEMS:
             raise Refused("system_needed")
-        logs = clean_logs(system, b.get("logs"))
+        logs, (has, other) = clean_logs(system, b.get("logs")), watch.clean_has(b.get("has", []), b.get("other", ""))
         async with self.db.acting(user) as con:
             if (await one(con, "SELECT count(*) AS n FROM agents WHERE org_id=%s AND revoked IS NULL", (user["org_id"],)))["n"] >= MOST:
                 raise Refused("too_many_services")
-            n = (await one(con, "INSERT INTO agents(org_id,name,platform,system,logs,wazuh,token) VALUES(%s,%s,%s,%s,%s,%s,%s) RETURNING id",
-                           (user["org_id"], name, SYSTEMS[system], system, Jsonb(logs), self.wazuh and self.tunnel and b.get("wazuh") is not False, auth.token_hash(secrets.token_hex(32)))))["id"]
+            n = (await one(con, "INSERT INTO agents(org_id,name,platform,system,logs,wazuh,token,has,other,other_at) VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,CASE WHEN %s='' THEN NULL ELSE now() END) RETURNING id",
+                           (user["org_id"], name, SYSTEMS[system], system, Jsonb(logs), self.wazuh and self.tunnel and b.get("wazuh") is not False, auth.token_hash(secrets.token_hex(32)), Jsonb(has), other, other)))["id"]
             await audit(con, user["org_id"], user["id"], "agent.add", f"agent:{n}", name=name)
             return await self.fresh(con, user, n)
 
@@ -352,22 +352,23 @@ class Services:
         """The page of one service: what is known, and its own last events and tickets."""
         org = user["org_id"]
         async with self.db.tenant(org) as con:
-            if not await one(con, "SELECT 1 FROM agents WHERE org_id=%s AND id=%s AND revoked IS NULL", (org, n)):
+            a = await one(con, "SELECT system,logs,wazuh,problems,has,not_has,seen FROM agents WHERE org_id=%s AND id=%s AND revoked IS NULL", (org, n))
+            if not a:
                 raise LookupError
             events = await rows(con, "SELECT ts,kind,service,src_ip,suspicious,data FROM events WHERE org_id=%s AND agent_id=%s ORDER BY ts DESC,id DESC LIMIT 100", (org, n))
-            tickets = await rows(con, "SELECT number,rule,severity,stage,verdict,count,last_ts FROM tickets WHERE org_id=%s AND agent_id=%s ORDER BY stage='closed',last_ts DESC LIMIT 50", (org, n))
-        return {"events": events, "tickets": tickets}
+            tickets = await rows(con, "SELECT number,rule,severity,stage,verdict,count,last_ts FROM tickets WHERE org_id=%s AND agent_id=%s ORDER BY stage='closed',array_position(ARRAY['critical','high','medium','low'],severity),last_ts DESC LIMIT 50", (org, n))
+        return {"events": events, "tickets": tickets, "watch": watch.view(a), "suggest": watch.suggest(a)}
 
 
 async def state(ctx, con, user):
     s = ctx.services
     wire = s.wire() if s.tunnel else None
     out = {}
-    for a in await rows(con, "SELECT id,system,logs,wazuh,enroll IS NOT NULL AS enroll,enroll_until,enroll_used,enrolled_at,tested_at,last_seen,last_event,lost_events,lost_gaps,lost_at,problems,"
+    for a in await rows(con, "SELECT id,system,logs,wazuh,has,other,enroll IS NOT NULL AS enroll,enroll_until,enroll_used,enrolled_at,tested_at,last_seen,last_event,lost_events,lost_gaps,lost_at,problems,"
                         "to_jsonb(t) AS t FROM agents a LEFT JOIN LATERAL (SELECT public_key,port,endpoints,extract(epoch FROM opened_at) AS opened FROM tunnels t WHERE t.org_id=a.org_id "
                         "AND t.id=CASE WHEN a.enroll IS NOT NULL AND a.enroll_used IS NULL THEN a.new_tunnel_id ELSE a.tunnel_id END) t ON true WHERE a.org_id=%s AND a.revoked IS NULL", (user["org_id"],)):
         t = a["t"] and a["t"] | {"opened_at": ago(time.time() - (a["t"]["opened"] or 0))}
-        out[a["id"]] = {k: a[k] for k in ("system", "logs", "wazuh", "last_event", "lost_events", "lost_gaps", "lost_at", "problems")} | s.view(a, t, wire)
+        out[a["id"]] = {k: a[k] for k in ("system", "logs", "wazuh", "has", "other", "last_event", "lost_events", "lost_gaps", "lost_at", "problems")} | s.view(a, t, wire)
     return {"tunnel": s.tunnel, "wazuh": s.wazuh and s.tunnel, "version": s.program.version, "ready": bool(s.program.version) and (not s.tunnel or bool(wire)), "each": out}
 
 
@@ -441,6 +442,11 @@ def setup(app, ctx):
     async def address(r):
         return await s.address(r[USER], int(r.match_info["n"]), await body_of(r))
 
+    async def has(r):
+        b = await body_of(r)
+        async with ctx.db.acting(r[USER]) as con:
+            return await watch.change(con, r[USER], int(r.match_info["n"]), b)
+
     async def look(r):
         return await s.one_service(r[USER], int(r.match_info["n"]))
     app.router.add_post("/api/services", job(add))
@@ -448,6 +454,7 @@ def setup(app, ctx):
     app.router.add_post(n + "/cancel", job(cancel))
     app.router.add_post(n + "/code", job(code))
     app.router.add_post(n + "/address", job(address))
+    app.router.add_post(n + "/has", job(has))
     app.router.add_get(n, job(look))
     entrance(app, ctx)
 

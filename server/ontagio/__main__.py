@@ -1,6 +1,6 @@
 """python -m ontagio serve [--demo] | serve-staff [--demo] | stop | add-user | add-staff | reset-2fa | reset-password | check-log |
 deactivate-user | erase-user | deactivate-org | backup | restore FILE [--key-lost] | new-key | import-sqlite FILE | alert-operator WORD |
-internal-account on|off"""
+internal-account on|off | other-items"""
 import argparse
 import asyncio
 import getpass
@@ -18,7 +18,7 @@ from pathlib import Path
 
 from aiohttp import web
 
-from . import alerts, auth, authlog, billing, config, keys as keyfile, mail, people, pg, restore, signin, sqlite_import, staff
+from . import alerts, auth, authlog, billing, config, keys as keyfile, mail, people, pg, restore, signin, sqlite_import, staff, watch
 from .app import make_app, make_entrance
 from .cases import AEPD_SECONDS
 from .db import DB, StaffDB, lock_org, now, one, rows
@@ -28,7 +28,7 @@ from .people import STAFF_ORG
 from .web_tools import Ctx
 
 COMMANDS = ("serve", "serve-staff", "stop", "add-user", "add-staff", "reset-2fa", "reset-password", "check-log",
-            "deactivate-user", "erase-user", "deactivate-org", "backup", "restore", "new-key", "import-sqlite", "alert-operator", "internal-account")
+            "deactivate-user", "erase-user", "deactivate-org", "backup", "restore", "new-key", "import-sqlite", "alert-operator", "internal-account", "other-items")
 
 
 async def add_user(db, org, email, name, password, role="customer"):
@@ -352,6 +352,10 @@ def main():
                   "without it the authenticator apps stop working, and together with the backup it opens them.")
         elif a.command == "restore":
             restore.run(cluster, database, a.file, stamp, None if a.key_lost else keyfile.load(folder / "server.key"))
+        elif a.command == "other-items":            # what people typed under "Something else": which items to add to web/watch.json
+            cluster.prepare(database)
+            with cluster.connect(database, pg.SUPER) as con:
+                print("\n".join(f"{day}  {text}" for day, text in watch.others(con)) or "Nobody has typed anything yet.")
         elif a.command == "internal-account":
             if str(a.file) not in ("on", "off"):
                 sys.exit("internal-account on, or internal-account off")

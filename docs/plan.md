@@ -1,6 +1,6 @@
 # Ontagio: plan
 
-Written 2026-12-24 from `design/soc-v2/` (page and DESIGN_PROMPT.md). First clients: Ximeron Lab, then Ximeron.
+Written 2026-12-24 from `design/soc-v2/` (page and DESIGN_PROMPT.md).
 
 ## Decisions
 
@@ -55,6 +55,11 @@ The last independent review of the whole: ready for a test server, not yet for r
 
 Next, only with the owner: a test server (`docs/deploy.md`, all checks of step 10), a real restore, an update and rollback there, a real mail account,
 the legal questions, and the origin of `web/world.json`. Rule of the owner: a finished, tested part is checked for secrets and pushed at once; unfinished work on its own branch; never by force.
+
+### State (2026-12-26): one laptop, "Connect a service", what a service has
+
+Done: the kit for one laptop ([laptop.md](laptop.md)), the own repository [ontagio-agent](../agent), the guided setup with tunnels, the internal account of the owner,
+and the checklist with its alerts ([watch.md](watch.md)). What is missing or untested: [todo.md](todo.md).
 
 ### Done: corrections from the last reviews of S2 and S11 (S12c)
 

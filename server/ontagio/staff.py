@@ -22,7 +22,7 @@ from .web_tools import IP, USER, answer, body_of
 
 COOKIE, PENDING = "ontagio_staff_session", "ontagio_staff_pending"
 OWN = WEB.parent / "web-staff"          # not inside web/: the console gives out everything in there
-FILES = ("words.js", "app.css", "vendor/space-grotesk-latin-wght-normal.woff2", "vendor/jetbrains-mono-latin-wght-normal.woff2")
+FILES = ("words.js", "watch.json", "app.css", "vendor/space-grotesk-latin-wght-normal.woff2", "vendor/jetbrains-mono-latin-wght-normal.woff2")
 DAYS = 90               # how far back the notices for the admin go
 AEPD = timedelta(seconds=cases.AEPD_SECONDS)
 SILENT = "a.revoked IS NULL AND a.last_seen<%s"

@@ -1,5 +1,5 @@
 import {createScene, services} from './scene.js';
-import {RULE, KIND, SEV, VERDICT, AGENT, CASE, FIELD} from './words.js';
+import {RULE, KIND, SEV, VERDICT, AGENT, CASE, FIELD, WATCH, loadWatch} from './words.js';
 import people from './parts/people.js';
 import alerts from './parts/alerts.js';
 import ai from './parts/ai.js';
@@ -128,11 +128,11 @@ const WIDGETS = {
     o.forEach(t => { by[t.rule] = (by[t.rule] || 0) + t.count; });
     return `<div class="grid g2" style="gap:8px;margin-bottom:10px;grid-template-columns:1fr 1fr">${stat(L('Riesgo alto', 'High risk'), n('high', 'critical'), '', n('high', 'critical') ? 'warn' : '')}${stat(L('Medio', 'Medium'), n('medium'))}</div>
       ${Object.entries(by).sort((a, b) => b[1] - a[1]).slice(0, 5).map(([r, c]) => frow(w(RULE, r), `<span class="mono">${c}</span>`)).join('') || empty(L('Ninguna regla se ha activado.', 'No rule has fired.'))}`; }},
-  tk: {title: ['Tickets', 'Tickets'], at: [9, 6, 3, 3], html: () => S.tickets.slice(0, 8).map(t =>
+  tk: {title: ['Tickets', 'Tickets'], at: [9, 6, 3, 3], html: () => [...S.tickets].sort(urgent).slice(0, 8).map(t =>
     `<div class="frow"><span>#${t.number} ${w(RULE, t.rule)}</span>${t.stage === 'closed' ? `<span class="faint">${L('cerrado', 'closed')}</span>` : `<span class="pill2 ${t.stage === 'L3' ? 'badge-warn' : 'badge-ok'}">${t.stage}</span>`}</div>`).join('') || empty(L('Sin tickets.', 'No tickets.'))},
   tree: {title: ['Árbol de activos', 'Asset tree'], at: [0, 9, 5, 4], html: tree},
   find: {title: ['Informe · hallazgos', 'Report · findings'], at: [5, 9, 7, 4], html: () => {
-    const t = openTickets().sort((a, b) => 'critical high medium low'.indexOf(a.severity) - 'critical high medium low'.indexOf(b.severity) || b.last_ts - a.last_ts)[0];
+    const t = openTickets().sort(urgent)[0];
     if (!t) return empty(L('No hay ningún ticket abierto. Aquí verás los datos del más grave.', 'No open ticket. The facts of the most serious one appear here.'));
     return findings(t) + `<button class="btn ghost sm" data-ticket="${t.number}" style="margin-top:8px">${L('Abrir ticket', 'Open ticket')}</button>`; }},
   logs: {title: ['Flujo de eventos', 'Event stream'], at: [0, 13, 12, 3], extra: true, html: () => S.events.slice(0, 30).map(e =>
@@ -143,10 +143,21 @@ function findings(t) {
     (t.data.src_ip ? frow(L('Dirección de origen', 'Source address'), `<span class="mono warn">${esc(t.data.src_ip)}</span>`) : '') +
     (t.data.service ? frow(L('Servicio', 'Service'), esc(t.data.service)) : '') + (t.data.port ? frow(L('Puerto', 'Port'), `<span class="mono">${t.data.port}</span>`) : '') +
     (t.data.process ? frow(L('Proceso', 'Process'), `<span class="mono">${esc(t.data.process)}</span>`) : '') + (t.data.percent ? frow(L('Uso', 'Use'), t.data.percent + '%') : '') +
+    (t.data.type ? frow(L('Tipo de aviso', 'Type of report'), KIND[t.data.type] ? w(KIND, t.data.type) : `<span class="mono">${esc(t.data.type)}</span>`) : '') + (t.data.reason ? frow(L('Motivo', 'Reason'), `<span class="mono">${esc(t.data.reason)}</span>`) : '') +
+    (t.data.amount ? frow(L('Cantidad en 10 minutos', 'Number within 10 minutes'), t.data.amount.toLocaleString()) : '') +
     (t.data.failures ? frow(L('Fallos antes de entrar', 'Failures before sign-in'), t.data.failures) : '') +
     frow(L('Eventos', 'Events'), `<span class="mono">${t.count}</span>`) + frow(L('Primero / último', 'First / last'), `${date(t.first_ts)} / ${date(t.last_ts)}`) +
     frow(L('Gravedad', 'Severity'), w(SEV, t.severity)) + (t.verdict ? frow(L('Decisión', 'Decision'), w(VERDICT, t.verdict)) : '');
 }
+// What happened, why it matters for this service, and what to do next: in plain words from watch.json.
+function explain(t) {
+  const x = WATCH.rules.find(r => r.id === t.rule); if (!x) return '';
+  const has = S.services.each[t.agent_id]?.has || [], items = WATCH.groups.flatMap(g => g.items).filter(i => has.includes(i.id) && [...(x.for || []), ...(x.higher || [])].includes(i.id));
+  const part = (title, text) => `<p style="margin:0 0 8px"><b>${title}</b><br>${text}</p>`;
+  return `<div class="note" id="explain" style="margin-bottom:12px">${part(L('Qué ha pasado', 'What happened'), esc(L(...x.what)))}${part(L('Por qué importa', 'Why it matters'), esc(L(...x.why)) + (items.length ? ' ' + L('Este servicio tiene', 'This service has') + ': ' + items.map(i => esc(L(...i.name))).join(', ') + '.' : ''))}${part(L('Qué hacer ahora', 'What to do now'), esc(L(...x.next)))}</div>
+    ${t.data.review && t.stage !== 'closed' ? `<div class="note amber" id="review" style="margin-bottom:12px"><b>${L('Puede ser una fuga de datos.', 'This may be a data leak.')}</b> ${L('Has dicho que este servicio guarda datos personales, de salud o financieros. Que lo revise hoy una persona. Ontagio no decide si es una brecha, y el plazo de 72 horas no empieza hasta que tú lo confirmes abajo.', 'You said that this service keeps personal, health or financial data. Let a person look at it today. Ontagio does not decide whether it is a breach, and the 72 hours do not begin until you confirm it below.')}</div>` : ''}`;
+}
+const urgent = (a, b) => (a.stage === 'closed') - (b.stage === 'closed') || 'critical high medium low'.indexOf(a.severity) - 'critical high medium low'.indexOf(b.severity) || b.last_ts - a.last_ts;
 const openNodes = new Set();
 function tree() {
   if (!S.agents.length) return noAgents();
@@ -254,7 +265,7 @@ const PAGES = {
         `<tr><td class="mono">#${c.number}</td><td>${w(RULE, c.rule)}</td><td>${pill(CASE, c.status)}</td><td>${date(c.aware_at)}</td><td><button class="btn ghost sm" data-case="${c.number}">${L('Abrir', 'Open')}</button></td></tr>`).join('')}</tbody></table>`
         : empty(L('Sin casos. Un caso se abre cuando tú marcas un ticket como brecha de datos personales.', 'No cases. A case opens when you mark a ticket as a personal data breach.'))}</div>`; },
   tickets: () => {
-    const col = (stage, title, cls, by, byCls) => { const list = S.tickets.filter(t => t.stage === stage).slice(0, 40);
+    const col = (stage, title, cls, by, byCls) => { const list = S.tickets.filter(t => t.stage === stage).sort(stage === 'closed' ? () => 0 : urgent).slice(0, 40);
       return `<div class="kcol"><div class="kh">${cls ? `<span class="sev ${cls}"></span>` : ''}${title}${by ? ` <span class="by ${byCls}">${by}</span>` : ''}</div>${list.map(t => `<button class="kc" data-ticket="${t.number}" ${t.verdict === 'breach' && stage !== 'closed' ? 'style="border-color:rgba(247,97,90,.35)"' : ''}><div class="ti">#${t.number} ${w(RULE, t.rule)}</div><div class="me" style="flex-wrap:wrap"><span class="sev ${SEV[t.severity][2]}"></span>${w(SEV, t.severity)} · ${esc(t.agent)} · ${esc(subject(t))} · ${t.count} ${L('ev.', 'ev.')}${t.verdict ? ` <span class="tag3 ${VERDICT[t.verdict]?.[2] || ''}">${w(VERDICT, t.verdict)}</span>` : ''}</div></button>`).join('') || empty('—')}</div>`; };
     const r = L('reglas', 'rules');
     return `<div class="note" style="margin-bottom:14px">${L('Las reglas de detección crean los tickets y cierran solas los de L1 tras 24 h sin novedades y los servicios que se recuperan. Lo grave va a <b class="hl">L3, una persona</b>. Solo una persona decide si algo es una brecha.', 'Detection rules create the tickets. They close L1 tickets after 24 quiet hours, and services that recover. Serious ones go to <b class="hl">L3, a person</b>. Only a person decides that something is a breach.')}</div>
@@ -262,7 +273,7 @@ const PAGES = {
   guia: () => {
     const step = (n, t, s) => `<div class="step"><div class="num">${n}</div><div><div class="t">${t}</div><div class="s">${s}</div></div></div>`;
     return `<div class="card" style="margin-bottom:14px"><h3>${L('Cómo empezar en 4 pasos', 'Start in 4 steps')}</h3>
-      ${step(1, L('Añade un servicio', 'Add a service'), L('En <b class="hl">Servicios</b>, di cómo se llama, qué sistema usa y qué registros se pueden leer.', 'In <b class="hl">Services</b>, say its name, its system and which logs may be read.'))}
+      ${step(1, L('Añade un servicio', 'Add a service'), L('En <b class="hl">Servicios</b>, di cómo se llama, qué tiene, qué sistema usa y qué registros se pueden leer.', 'In <b class="hl">Services</b>, say its name, what it has, its system and which logs may be read.'))}
       ${step(2, L('Pega un comando en su servidor', 'Paste one command on its server'), L('Antes de cambiar nada enseña lo que va a hacer y pregunta.', 'Before it changes anything it shows what it will do and asks.'))}
       ${step(3, L('Sigue los pasos en Ontagio', 'Follow the steps in Ontagio'), L('Ontagio comprueba cada paso. Si algo falla, dice por qué y cómo arreglarlo.', 'Ontagio checks each step. If something fails, it says why and how to fix it.'))}
       ${step(4, L('Mira que dice «Conectado»', 'See that it says “Connected”'), L('Desde ese momento, si el servicio deja de dar señal, Ontagio te avisa.', 'From then on Ontagio tells you when the service stops sending.'))}
@@ -288,11 +299,11 @@ function ticketDialog(n) {
   const t = S.tickets.find(x => x.number === n); if (!t) return;
   const b = (a, l, ghost = 'ghost') => `<button class="btn ${ghost} sm" data-tact="${a}" data-n="${n}">${l}</button>`;
   const local = new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 16);
-  dialog(`Ticket #${n} · ${w(RULE, t.rule)}`, findings(t) + frow(L('Nivel', 'Level'), t.stage === 'closed' ? `${L('cerrado por', 'closed by')} ${who(t.closed_by)} · ${date(t.closed_at)}` : t.stage) +
+  dialog(`Ticket #${n} · ${w(RULE, t.rule)}`, explain(t) + findings(t) + frow(L('Nivel', 'Level'), t.stage === 'closed' ? `${L('cerrado por', 'closed by')} ${who(t.closed_by)} · ${date(t.closed_at)}` : t.stage) +
     (t.incident ? `<button class="btn sm" data-case="${t.incident}" style="margin-top:10px">${L('Ver caso', 'See case')} #${t.incident}</button>` : '') +
     (t.comments.length ? `<div id="comments" style="margin-top:12px"><b>${L('Comentarios de Ontagio', 'Comments from Ontagio')}</b>${t.comments.map(c => `<p class="note" style="margin:6px 0;white-space:pre-wrap"><span class="faint">${date(c.ts)}</span>\n${esc(c.text)}</p>`).join('')}</div>` : '') +
     PARTS.map(p => p.ticket?.(t) || '').join('') +
-    (t.stage === 'closed' ? '' : `<div class="row" style="margin-top:14px">${b('resolved', L('Cerrar: resuelto', 'Close: resolved'))}${b('false_positive', L('Cerrar: falso positivo', 'Close: false positive'))}${t.stage !== 'L3' ? b('escalate', L('Subir a L3', 'Move to L3')) : ''}${t.verdict ? '' : b('risk', L('Marcar como riesgo', 'Mark as risk'))}</div>`) +
+    (t.stage === 'closed' ? '' : `<div class="row" style="margin-top:14px">${b('resolved', L('Cerrar: resuelto', 'Close: resolved'))}${b('false_positive', L('Falsa alarma', 'False alarm'))}${t.stage !== 'L3' ? b('escalate', L('Subir a L3', 'Move to L3')) : ''}${t.verdict ? '' : b('risk', L('Marcar como riesgo', 'Mark as risk'))}</div><p class="cap" style="margin-top:8px">${L('«Falsa alarma» cierra solo esta alerta. La regla sigue activa y avisará si vuelve a pasar.', '“False alarm” closes only this alert. The rule stays on and will tell you if it happens again.')}</p>`) +
     (t.incident ? '' : `<div class="note amber" style="margin-top:14px"><b>${L('¿Hay datos personales afectados?', 'Are personal data affected?')}</b><p style="margin:6px 0">${L('Abre un caso de brecha. El plazo de 72 h cuenta desde el momento en que tu empresa lo supo.', 'Open a breach case. The 72 h count from the moment your company knew about it.')}${t.stage === 'closed' ? ' ' + L('El ticket sigue cerrado; el caso se abre igual.', 'The ticket stays closed; the case is opened all the same.') : ''}</p>
       <div class="field"><label for="aware">${L('¿Cuándo lo supisteis? (hora de este equipo)', 'When did you know? (time on this computer)')}</label><input type="datetime-local" id="aware" value="${local}" max="${local}"></div>${b('breach', L('Abrir caso de brecha', 'Open breach case'), '')}</div>`));
 }
@@ -471,5 +482,5 @@ function stepAction(a) {
   if (a === 'enter') { step = null; start().catch(fail); }
   if (a === 'link' || a === 'code') api('login/' + a, {}).then(r => { toast(L('Enviado', 'Sent')); return nextStep(r); }).catch(stepFail);
 }
-async function start() { S = await api('state'); offset = S.now - Date.now() / 1000; $('#login').hidden = true; $('#login').innerHTML = ''; $('#app').hidden = false; shell(); render(true); poll(); }
+async function start() { S = await api('state'); if (!WATCH.rules.length) await loadWatch(); offset = S.now - Date.now() / 1000; $('#login').hidden = true; $('#login').innerHTML = ''; $('#app').hidden = false; shell(); render(true); poll(); }
 start().catch(e => { if (e.message !== 'signed_out') { showLogin(); fail(e); } });

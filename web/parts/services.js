@@ -36,7 +36,9 @@ const WHY = {
 
 export default ({L, $, $$, esc, api, state, toast, fail, dialog, closeDialog, refresh, render, pill, w, ago, date, stat, empty, RULE, SEV, go}) => {
   let open = null, draft = null, commands = {}, lineOf = {}, guided = new Set(), detail = null, busy = false, KIND = {}, AGENT = {};
-  import('../words.js').then(m => { KIND = m.KIND; AGENT = m.AGENT; });
+  let words = {WATCH: {groups: [], events: {}, rules: []}};
+  import('../words.js').then(m => { KIND = m.KIND; AGENT = m.AGENT; words = m; });
+  const items = () => words.WATCH.groups.flatMap(g => g.items), named = ids => items().filter(i => ids.includes(i.id)).map(i => esc(L(...i.name))).join(', ');
   const all = () => state().agents, S = () => state().services, more = a => S().each[a.id] || {}, viewer = () => state().user.role === 'viewer';
   const oops = e => ERR[e.message] ? toast(L(...ERR[e.message])) : fail(e);
   const btn = (act, text, id = '', cls = '') => `<button type="button" class="btn ${cls} sm" data-svc="${act}" data-id="${id}">${text}</button>`;
@@ -46,7 +48,13 @@ export default ({L, $, $$, esc, api, state, toast, fail, dialog, closeDialog, re
   const step = m => ['connected'].includes(m.step) ? '' : m.step;
 
   // --- the first step: what is it, and what may be read
-  const fresh = () => ({name: '', system: 'linux', ssh: true, wazuh: true, logs: []});
+  const fresh = () => ({name: '', system: 'linux', ssh: true, wazuh: true, logs: [], has: [], other: ''});
+  // What the service has. Nothing is required; the list itself is in watch.json.
+  const checklist = d => `<div id="svHas" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(215px,1fr));gap:10px 18px">${words.WATCH.groups.map(g => `<fieldset style="border:0;padding:0;margin:0;min-width:0"><legend class="faint" style="font-size:11px;text-transform:uppercase;letter-spacing:.06em;padding:0;margin-bottom:4px">${esc(L(...g.name))}</legend>
+      ${g.items.map(i => `<label style="display:flex;gap:8px;align-items:flex-start;margin:5px 0"><input type="checkbox" data-has="${i.id}" style="width:auto;margin-top:3px" ${d.has.includes(i.id) ? 'checked' : ''}><span>${esc(L(...i.name))}<br><span class="faint" style="font-size:11px">${esc(L(...i.why))}</span></span></label>`).join('')}</fieldset>`).join('')}</div>
+    <div class="field" style="margin-top:10px"><label for="svOther">${L('¿Algo más? (opcional)', 'Something else? (optional)')}</label><input id="svOther" maxlength="200" value="${esc(d.other)}" placeholder="${L('Por ejemplo: reservas de mesas', 'For example: table bookings')}">
+      <p class="cap">${L('Para esto Ontagio aún no tiene reglas propias: solo tendrás las alertas básicas. Guardamos el texto para saber qué añadir después.', 'Ontagio has no rules of its own for this yet: you only get the basic alerts. We keep the text to know what to add later.')}</p></div>`;
+  const ticked = () => ({has: $$('[data-has]').filter(x => x.checked).map(x => x.dataset.has), other: $('#svOther').value});
   function form() {
     const d = draft, opt = (t, on) => Object.keys(t).map(k => `<option value="${k}" ${k === on ? 'selected' : ''}>${L(...t[k])}</option>`).join('');
     const from = d.system === 'linux' ? FROM : {file: FROM.file, docker: FROM.docker};
@@ -54,6 +62,7 @@ export default ({L, $, $$, esc, api, state, toast, fail, dialog, closeDialog, re
     return `<form id="svcForm"><div class="card" style="max-width:760px">${head(1)}<h3>${d.id ? L('Conectar otra vez', 'Connect again') : L('¿Qué quieres vigilar?', 'What do you want to watch?')}</h3>
       ${d.id ? `<p class="cap">${L('El servicio conserva su historial. Cambia aquí el sistema o los registros si hace falta.', 'The service keeps its history. Change the system or the logs here if you need to.')}</p>` : ''}
       <div class="field"><label for="svName">${L('Nombre del servicio', 'Name of the service')}</label><input id="svName" maxlength="60" required value="${esc(d.name)}" ${d.id ? 'readonly' : ''} placeholder="${L('Mi tienda', 'My shop')}"></div>
+      ${d.id ? '' : `<div class="field"><label>${L('¿Qué tiene este servicio? Marca todo lo que haya. Puedes cambiarlo después.', 'What does this service have? Tick everything that applies. You can change it later.')}</label>${checklist(d)}</div>`}
       <div class="field"><label>${L('Sistema del servidor', 'System of the server')}</label><div class="seg" role="group">${Object.keys(SYSTEM).map(k => `<button type="button" data-svc="system" data-id="${k}" class="${k === d.system ? 'on' : ''}" aria-pressed="${k === d.system}">${L(...SYSTEM[k])}</button>`).join('')}</div></div>
       <div class="field"><label>${L('¿Qué registros puede leer Ontagio?', 'Which logs may Ontagio read?')}</label>
         <label class="row" style="gap:8px;margin:6px 0"><input type="checkbox" id="svSsh" style="width:auto" ${d.ssh ? 'checked' : ''}> ${d.system === 'windows' ? L('Entradas a Windows y por SSH', 'Sign-ins to Windows and over SSH') : L('Entradas al servidor por SSH', 'Sign-ins to the server over SSH')}</label>
@@ -62,21 +71,42 @@ export default ({L, $, $$, esc, api, state, toast, fail, dialog, closeDialog, re
           ${btn('dropLog', '×', i, 'ghost')}</div>`).join('')}
         ${btn('addLog', `＋ ${L('Añadir el registro de un programa', 'Add the log of a program')}`, '', 'ghost')}</div>
       ${S().wazuh ? `<label class="row" style="gap:8px;margin:10px 0"><input type="checkbox" id="svWazuh" style="width:auto" ${d.wazuh ? 'checked' : ''} ${d.id ? 'disabled' : ''}> ${L('Avisar también si cambian archivos del sistema (Wazuh, solo mira)', 'Also tell me when files of the system change (Wazuh, it only looks)')}</label>` : ''}
-      <p class="cap">${L('Ontagio recibe solo el tipo de suceso, la hora y la dirección remota. Nunca el texto del registro, mensajes, llamadas ni contraseñas.', 'Ontagio only receives the kind of event, the time and the remote address. Never the text of the log, messages, calls or passwords.')}</p>
+      <p class="cap">${L('Ontagio recibe solo el tipo de suceso, la hora, la dirección remota, la gravedad, una cantidad y un motivo en una palabra. Nunca el texto del registro, mensajes, llamadas ni contraseñas.', 'Ontagio only receives the kind of event, the time, the remote address, the severity, a number and a reason in one word. Never the text of the log, messages, calls or passwords.')}</p>
       <div class="row"><button class="btn">${L('Continuar', 'Continue')}</button>${btn('back', L('Cancelar', 'Cancel'), '', 'ghost')}</div></div></form>`;
   }
   function keep() {
     if (!$('#svcForm')) return;
     draft.name = $('#svName').value; draft.ssh = $('#svSsh').checked; if ($('#svWazuh')) draft.wazuh = $('#svWazuh').checked;
+    if ($('#svHas')) Object.assign(draft, ticked());
     draft.logs = $$('[data-log]').map(r => Object.fromEntries($$('[data-k]', r).map(x => [x.dataset.k, x.value])));
   }
   async function send() {
     keep();
-    const d = draft, body = {name: d.name, system: d.system, wazuh: d.wazuh, logs: [...(d.ssh ? [{from: 'ssh'}] : []), ...d.logs]};
+    const d = draft, body = {name: d.name, ...(d.id ? {} : {has: d.has, other: d.other}), system: d.system, wazuh: d.wazuh, logs: [...(d.ssh ? [{from: 'ssh'}] : []), ...d.logs]};
     const r = await api(d.id ? `services/${d.id}/command` : 'services', body);
-    commands[r.id] = r.command; delete lineOf[r.id]; guided.add(r.id); draft = null; open = r.id;
+    commands[r.id] = r.command; delete lineOf[r.id]; guided.add(r.id); draft = null; open = r.id; detail = null;
     await refresh();
   }
+
+  // --- what Ontagio watches here, and what it cannot watch yet
+  const sample = t => JSON.stringify({ontagio: 1, type: t, time: new Date().toISOString().slice(0, 19) + 'Z', severity: 'high', reason: 'short_code'});
+  const HOW = {
+    wazuh: () => L('Necesita Wazuh. En este ordenador se instala con <span class="mono">sudo ./deploy/laptop/install.sh</span>; después pulsa «Conectar otra vez».', 'It needs Wazuh. On this computer it is installed with <span class="mono">sudo ./deploy/laptop/install.sh</span>; then press “Connect again”.'),
+    ssh: () => L('Pulsa «Conectar otra vez» y marca las entradas al servidor por SSH.', 'Press “Connect again” and tick the sign-ins to the server over SSH.'),
+    log: () => L('Pulsa «Conectar otra vez» y añade el registro de tu programa o de tu servidor web.', 'Press “Connect again” and add the log of your program or of your web server.'),
+    own: x => `${x.rule === 'sip_bruteforce' ? L('Si usas Asterisk, añade su registro con «Conectar otra vez». Si no: ', 'If you use Asterisk, add its log with “Connect again”. If not: ') : ''}${L('Solo tu programa puede saberlo. Pide a quien lo hizo que escriba esta línea en su registro cuando pase, y que ese registro esté conectado como «Cualquier programa»:', 'Only your program can know this. Ask whoever made it to write this line into its log when it happens, and connect that log as “Any program”:')}
+      ${x.types.map(t => `<pre class="code mono" style="white-space:pre-wrap;word-break:break-all;margin:6px 0">${esc(sample(t))}</pre>`).join('')}${x.types.length ? L('Y esta al arrancar, para que Ontagio sepa que ya puede avisar:', 'And this one when it starts, so that Ontagio knows that it can tell you:') + `<pre class="code mono" style="white-space:pre-wrap;word-break:break-all;margin:6px 0">${esc(JSON.stringify({ontagio: 1, sends: x.types}))}</pre>` : ''}`,
+  };
+  function summary(d) {
+    if (!d?.watch) return empty('…');
+    const line = x => `<span>${w(RULE, x.rule)}${x.by.length ? ` <span class="faint" style="font-size:11px">· ${named(x.by)}</span>` : ''}</span>`;
+    const some = s => d.watch.filter(x => x.state === s), rows = s => some(s).map(x => `<div class="frow" data-rule="${x.rule}" data-state="${s}">${line(x)}<span class="faint">${w(SEV, x.severity)}</span></div>`).join('');
+    const missing = [...some('needs')].sort((a, b) => a.basic - b.basic);
+    return `<p class="ok" style="margin:0 0 4px"><b>✓ ${L('Ontagio vigila', 'Ontagio watches')} (${some('on').length})</b></p>${rows('on')}
+      ${some('listening').length ? `<p style="margin:14px 0 4px"><b>◌ ${L('Lee el registro, pero aún no ha visto ninguna línea así', 'It reads the log, but has not seen such a line yet')} (${some('listening').length})</b></p>${rows('listening')}` : ''}
+      ${missing.length ? `<p class="warn" style="margin:14px 0 4px"><b>! ${L('Todavía no puede vigilar', 'It cannot watch yet')} (${missing.length})</b></p>${missing.map(x => `<details data-rule="${x.rule}" data-state="needs" style="margin:4px 0"><summary>${line(x)} <span class="pill2 badge-warn">${L('necesita este registro', 'needs this log')}</span></summary><div class="cap" style="margin:6px 0 10px 16px">${HOW[x.need](x)}</div></details>`).join('')}` : ''}`;
+  }
+  const watchCard = (d, more = '') => `<div class="card" style="margin-top:14px;${more}" id="svcWatch"><h3>${L('Qué vigila Ontagio aquí', 'What Ontagio watches here')}</h3>${summary(d)}</div>`;
 
   // --- the steps after it
   const total = () => S().tunnel ? 4 : 3;
@@ -128,6 +158,7 @@ export default ({L, $, $$, esc, api, state, toast, fail, dialog, closeDialog, re
     const d = detail?.id === a.id ? detail : null;
     if (!d) load(a.id);
     return `<div class="row" style="margin-bottom:14px">${btn('back', `← ${L('Servicios', 'Services')}`, '', 'ghost')}<h3 style="margin:0">${esc(a.name)}</h3>${status(a, m)}</div>
+      ${(d?.suggest || []).length && !viewer() ? `<div class="note" id="svcSuggest" style="margin-bottom:14px">${d.suggest.map(g => `<div class="row" style="gap:8px;margin:4px 0"><span style="flex:1;min-width:200px">${L('Los registros hacen pensar que este servicio también tiene:', 'The logs suggest that this service also has:')} <b>${named(g)}</b>. ${L('¿Es así?', 'Is that so?')}</span>${g.map(i => `<button type="button" class="btn sm" data-svc="yes" data-id="${a.id}" data-item="${i}">＋ ${named([i])}</button>`).join('')}<button type="button" class="btn ghost sm" data-svc="no" data-id="${a.id}" data-item="${g.join(' ')}">No</button></div>`).join('')}</div>` : ''}
       ${m.again && step(m) ? `<div class="note" style="margin-bottom:14px">${L('Hay una conexión nueva sin terminar.', 'A new connection is not finished.')} ${btn('guide', L('Seguir', 'Go on'), a.id)}</div>` : ''}${warnings(a, m)}
       <div class="grid g3" style="margin-bottom:14px">${stat(L('Último suceso', 'Last event'), ago(m.last_event), m.last_event ? date(m.last_event) : L('aún ninguno', 'none yet'))}${stat(L('Última señal del agente', 'Last signal of the agent'), ago(a.last_seen), `${L('versión', 'version')} ${esc(a.version || '—')}`)}
         ${stat(L('Sucesos perdidos', 'Events lost'), lost(m), m.lost_at ? date(m.lost_at) : L('ninguno', 'none'), m.lost_events || m.lost_gaps ? 'warn' : 'ok')}</div>
@@ -135,8 +166,9 @@ export default ({L, $, $$, esc, api, state, toast, fail, dialog, closeDialog, re
         <div class="frow"><span>${L('Lee', 'Reads')}</span><b class="mono">${(m.logs || []).map(g => g.from === 'ssh' ? 'SSH' : esc(g.name)).join(', ') || '—'}</b></div>
         ${a.version && S().version && a.version !== S().version ? `<p class="cap">${L('Hay una versión nueva del agente. En el servidor:', 'There is a new version of the agent. On the server:')} <span class="mono">${m.system === 'windows' ? '' : 'sudo '}ontagio-agent update</span></p>` : ''}
         ${viewer() ? '' : `<div class="row" style="margin-top:12px">${btn('again', L('Conectar otra vez', 'Connect again'), a.id, 'ghost')}${btn('remove', L('Quitar', 'Remove'), a.id, 'ghost')}</div>`}</div>
+      <div class="card" style="margin-bottom:14px" id="svcHas"><h3>${L('Qué tiene este servicio', 'What this service has')}</h3><p>${named(m.has || []) || L('Nada marcado: solo las alertas básicas.', 'Nothing ticked: only the basic alerts.')}${m.other ? `<br><span class="faint">${L('Algo más', 'Something else')}: ${esc(m.other)} · ${L('solo alertas básicas', 'basic alerts only')}</span>` : ''}</p>${viewer() ? '' : btn('has', L('Cambiar', 'Change'), a.id, 'ghost')}</div>
       <div class="card scroll" style="margin-bottom:14px" id="svcTickets"><h3>${L('Alertas de este servicio', 'Alerts of this service')}</h3>${d ? d.tickets.length ? `<table><tbody>${d.tickets.map(t => `<tr><td class="mono">#${t.number}</td><td>${w(RULE, t.rule)}</td><td>${w(SEV, t.severity)}</td><td>${t.stage === 'closed' ? L('cerrado', 'closed') : esc(t.stage)}</td><td>${t.count}</td><td>${date(t.last_ts)}</td><td><button class="btn ghost sm" data-ticket="${t.number}">${L('Abrir', 'Open')}</button></td></tr>`).join('')}</tbody></table>` : empty(L('Ninguna.', 'None.')) : empty('…')}</div>
-      <div class="card scroll" id="svcEvents"><h3>${L('Sucesos de este servicio', 'Events of this service')}</h3>${d ? d.events.length ? `<table><tbody>${d.events.map(e => `<tr><td class="faint">${date(e.ts)}</td><td class="${e.suspicious ? 'warn' : ''}">${w(KIND, e.kind)}</td><td>${esc(e.service)}</td><td class="mono">${esc(e.src_ip || e.data.reason || (e.data.port ? ':' + e.data.port : ''))}</td></tr>`).join('')}</tbody></table>` : empty(L('Aún no ha llegado ninguno.', 'None has arrived yet.')) : empty('…')}</div>`;
+      <div class="card scroll" id="svcEvents"><h3>${L('Sucesos de este servicio', 'Events of this service')}</h3>${d ? d.events.length ? `<table><tbody>${d.events.map(e => `<tr><td class="faint">${date(e.ts)}</td><td class="${e.suspicious ? 'warn' : ''}">${w(KIND, e.kind)}</td><td>${esc(e.service)}</td><td class="mono">${esc(e.src_ip || e.data.reason || (e.data.port ? ':' + e.data.port : ''))}</td></tr>`).join('')}</tbody></table>` : empty(L('Aún no ha llegado ninguno.', 'None has arrived yet.')) : empty('…')}</div>${watchCard(d)}`;
   }
   async function load(id) {
     if (busy) return;
@@ -146,9 +178,10 @@ export default ({L, $, $$, esc, api, state, toast, fail, dialog, closeDialog, re
   const first = () => empty(`<p>${L('Aún no hay ningún servicio.', 'There is no service yet.')}</p>${viewer() ? '' : `<button type="button" class="btn" data-svc="new">＋ ${L('Añade tu primer servicio', 'Add your first service')}</button>`}`);
   const list = () => `${S().ready ? '' : `<div class="note amber" style="margin-bottom:14px">${L(...ERR[S().version ? 'tunnel_off' : 'agent_missing'])}</div>`}
     <div class="card scroll"><div class="row" style="margin-bottom:10px"><h3 style="flex:1;margin:0">${L('Tus servicios', 'Your services')}</h3>${all().length && !viewer() ? btn('new', `＋ ${L('Añadir servicio', 'Add a service')}`) : ''}</div>
-    ${all().length ? `<table id="svcList"><thead><tr><th>${L('Servicio', 'Service')}</th><th>${L('Sistema', 'System')}</th><th>${L('Estado', 'State')}</th><th>${L('Último suceso', 'Last event')}</th><th>${L('Última señal', 'Last signal')}</th><th>${L('Perdidos', 'Lost')}</th><th></th></tr></thead><tbody>${all().map(a => { const m = more(a);
-      return `<tr data-service="${a.id}"><td><b>${esc(a.name)}</b></td><td>${esc(a.platform)}</td><td>${status(a, m)}${(m.problems || []).length ? ` <span class="pill2 badge-warn">${L('registro ilegible', 'unreadable log')}</span>` : ''}</td><td>${ago(m.last_event)}</td><td>${ago(a.last_seen)}</td><td class="${m.lost_events || m.lost_gaps ? 'warn' : ''}">${lost(m)}</td>
+    ${all().length ? `<table id="svcList"><thead><tr><th>${L('Servicio', 'Service')}</th><th>${L('Qué tiene', 'What it has')}</th><th>${L('Sistema', 'System')}</th><th>${L('Estado', 'State')}</th><th>${L('Último suceso', 'Last event')}</th><th>${L('Última señal', 'Last signal')}</th><th>${L('Perdidos', 'Lost')}</th><th></th></tr></thead><tbody>${all().map(a => { const m = more(a);
+      return `<tr data-service="${a.id}"><td><b>${esc(a.name)}</b></td><td class="faint" style="max-width:230px;font-size:12px">${named(m.has || []) || '—'}</td><td>${esc(a.platform)}</td><td>${status(a, m)}${(m.problems || []).length ? ` <span class="pill2 badge-warn">${L('registro ilegible', 'unreadable log')}</span>` : ''}</td><td>${ago(m.last_event)}</td><td>${ago(a.last_seen)}</td><td class="${m.lost_events || m.lost_gaps ? 'warn' : ''}">${lost(m)}</td>
       <td>${btn(step(m) && !m.again ? 'guide' : 'open', step(m) && !m.again ? L('Seguir', 'Go on') : L('Abrir', 'Open'), a.id, 'ghost')}</td></tr>`; }).join('')}</tbody></table>` : first()}</div>`;
+  const known = id => { if (detail?.id !== id) load(id); return detail?.id === id ? detail : null; };
   function pages() {
     if (draft) return form();
     const a = all().find(x => x.id === open), m = a && more(a);
@@ -156,8 +189,8 @@ export default ({L, $, $$, esc, api, state, toast, fail, dialog, closeDialog, re
     if (guided.has(a.id) || step(m) && !m.again) {
       const back = `<div class="row" style="margin-bottom:14px">${btn('back', `← ${L('Servicios', 'Services')}`, '', 'ghost')}<b>${esc(a.name)}</b></div>`;
       guided.add(a.id);
-      if (!step(m)) { delete commands[a.id]; return back + done(a); }
-      return viewer() ? back + empty(L('Este servicio aún no está conectado.', 'This service is not connected yet.')) : back + guide(a, m);
+      if (!step(m)) { delete commands[a.id]; return back + done(a) + watchCard(known(a.id), 'max-width:760px'); }
+      return viewer() ? back + empty(L('Este servicio aún no está conectado.', 'This service is not connected yet.')) : back + guide(a, m) + (['run', 'expired'].includes(m.step) ? watchCard(known(a.id), 'max-width:760px') : '');
     }
     if (detail?.id === a.id && Date.now() - detail.at > 9000) load(a.id);
     return page(a, m);
@@ -173,6 +206,9 @@ export default ({L, $, $$, esc, api, state, toast, fail, dialog, closeDialog, re
     addLog: () => { keep(); if (draft.logs.length < 9) draft.logs.push({from: 'file', parser: 'app', name: ''}); render(); $$('[data-log] input').at(-1)?.focus(); }, dropLog: i => { keep(); draft.logs.splice(+i, 1); render(); },
     copy: async (id, b) => { try { await navigator.clipboard.writeText(commands[id]); toast(L('Copiado', 'Copied')); } catch { getSelection().selectAllChildren($('#svcCommand')); toast(L('Pulsa Ctrl+C para copiar', 'Press Ctrl+C to copy')); } },
     haveLine: id => { lineOf[id] = true; render(); $('#svLine')?.focus(); }, showCommand: id => { delete lineOf[id]; render(); },
+    has: id => { const m = S().each[id]; dialog(L('Qué tiene este servicio', 'What this service has'), `<form id="svcHasForm" data-id="${id}"><p class="cap">${L('Lo que marques añade alertas o las hace más urgentes. Las básicas están siempre activas.', 'What you tick adds alerts or makes them more urgent. The basic ones are always on.')}</p>${checklist({has: m.has, other: m.other})}<button class="btn">${L('Guardar', 'Save')}</button></form>`); },
+    yes: (id, b) => api(`services/${id}/has`, {has: [...S().each[id].has, b.dataset.item]}).then(() => { detail = null; toast(L('Añadido', 'Added')); return refresh(); }).catch(oops),
+    no: (id, b) => api(`services/${id}/has`, {no: b.dataset.item.split(' ')}).then(() => { detail = null; return refresh(); }).catch(oops),
     command: id => api(`services/${id}/command`, {}).then(r => { commands[id] = r.command; delete lineOf[id]; return refresh(); }).catch(oops),
     cancel: id => api(`services/${id}/cancel`, {}).then(() => { guided.delete(+id); return refresh(); }).catch(oops),
     again: id => { const m = S().each[id], logs = m.logs || []; draft = {id: +id, name: all().find(a => a.id === +id).name, system: m.system, wazuh: m.wazuh, ssh: !logs.length || logs.some(g => g.from === 'ssh'), logs: logs.filter(g => g.from !== 'ssh').map(g => ({...g}))}; render(); },
@@ -180,7 +216,7 @@ export default ({L, $, $$, esc, api, state, toast, fail, dialog, closeDialog, re
       ${more(a).enrolled || a.last_seen ? `<p class="cap">${L('Para quitar también el programa, en ese servidor:', 'To remove the program as well, on that server:')} <span class="mono">${more(a).system === 'windows' ? '' : 'sudo '}ontagio-agent uninstall ${a.id}</span></p>` : ''}${btn('removeYes', L('Quitar', 'Remove'), id)}`); },
     removeYes: id => api(`agents/${id}/revoke`, {}).then(() => { closeDialog(); guided.delete(+id); open = null; toast(L('Servicio quitado', 'Service removed')); return refresh(); }).catch(oops),
   };
-  const forms = {svcForm: send, svcCode: f => api(`services/${f.dataset.id}/code`, {code: $('#svLine').value}).then(refresh), svcAddress: f => api(`services/${f.dataset.id}/address`, {address: $('#svAddr').value}).then(refresh)};
+  const forms = {svcForm: send, svcHasForm: f => api(`services/${f.dataset.id}/has`, ticked()).then(() => { closeDialog(); detail = null; toast(L('Guardado. Vale desde ahora.', 'Saved. It counts from now on.')); return refresh(); }), svcCode: f => api(`services/${f.dataset.id}/code`, {code: $('#svLine').value}).then(refresh), svcAddress: f => api(`services/${f.dataset.id}/address`, {address: $('#svAddr').value}).then(refresh)};
   return {
     pages: {agentes: pages, vpn},
     onOpen: () => { if (!ours) { draft = null; open = null; } },
