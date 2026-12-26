@@ -22,7 +22,7 @@ CTX = web.AppKey("ctx", Ctx)
 GATE = web.AppKey("gate", auth.Gate)
 COOKIE, PENDING, DEVICE = "ontagio_session", "ontagio_pending", "ontagio_device"
 OPEN = ("/api/login", "/api/link/", "/api/forgot")          # without a session
-VIEWER = ("/api/account/", "/api/devices/", "/api/layout", "/api/desk", "/api/logout")       # all that a viewer may change: only their own things
+VIEWER = ("/api/account/", "/api/devices/", "/api/layout", "/api/desk", "/api/search", "/api/logout")       # all that a viewer may change: only their own things
 ANALYST = re.compile(r"/api/tickets/(?:[0-9]{1,9}|close)")          # and what an analyst may, besides that
 CSP = ("default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data:; "
        "connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
@@ -165,6 +165,13 @@ def make_app(ctx, *, secure_cookie=False, retention_days=30, background=True):
         async with db.tenant(request[USER]["org_id"]) as con:
             return answer(await overview(ctx, con, request[USER]))
 
+    @routes.get("/api/tickets/{n:[0-9]{1,9}}")          # one that the search found and the page does not hold
+    async def one_ticket(request):
+        org = request[USER]["org_id"]
+        async with db.tenant(org) as con:
+            found = await ticket_views(con, org, int(request.match_info["n"]))
+        return answer(found[0]) if found else answer({"error": "not_found"}, status=404)
+
     @routes.post("/api/tickets/{n:[0-9]{1,9}}")
     async def ticket(request):
         b, u = await body_of(request), request[USER]
@@ -283,6 +290,25 @@ def who(column, table):
     return f"(CASE WHEN {column} IS NULL THEN NULL ELSE COALESCE((SELECT w.email FROM users w WHERE w.id={column}),'Ontagio') END) AS {table}"
 
 
+async def ticket_views(con, org, number=None):
+    """The tickets as the pages get them: the open ones first, at most 200; or the one with this number, however old."""
+    tickets = await rows(con, "SELECT t.number,t.rule,t.severity,t.stage,t.verdict,t.count,t.first_ts,t.last_ts,t.data,t.closed_at,t.agent_id,"
+                         f"COALESCE(a.name,'Ontagio') AS agent,i.number AS incident,{who('t.closed_by', 'closer')},"
+                         "(SELECT l.actor FROM audit l WHERE l.org_id=t.org_id AND l.action='ticket.close' AND l.target='ticket:'||t.number ORDER BY l.id DESC LIMIT 1) AS closing_part "
+                         "FROM tickets t LEFT JOIN agents a ON a.org_id=t.org_id AND a.id=t.agent_id LEFT JOIN incidents i ON i.org_id=t.org_id AND i.ticket_id=t.id "
+                         "WHERE t.org_id=%s AND (%s::bigint IS NULL OR t.number=%s) ORDER BY t.stage='closed',t.last_ts DESC LIMIT 200", (org, number, number))
+    for t in tickets:
+        closer, part = t.pop("closer"), t.pop("closing_part")
+        t["closed_by"] = "" if t["stage"] != "closed" else closer or (part if part and part != "user" else "rules")
+    comments = {}
+    for c in await rows(con, "SELECT t.number,c.ts,c.text FROM ticket_comments c JOIN tickets t ON t.org_id=c.org_id AND t.id=c.ticket_id WHERE c.org_id=%s AND (%s::bigint IS NULL OR t.number=%s) "
+                             "ORDER BY c.id DESC LIMIT 500", (org, number, number)):
+        comments.setdefault(c.pop("number"), []).insert(0, c)
+    for t in tickets:
+        t["comments"] = comments.get(t["number"], [])           # written by Ontagio's staff
+    return tickets
+
+
 async def overview(ctx, con, user):
     org, day = user["org_id"], ago(86400)
     agents, flows = [], {}
@@ -291,19 +317,7 @@ async def overview(ctx, con, user):
     for a in await rows(con, "SELECT * FROM agents WHERE org_id=%s AND revoked IS NULL ORDER BY id", (org,)):
         status = "waiting" if a["last_seen"] is None else "silent" if a["last_seen"] < ago(rules.SILENT_AFTER) else "active"
         agents.append({k: a[k] for k in ("id", "name", "platform", "last_seen", "version", "snapshot")} | {"status": status, "flows": flows.get(a["id"], {})})
-    tickets = await rows(con, "SELECT t.number,t.rule,t.severity,t.stage,t.verdict,t.count,t.first_ts,t.last_ts,t.data,t.closed_at,t.agent_id,"
-                         f"COALESCE(a.name,'Ontagio') AS agent,i.number AS incident,{who('t.closed_by', 'closer')},"
-                         "(SELECT l.actor FROM audit l WHERE l.org_id=t.org_id AND l.action='ticket.close' AND l.target='ticket:'||t.number ORDER BY l.id DESC LIMIT 1) AS closing_part "
-                         "FROM tickets t LEFT JOIN agents a ON a.org_id=t.org_id AND a.id=t.agent_id LEFT JOIN incidents i ON i.org_id=t.org_id AND i.ticket_id=t.id "
-                         "WHERE t.org_id=%s ORDER BY t.stage='closed',t.last_ts DESC LIMIT 200", (org,))
-    for t in tickets:
-        closer, part = t.pop("closer"), t.pop("closing_part")
-        t["closed_by"] = "" if t["stage"] != "closed" else closer or (part if part and part != "user" else "rules")
-    comments = {}
-    for c in await rows(con, "SELECT t.number,c.ts,c.text FROM ticket_comments c JOIN tickets t ON t.org_id=c.org_id AND t.id=c.ticket_id WHERE c.org_id=%s ORDER BY c.id DESC LIMIT 500", (org,)):
-        comments.setdefault(c.pop("number"), []).insert(0, c)
-    for t in tickets:
-        t["comments"] = comments.get(t["number"], [])           # written by Ontagio's staff
+    tickets = await ticket_views(con, org)
     history = {}
     for h in await rows(con, f"SELECT h.incident_id,h.ts,h.action,h.status,h.note,{who('h.user_id', 'by')} FROM incident_history h WHERE h.org_id=%s ORDER BY h.id", (org,)):
         history.setdefault(h.pop("incident_id"), []).append(h)

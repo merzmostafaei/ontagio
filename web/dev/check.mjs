@@ -418,6 +418,14 @@ async function widgetsCheck(p, pic, inicio) {
   check('every widget can be put on the panel', await p.locator('#os .w').count() === 14 || await p.locator('#os .w').count() === 15, String(await p.locator('#os .w').count()));
   await pic('all-widgets');
   await p.click('#osfindb'); await p.fill('#osq', 'plazo'); await p.click('#osres [data-os=wadd]'); check('the search finds widgets', await p.locator(W('aepd')).count() === 1);
+  const search = async q => { await p.click('#osfindb'); await p.fill('#osq', q); };
+  await search('fuerzza bruta'); await p.waitForSelector('#osres [data-os=ticket]'); check('the search finds alerts, with a typing mistake too', (await p.textContent('#osres')).includes('Fuerza bruta'));
+  await pic('search-typo');
+  await p.keyboard.press('ArrowDown'); await p.keyboard.press('Enter'); await p.waitForSelector('#dlg[open] [data-tact]'); check('arrows and Enter open one', true);
+  await p.click('#dlg [data-act=close]');
+  await search('192.0.2'); await p.keyboard.press('Enter'); await p.waitForSelector('#dlg[open]'); check('an address, and Enter before the answer is there', (await p.textContent('#dlg')).includes('192.0.2.'));
+  await p.click('#dlg [data-act=close]');
+  await search('zzzz'); await until('and says when there is nothing', async () => (await p.textContent('#osres')).includes('Sin resultados')); await p.keyboard.press('Escape');
   const id = (await stored(p)).panels[0].id;
   const reset = async () => { await p.click('#ostabm'); await p.click('.pop [data-os=tabreset]'); await until('the panel as at first', async () => await p.locator('#os .w').count() === 5); };
   await reset(); check('restore the ready panel', true);
@@ -527,7 +535,7 @@ async function desktop(browser) {
   check('the keyboard moves and resizes', near(c.x, b.x + 24) && c.height >= b.height, JSON.stringify([b, c]));
   await p.click(`${win('tickets')} [data-os=close]`);
   // search
-  await p.click('#osfindb'); await p.fill('#osq', 'ssh'); check('search finds alerts', await p.locator('#osres [data-os=ticket]').count() > 0); await pic('search');
+  await p.click('#osfindb'); await p.fill('#osq', 'ssh'); await p.waitForSelector('#osres [data-os=ticket]'); check('search finds alerts', true); await pic('search');
   await p.keyboard.press('Escape'); await p.keyboard.press('Control+k'); await p.fill('#osq', 'ajus'); await p.keyboard.press('Enter'); await p.waitForSelector(`${win('settings')} #settings`);
   await p.fill('#fDpo', 'dpo@example.com'); await p.click(`${win('settings')} #settings button`);
   await until('a form inside a window saves', async () => (await p.textContent('#toast')).includes('Guardado'));
@@ -603,6 +611,9 @@ async function desktop(browser) {
   await q.click('#ostart'); await q.click('#osres [data-v=team]'); await q.waitForSelector(`${win('team')} #soc`); check('the team, without model or keys', await q.locator(`${win('team')} [data-v=ia], #agModels`).count() === 0);
   await q.click('#ostart'); await q.click('#osres [data-v=guide]'); await q.waitForSelector(`${win('guide')} .bd>.sec`); check('the guide shows no MCP keys', await q.locator('#mcpKeys, #mcp').count() === 0);
   await q.goto(`http://localhost:${OS}/#pantalla-settings`); await q.waitForTimeout(300); check('nor alone on a screen', await q.locator('#settings').count() === 0);
+  await q.context().close();
+  q = await as(s => { s.tickets = []; });
+  await q.click('#osfindb'); await q.fill('#osq', '#6'); await q.click('#osres [data-os=ticket]'); await q.waitForSelector('#dlg[open] [data-tact]'); check('a ticket that the page does not hold opens too', (await q.textContent('#dlg')).includes('#6'));
   await q.context().close();
   q = await as(s => { s.demo = false; });
   await q.click('#ostart'); check('in real use there is no console', await q.locator('#osres [data-v=console]').count() === 0); await q.keyboard.press('Escape');

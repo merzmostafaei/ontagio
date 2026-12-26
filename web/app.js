@@ -355,14 +355,20 @@ const team = createTeam({L, esc, $, state, api, toast: m => toast(m), fail: e =>
 const bodies = createBodies({L, esc, state, lang: () => lang, w, RULE, SEV, ago, clockEl, urgent, empty, frow, team, allowed, agents: {of: l => kit.agents.of(l)},
   classic: k => WIDGETS[k === 'detect' ? 'ai' : k].html()});
 const deskPage = k => k === 'soc' ? `<section class="sec on">${PARTS.map(p => p.top?.(k) || '').join('')}${team.page()}</section>` : pageHtml(k);
-if (!classic) desk = createDesk({bodies, L, esc, $, $$, state, lang: () => lang, setLang, allowed, page: deskPage, opened, ticket: n => ticketDialog(n), rule: r => Object.hasOwn(RULE, r) ? L(RULE[r][0], RULE[r][1]) : r,
+if (!classic) desk = createDesk({bodies, L, esc, $, $$, state, lang: () => lang, setLang, allowed, page: deskPage, opened, ticket: n => openTicket(n), breach: n => caseDialog(n), rule: r => Object.hasOwn(RULE, r) ? L(RULE[r][0], RULE[r][1]) : r,
   classic: setClassic, logout, api, toast: m => toast(m), fail: e => fail(e), refresh: () => refresh(), who: a => who(a), date: t => date(t), keep: d => { deskSeq++; S.desk = d; }});
 
 // --- dialogs
 const dlg = $('#dlg');
 function dialog(title, html) { dlg.innerHTML = `<div class="exphead"><b>${title}</b><button class="btn ghost sm" data-act="close" style="margin-left:auto" aria-label="${L('Cerrar', 'Close')}">×</button></div>${html}`; if (!dlg.open) dlg.showModal(); }
+// Tickets older than the list of the page, opened from the search.
+const older = new Map();
+async function openTicket(n) {
+  if (!S.tickets.some(t => t.number === n)) { try { older.set(n, await api('tickets/' + n)); } catch (e) { fail(e); return; } }
+  ticketDialog(n);
+}
 function ticketDialog(n) {
-  const t = S.tickets.find(x => x.number === n); if (!t) return;
+  const t = S.tickets.find(x => x.number === n) || older.get(n); if (!t) return;
   const b = (a, l, ghost = 'ghost') => `<button class="btn ${ghost} sm" data-tact="${a}" data-n="${n}">${l}</button>`;
   const local = new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 16);
   dialog(`Ticket #${n} · ${w(RULE, t.rule)}`, explain(t) + findings(t) + frow(L('Nivel', 'Level'), t.stage === 'closed' ? `${L('cerrado por', 'closed by')} ${who(t.closed_by)} · ${date(t.closed_at)}` : t.stage) +

@@ -40,6 +40,33 @@ export const APPS = [
 export const app = id => APPS.find(a => a.id === id);
 export const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 export const small = () => innerWidth <= 600;
+// Is b within `most` typing mistakes of a? The same rule as the search on the server.
+function near(a, b, most) {
+  if (Math.abs(a.length - b.length) > most) return false;
+  let before = null, last = Array.from({length: b.length + 1}, (_, j) => j);
+  for (let i = 1; i <= a.length; i++) {
+    const row = [i];
+    for (let j = 1; j <= b.length; j++) {
+      let cost = Math.min(last[j] + 1, row[j - 1] + 1, last[j - 1] + (a[i - 1] !== b[j - 1]));
+      if (before && j > 1 && a[i - 1] === b[j - 2] && a[i - 2] === b[j - 1]) cost = Math.min(cost, before[j - 2] + 1);
+      row.push(cost);
+    }
+    before = last; last = row;
+  }
+  return last[b.length] <= most;
+}
+// words: already normalised. Every word is in the text, with one mistake from four letters on, two from eight.
+export function matches(words, text) {
+  const t = norm(text);
+  let have = null;
+  return words.every(w => {
+    if (t.includes(w)) return true;
+    if (w.length < 4 || !/^\p{L}+$/u.test(w)) return false;
+    have ||= t.match(/\p{L}+/gu) || [];
+    const most = w.length >= 8 ? 2 : 1;
+    return have.some(x => near(w, x, most) || x.length > w.length && near(w, x.slice(0, w.length), most));
+  });
+}
 export const norm = s => String(s).toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '');
 
 // A drag with a mouse, a finger or a pen: move() while it lasts, up() at the end.

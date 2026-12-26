@@ -1,7 +1,7 @@
 // The desktop of SOC OS: bottom bar, Inicio, search, panels with their shortcuts, and app windows.
 // The pages inside the windows are those of app.js. Addresses: /#tickets opens that window on the desktop;
 // /#pantalla-tickets shows that app alone (for another screen).
-import {APPS, app, icon, tile, clamp, small, norm, follow} from './base.js';
+import {APPS, app, icon, tile, clamp, small, norm, follow, matches} from './base.js';
 import {createPanels} from './panels.js';
 import {createWidgets} from './widgets.js';
 import {createMine} from './mine.js';
@@ -166,19 +166,40 @@ export function createDesk(kit) {
   const pin = (k, on) => panels.prefs({pins: on ? [...pins().filter(x => x !== k), k] : pins().filter(x => x !== k)});
 
   // --- Inicio, search, the account, the activity log and the menus
+  // Tickets, cases, devices and addresses are asked of the server, a moment after the typing stops. What is asked for is checked
+  // there: company, role, how often, how much.
+  let found = null, asking = 0, enter = false;
+  function ask() {
+    clearTimeout(asking);
+    const q = query.trim();
+    if (!q) { found = null; enter = false; return; }
+    asking = setTimeout(async () => {
+      let got;
+      try { got = await kit.api('search', {q: q.slice(0, 80)}); } catch (e) { got = {error: e.message}; }
+      if (q !== query.trim()) return;
+      found = {q, ...got};
+      drawMenu();
+      if (enter) { enter = false; $('#osres [data-os]')?.click(); }
+    }, 220);
+  }
   function results() {
-    const q = norm(query.trim()), words = q.split(/\s+/), has = s => words.every(w => norm(s).includes(w)), s = state();
+    const q = norm(query.trim()), words = q.split(/\s+/), has = s => matches(words, s), s = state();
     const item = (act, v, ic, text, sub = '') => `<button type="button" class="item" data-os="${act}" data-v="${v}">${tile(ic, 'sm')}<span>${text}${sub ? `<small>${sub}</small>` : ''}</span></button>`;
     const group = (title, list) => list.length ? `<h3>${title}</h3>${list.slice(0, 8).join('')}` : '';
     if (!q) return group(L('Aplicaciones', 'Apps'), ['team', 'alerts', 'tickets'].map(app).filter(shown).map(a => item('open', a.id, a.id, esc(name(a))))) +
       group(L('Esperan tu decisión', 'Waiting for you'), serious().map(t => item('ticket', t.number, 'alerts', esc(kit.rule(t.rule)), `#${t.number} · ${esc(t.agent)}`)));
-    return group(L('Aplicaciones', 'Apps'), APPS.filter(a => shown(a) && has(`${a.name.join(' ')} ${a.also}`)).map(a => item('open', a.id, a.id, esc(name(a))))) +
+    const ready = found && found.q === query.trim(), d = ready && !found.error ? found : null;
+    const local = group(L('Aplicaciones', 'Apps'), APPS.filter(a => shown(a) && has(`${a.name.join(' ')} ${a.also}`)).map(a => item('open', a.id, a.id, esc(name(a))))) +
       group(L('Paneles', 'Panels'), panels.all().filter(p => has(panels.name(p) + ' panel')).map(p => item('panel', p.id, 'mine', esc(panels.name(p)), p.open ? '' : L('Cerrado', 'Closed')))) +
-      group(L('Alertas y tickets', 'Alerts and tickets'), s.tickets.filter(t => has(`#${t.number} ${kit.rule(t.rule)} ${t.agent} ${t.data.src_ip || ''} ${t.data.service || ''}`)).map(t => item('ticket', t.number, 'alerts', esc(kit.rule(t.rule)), `#${t.number} · ${esc(t.agent)} · ${t.stage === 'closed' ? L('cerrada', 'closed') : t.stage}`))) +
-      group(L('Casos', 'Cases'), kit.allowed('incidentes') ? s.incidents.filter(c => has(`#${c.number} caso case ${c.data.service || ''} ${c.data.src_ip || ''}`)).map(c => item('open', 'incidents', 'incidents', `${L('Caso', 'Case')} #${c.number}`)) : []) +
-      group(L('Equipos', 'Devices'), s.agents.filter(a => has(a.name)).map(a => item('open', 'hosts', 'hosts', `<span class="mono">${esc(a.name)}</span>`))) +
-      group('Widgets', Object.entries(bodies).filter(([k, b]) => widgets.usable(k) && has(`${b.name.join(' ')} ${b.desc.join(' ')} widget`)).map(([k, b]) => item('wadd', k, 'mine', esc(L(...b.name)), widgets.has(k) ? L('Ya está en este panel', 'Already on this panel') : L('Añadir al panel', 'Add to the panel')))) ||
-      `<p class="mut">${L('Sin resultados', 'No results')}</p>`;
+      group('Widgets', Object.entries(bodies).filter(([k, b]) => widgets.usable(k) && has(`${b.name.join(' ')} ${b.desc.join(' ')} widget`)).map(([k, b]) => item('wadd', k, 'mine', esc(L(...b.name)), widgets.has(k) ? L('Ya está en este panel', 'Already on this panel') : L('Añadir al panel', 'Add to the panel'))));
+    const data = d ? group(L('Alertas y tickets', 'Alerts and tickets'), d.tickets.map(t => item('ticket', t.number, 'alerts', esc(kit.rule(t.rule)), `#${t.number} · ${esc(t.agent)} · ${t.stage === 'closed' ? L('cerrada', 'closed') : t.stage}`))) +
+      group(L('Casos', 'Cases'), kit.allowed('incidentes') ? d.cases.map(c => item('breach', c.number, 'incidents', `${L('Caso', 'Case')} #${c.number}`, esc(kit.rule(c.rule)))) : []) +
+      group(L('Equipos', 'Devices'), d.devices.map(a => item('open', 'hosts', 'hosts', `<span class="mono">${esc(a.name)}</span>`, esc(a.platform)))) +
+      group(L(`Direcciones (últimos ${d.days} días)`, `Addresses (last ${d.days} days)`), d.addresses.map(a => item(a.ticket ? 'ticket' : 'open', a.ticket || 'hosts', 'vpn', `<span class="mono">${esc(a.address)}</span>`,
+        `${a.events} ${a.events === 1 ? L('evento', 'event') : L('eventos', 'events')} · ${a.ticket ? `#${a.ticket}` : L('sin alerta', 'no alert')}`))) : '';
+    const note = !ready ? `<p class="mut" role="status">${L('Buscando…', 'Searching…')}</p>` : found.error ? `<p class="mut" role="status">${found.error === 'too_many' ? L('Demasiadas búsquedas seguidas. Espera un momento.', 'Too many searches. Wait a moment.') : L('No se pudieron buscar alertas ni equipos.', 'Alerts and devices could not be searched.')}</p>`
+      : d.more.length ? `<p class="mut">${L('Hay más resultados: escribe algo más.', 'There are more results: type a little more.')}</p>` : '';
+    return local + data + note || `<p class="mut">${L('Sin resultados', 'No results')}</p>`;
   }
   function start() {
     if (query.trim()) return `<div class="res">${results()}</div>`;
@@ -251,6 +272,7 @@ export function createDesk(kit) {
     menu: (v, b) => toggle({kind: v}),
     open: v => show(v),
     ticket: v => { menu = null; kit.ticket(+v); },
+    breach: v => { menu = null; kit.breach(+v); },
     panel: v => { menu = null; panels.choose(+v); },
     dock: v => { const w = win(v); if (w && !w.min && top() === w && !alone) minimise(v); else show(v); },
     apptab: (v, b) => { const w = win(b.closest('.win').dataset.app); w.tab = v; kit.opened(v); fill(w, true); },
@@ -306,7 +328,7 @@ export function createDesk(kit) {
     chrome();
   });
   document.addEventListener('input', e => {
-    if (e.target.id === 'osq') { query = e.target.value; drawMenu(); }
+    if (e.target.id === 'osq') { query = e.target.value; enter = false; ask(); drawMenu(); }
     if (e.target.id === 'ostabname') panels.typed(e.target.value);
   });
   document.addEventListener('focusout', e => { if (e.target.id === 'ostabname' && e.target.isConnected) panels.renamed(true); });
@@ -367,7 +389,7 @@ export function createDesk(kit) {
     if (e.target.id === 'ostabname') { if (e.key === 'Enter' || e.key === 'Escape') { e.preventDefault(); panels.renamed(e.key === 'Enter'); } return; }
     if (e.key === 'F2' && e.target.id?.startsWith('ostab-')) { e.preventDefault(); panels.rename(+e.target.dataset.v); return; }
     if (e.key === 'Escape' && menu) { const from = {find: '#osfindb', account: '#osacc', tab: '#ostabm'}[menu.kind] || '#ostart'; menu = null; chrome(); $(from)?.focus(); return; }
-    if (e.key === 'Enter' && e.target.id === 'osq') { if (query.trim() || menu?.kind === 'find') $('#osres [data-os]')?.click(); return; }
+    if (e.key === 'Enter' && e.target.id === 'osq') { const first = $('#osres [data-os]'); if (first) first.click(); else if (query.trim() && found?.q !== query.trim()) enter = true; return; }
     if ((e.key === 'ArrowDown' || e.key === 'ArrowUp') && e.target.closest('.pop')) {
       const list = [$('#osq'), ...$$('#ospop .item,#ospop .apg button')].filter(Boolean), i = list.indexOf(e.target) + (e.key === 'ArrowDown' ? 1 : -1);
       if (list.length) { e.preventDefault(); list[clamp(i, 0, list.length - 1)].focus(); }

@@ -51,6 +51,13 @@ before it asks the server, which has no "reopen"; it is offered only where the s
 Left out, no real source: "amenazas bloqueadas", AI detection percentages ("Detección IA" is replaced by the rule counts of today), processes, drives,
 CPU peaks and files touched in the findings. Listed in todo.md.
 
+## Search (stage 3)
+
+Apps, panels and widgets are found by the page. Tickets, cases, devices and addresses are asked of the server (`POST /api/search`, `server/ontagio/search.py`):
+a read-only transaction of the person's company, the same for every role that reads them on its pages, no AI and no free SQL. Limits: 80 characters, 8
+results of each kind, 120 searches a person and minute, the newest 3000 tickets and 500 cases, addresses of the last 30 days. One typing mistake is
+forgiven in words of 4 letters or more (two from 8), never in numbers or addresses. A ticket older than the list of the page is fetched when opened.
+
 ## Export of a whole panel (addition of the owner, after stage 3)
 
 - "Exportar" in the menu next to a panel's name and in Mis cosas, three choices: **PDF report**, **PNG picture**, **data**: a zip with one CSV per
