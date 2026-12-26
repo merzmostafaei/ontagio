@@ -128,21 +128,26 @@ fi
 
 # --- 6. your account
 if ! systemctl is-active --quiet ontagio; then
+    # server.key alone says nothing: it is there from the first try, also if that ended before there was an account.
     if [ ! -e "$DATA/server.key" ] && [ -z "$YES" ] && ask "Do you have a backup of another Ontagio laptop that should be put back here?"; then
         printf 'ontagio: full path of the file ...-data.age: '; read -r data
         printf 'ontagio: full path of the file ...-keys.age: '; read -r keys
         "$KIT/ontagio-laptop.sh" restore "$data" "$keys" || die "it was not put back. Run the same command to go on."
+        touch "$KEYS/account"
     fi
-    if [ ! -e "$DATA/server.key" ]; then
+    if [ ! -e "$KEYS/account" ]; then
         echo
         echo "  Now your own account. The company name, your e-mail and a password of 12 characters or more (you do not see it while you type):"
-        ontagio add-user || die "no account was made. Run the same command to go on."
+        until ontagio add-user; do { [ -z "$YES" ] && ask "No account was made. Try again?"; } || die "stopped. Run the same command to go on."; done
+        touch "$KEYS/account"
         echo
         if ask "Make it the internal account of the owner? It has every feature and never pays"; then ontagio internal-account on || say "later: sudo ontagio internal-account on"; fi
     fi
-    systemctl start ontagio
+    systemctl reset-failed ontagio 2> /dev/null || :
+    systemctl restart ontagio
 fi
 wait_healthy || die "Ontagio does not answer. See: journalctl -u ontagio -n 50"
+touch "$KEYS/account"
 
 # --- 7. Wazuh, last: everything else works without it
 if [ -n "$WAZUH" ] && ! with_wazuh; then
