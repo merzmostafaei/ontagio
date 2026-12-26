@@ -39,7 +39,7 @@ export default ({L, $, $$, esc, api, state, toast, fail, dialog, closeDialog, re
   let words = {WATCH: {groups: [], events: {}, rules: []}};
   import('../words.js').then(m => { KIND = m.KIND; AGENT = m.AGENT; words = m; });
   const items = () => words.WATCH.groups.flatMap(g => g.items), named = ids => items().filter(i => ids.includes(i.id)).map(i => esc(L(...i.name))).join(', ');
-  const all = () => state().agents, S = () => state().services, more = a => S().each[a.id] || {}, viewer = () => state().user.role === 'viewer';
+  const all = () => state().agents, S = () => state().services, more = a => S().each[a.id] || {}, viewer = () => state().user.role !== 'customer';
   const oops = e => ERR[e.message] ? toast(L(...ERR[e.message])) : fail(e);
   const btn = (act, text, id = '', cls = '') => `<button type="button" class="btn ${cls} sm" data-svc="${act}" data-id="${id}">${text}</button>`;
   // The entry in the menu always leads to the list; our own buttons lead to one service or to the form.

@@ -1,7 +1,7 @@
 // People of the company: who has access, inviting and deactivating. Erasing personal data is done by Ontagio, not here.
 export default kit => {
   const {L, $, esc, api, fail, toast, dialog, closeDialog, pill, who, date, empty, F, PW, CODE, state} = kit;
-  const ROLE = {customer: ['decide', 'decides'], viewer: ['solo mira', 'only looks']};
+  const ROLE = {customer: ['decide', 'decides'], analyst: ['analista', 'analyst'], viewer: ['solo mira', 'only looks']};
   const STATE = {active: ['activa', 'active', 'badge-ok'], invited: ['invitada', 'invited', 'badge-warn'], gone: ['desactivada', 'deactivated', '']};
   const ERR = {
     email_taken: ['Con ese email no se puede crear una cuenta nueva', 'A new account cannot be made with that e-mail'], too_many_invitations: ['Demasiadas invitaciones por hoy', 'Too many invitations for today'],
@@ -21,7 +21,7 @@ export default kit => {
       <p class="cap" style="margin:12px 0 0">${L('Una persona desactivada puede pedir que borremos su nombre y su email. Escribe a Ontagio.', 'A deactivated person can ask us to erase the name and the e-mail. Write to Ontagio.')}</p></div>`;
   const codes = () => PW() + (state().user.totp ? CODE() : '');
   const form = () => dialog(L('Añadir persona', 'Add person'), `<form id="personForm">${F('peName', L('Nombre', 'Name'), 'text', 'maxlength="60" autocomplete="off"')}${F('peMail', 'Email', 'email', 'autocomplete="off"')}
-    <div class="field"><label for="peRole">${L('Permiso', 'Permission')}</label><select id="peRole"><option value="viewer">${L('Solo mira', 'Only looks')}</option><option value="customer">${L('Decide: tickets, casos, ajustes y personas', 'Decides: tickets, cases, settings and people')}</option></select></div>
+    <div class="field"><label for="peRole">${L('Permiso', 'Permission')}</label><select id="peRole"><option value="viewer">${L('Solo mira', 'Only looks')}</option><option value="analyst">${L('Analista: trabaja en las alertas, sin ajustes, claves ni pagos', 'Analyst: works on alerts, no settings, keys or payments')}</option><option value="customer">${L('Decide: tickets, casos, ajustes y personas', 'Decides: tickets, cases, settings and people')}</option></select></div>
     <p class="cap">${L('Recibirá un enlace que vale 24 horas para elegir su contraseña. Revisa bien la dirección. Si no la acepta en 7 días, la invitación termina sola.', 'They get a link that works for 24 hours to choose a password. Check the address carefully. If nobody accepts within 7 days, the invitation ends by itself.')}</p>${codes()}<button class="btn sm">${L('Invitar', 'Invite')}</button></form>`);
   const end = p => dialog(L('Desactivar cuenta', 'Deactivate account'), `<p><b>${esc(p.name)}</b> · ${esc(p.email)}</p>${last(p) ? `<div class="note amber">${L(...ERR.last_customer)} ${L('Para cerrar la empresa entera, escribe a Ontagio.', 'To close the whole company, write to Ontagio.')}</div>` :
     `<ul class="cap" style="padding-left:18px;line-height:1.8"><li>${L('Se cierra su sesión ahora y no podrá volver a entrar.', 'The session ends now and the person cannot sign in again.')}</li>

@@ -12,7 +12,7 @@ export default kit => {
     bad_days: ['Elige entre 1 y 365 días', 'Choose from 1 to 365 days'], not_allowed: ['Tu cuenta solo puede mirar', 'Your account can only look']};
   const failed = e => ERR[e.message] ? toast(L(...ERR[e.message])) : fail(e);
   const address = () => location.origin + '/mcp';
-  const viewer = () => state().user.role === 'viewer';
+  const viewer = () => state().user.role !== 'customer';
   const config = () => JSON.stringify({mcpServers: {ontagio: {type: 'http', url: address(), headers: {Authorization: 'Bearer ${ONTAGIO_AI_KEY}'}}}}, null, 2);
   const th = (...names) => `<thead><tr>${names.map(n => `<th>${n}</th>`).join('')}</tr></thead>`;
   const copy = id => `<button class="btn ghost sm" data-mcp="copy" data-from="${id}">${L('Copiar', 'Copy')}</button>`;

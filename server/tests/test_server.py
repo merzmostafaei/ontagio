@@ -293,7 +293,12 @@ async def test_silent_agent_and_old_data(env):
     assert [(t["rule"], t["stage"]) for t in s["tickets"]] == [("agent_silent", "L2")] and s["score"] == 90
     await send(c, a["token"], [])
     await tick(c.server.app[CTX], 30)
-    assert (await state(c))["tickets"][0]["closed_by"] == "rules"
+    s = await state(c)
+    assert s["tickets"][0]["stage"] == "L2" and s["soc"]["suggested"] == {"1": "recovered"} and s["score"] == 100          # a person confirms it
+    con.execute("UPDATE agents SET last_seen=last_seen-interval '999 seconds'")
+    await tick(c.server.app[CTX], 30)
+    s = await state(c)
+    assert [(t["number"], t["count"]) for t in s["tickets"]] == [(1, 2)] and s["soc"]["suggested"] == {}                   # silent again: the same alert, no longer "over"
     con.execute("UPDATE events SET ts=ts-interval '31 days'")
     await tick(c.server.app[CTX], 30)
     assert (await state(c))["events"] == []
@@ -358,14 +363,15 @@ async def test_the_database_keeps_the_decision_of_a_person(env, db):
         assert (await (await x.execute("SELECT current_setting('app.user_id',true) AS u")).fetchone())["u"] in (None, "")
 
 
-async def test_service_down_closes_when_it_returns(env):
+async def test_service_down_is_only_suggested_when_it_returns(env):
     _, client = env
     c = await client("a@one.test")
     a = await new_agent(c)
     await send(c, a["token"], [ev(1, "service.down", ip="", service="app")])
     assert (await state(c))["tickets"][0]["stage"] == "L2"
     await send(c, a["token"], [ev(2, "service.up", ip="", service="app")])
-    assert (await state(c))["tickets"][0]["stage"] == "closed"
+    s = await state(c)
+    assert s["tickets"][0]["stage"] == "L2" and s["soc"]["suggested"] == {"1": "recovered"}
 
 
 async def test_unknown_tokens_do_not_reach_the_database(env, monkeypatch):

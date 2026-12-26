@@ -669,20 +669,23 @@ async def test_rights(w):
     assert w.con.execute("SELECT org_id FROM alert_sends WHERE state='waiting' GROUP BY 1").fetchall() == [(1,)]
 
 
+LATER = ("0002", "0010", "0012", "0013", "0018", "0019")
+
+
 def test_0002_runs_before_the_later_files(cluster, tmp_path):
     """On a new database it comes right after 0001; on one that has the later files it is added afterwards."""
     files = {f.name[:4]: f for f in pg.MIGRATIONS.glob("*.sql")}
     name = "ontagio_test_people"
     cluster.create_database(name)
     for n, f in files.items():
-        if n not in ("0002", "0010", "0012", "0013"):         # these three need columns of 0002
+        if n not in LATER:         # these need columns of 0002
             (tmp_path / f.name).write_text(f.read_text())
     with cluster.connect(name, pg.OWNER) as con:
         pg.migrate(con, tmp_path)
         with cluster.connect(name, pg.SUPER) as boss:
             boss.execute("INSERT INTO orgs(slug,name) VALUES('x','X')")
             boss.execute("INSERT INTO users(org_id,email,name,pw) VALUES(1,'x@x.test','X','hash')")
-        for n in ("0002", "0010", "0012", "0013"):
+        for n in LATER:
             (tmp_path / files[n].name).write_text(files[n].read_text())
         pg.migrate(con, tmp_path)
     with cluster.connect(name, pg.SUPER) as boss:

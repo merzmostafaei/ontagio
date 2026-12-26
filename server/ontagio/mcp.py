@@ -91,9 +91,9 @@ async def get_overview(con, org, a):
     agents = {"active": 0, "silent": 0, "waiting": 0}
     for r in await rows(con, "SELECT last_seen FROM agents WHERE org_id=%s AND revoked IS NULL", (org,)):
         agents["waiting" if r["last_seen"] is None else "silent" if r["last_seen"] < ago(rules.SILENT_AFTER) else "active"] += 1
-    found = await rows(con, "SELECT severity,rule FROM tickets WHERE org_id=%s AND stage<>'closed'", (org,))
+    found = await rows(con, "SELECT severity,rule,hint FROM tickets WHERE org_id=%s AND stage<>'closed'", (org,))
     live = await one(con, "SELECT COUNT(*) AS n,MIN(aware_at) AS first FROM incidents WHERE org_id=%s AND status IN ('open','approved')", (org,))
-    return {"score": rules.score([t["severity"] for t in found if t["rule"] != "agent_silent"], agents["silent"], agents["silent"] + agents["active"]),
+    return {"score": rules.score([t["severity"] for t in found if t["rule"] != "agent_silent" and not t["hint"]], agents["silent"], agents["silent"] + agents["active"]),
             "open_tickets": {s: sum(t["severity"] == s for t in found) for s in rules.SEVERITIES}, "agents": agents, "live_breach_cases": live["n"],
             "next_72h_deadline": _time(live["first"] and live["first"] + timedelta(seconds=cases.AEPD_SECONDS))}
 
@@ -409,5 +409,5 @@ def setup(app, ctx):
 
 def may_decide(user):
     """Letting an outside AI read the company's data is not for somebody who may only look."""
-    if user["role"] == "viewer":
+    if user["role"] != "customer":
         raise Refused("not_allowed", 403)

@@ -24,6 +24,8 @@ CHANGES = {
     f"/api/mcp/tokens/{N}/revoke": ("mcp/tokens/1/revoke", {}),
     f"/api/tickets/{N}/responses": ("tickets/3/responses", {"action": "block_address", "agent": 1, "params": {"address": "203.0.113.50"}}),
     f"/api/responses/{N}": ("responses/2", {"decision": "refuse"}),
+    "/api/soc/levels/{level}": ("soc/levels/L2", {"user": 1}),
+    "/api/tickets/close": ("tickets/close", {"numbers": [4]}),
 }
 MORE = [("alerts/test", {}), ("alerts/telegram-link", {}), ("alerts/telegram-unlink", {})]           # the other jobs of /api/alerts/{job}
 SIGN_IN = "nobody is signed in; the person's row is locked and must be active (locked_user)"
@@ -54,6 +56,7 @@ async def ready(w, monkeypatch):            # noqa: F811
     await w.history()
     monkeypatch.setattr(w.ctx.alerts, "ready", lambda channel: True)
     w.con.execute("INSERT INTO alert_settings(org_id,email_on) VALUES(1,true)")
+    w.con.execute("INSERT INTO tickets(org_id,agent_id,number,rule,dedupe,severity,stage,count,first_ts,last_ts,data,hint) VALUES(1,1,4,'service_down','service_down:1:late','medium','L2',1,now(),now(),'{}','recovered')")
     return await w.person("ana@one.test"), w.id["ana@one.test"]
 
 

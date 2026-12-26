@@ -1,6 +1,6 @@
 // Opens the console in Chrome: demo mode first, then a real server with the real agent and an invented log.
-//   node web/dev/check.mjs        pictures go to web/dev/shots/. One part only: check.mjs board/cases/real/staff
-// Five servers share one throw-away PostgreSQL cluster. CHECK_PORT: first of the five ports (18091).
+//   node web/dev/check.mjs        pictures go to web/dev/shots/. One part only: check.mjs board/cases/soc/real/staff
+// Six servers share one throw-away PostgreSQL cluster. CHECK_PORT: first of the six ports (18091).
 // Whatever happens, everything that it starts is stopped and its folder removed; after LIMIT seconds it gives up.
 import {spawn, spawnSync} from 'node:child_process';
 import {createHmac} from 'node:crypto';
@@ -13,7 +13,7 @@ import {chromium} from 'playwright-core';
 const root = fileURLToPath(new URL('../..', import.meta.url)), shots = join(root, 'web/dev/shots'), py = join(root, '.venv/bin/python');
 mkdirSync(shots, {recursive: true});
 const tmp = mkdtempSync(join(existsSync('/dev/shm') ? '/dev/shm' : tmpdir(), 'ontagio-check-')), kids = [], browsers = [], LIMIT = 200;
-const BOARD = +(process.env.CHECK_PORT || 18091), REAL = BOARD + 1, CASES = BOARD + 2, STAFF = BOARD + 3, INSIDE = BOARD + 4;
+const BOARD = +(process.env.CHECK_PORT || 18091), REAL = BOARD + 1, CASES = BOARD + 2, STAFF = BOARD + 3, INSIDE = BOARD + 4, SOC = BOARD + 5;
 const own = {ONTAGIO_DATA: join(tmp, 'data'), ONTAGIO_CONFIG: join(tmp, 'settings.local.json'), ONTAGIO_PG_FAST: '1'};
 const ended = k => k.exitCode !== null || k.signalCode !== null;
 let ending;
@@ -193,6 +193,22 @@ async function cases(browser) {
   check('no sideways scroll on a phone', await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
   await p.context().close();
 }
+// Who works on the alerts: levels, passing on, closing several with one click.
+async function soc(browser) {
+  const {pw, mails} = await demoServer(SOC), p = await open(browser, SOC, wide, false); await login(p, 'demo@example.com', pw, mails);
+  await p.click('[data-sec=soc]'); check('all three levels are mine at first', await p.locator('#soc tbody tr').count() === 3 && await p.locator('#soc option:checked:has-text("(yo)")').count() === 3);
+  await p.screenshot({path: join(shots, 'soc.png'), fullPage: true});
+  check('what recovered is suggested, nothing serious', /Servicio caído[^]*Ya funciona otra vez/.test(await p.textContent('#socClose')) && !/crítico|alto/.test(await p.textContent('#socClose')));
+  await p.click('#socClose button.btn:not([type=button])'); await until('one click closes the suggested ones', async () => (await p.textContent('#toast')).includes('Cerradas: 1') && !(await p.locator('#socClose').count()));
+  await p.click('[data-sec=tickets]'); await p.screenshot({path: join(shots, 'soc-tickets.png')}); await p.click('.kc:has-text("Errores repetidos")');
+  await p.click('#socPass >> xpath=../summary'); await p.click('#socPass button.btn'); await until('a reason is needed', async () => (await p.textContent('#toast')).includes('por qué'));
+  const no = problems.findIndex(x => /status of 400/.test(x)); if (no >= 0) problems.splice(no, 1);
+  await p.fill('#socWhy', 'Muchos <b>errores</b>'); await p.locator('#dlg').screenshot({path: join(shots, 'soc-pass.png')}); await p.click('#socPass button.btn');
+  await until('L1 passes it to L2', async () => p.locator('.kcol:nth-child(2) .kc:has-text("Errores repetidos")').count());
+  await p.click('.kc:has-text("Errores repetidos")'); check('with the reason and the way it went', /<b>errores<\/b>[^]*demo@example.com · L1 → L2/.test(await p.textContent('#socBox'))); await p.click('[data-act=close]');
+  await p.click('#lang [data-l=en]'); await p.click('[data-sec=soc]'); check('the SOC page in English', (await p.textContent('#soc')).includes('Investigates, connects related events')); await p.screenshot({path: join(shots, 'soc-en.png'), fullPage: true});
+  await p.setViewportSize({width: 390, height: 800}); await p.waitForTimeout(100); check('SOC: no sideways scroll on a phone', await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth)); await p.context().close();
+}
 // Inviting a colleague, who chooses a password in another browser; then the account is deactivated.
 async function people(p, pw, mails) {
   await p.click('[data-sec=personas]'); await p.click('#people [data-people=end]'); check('the last person who decides cannot be deactivated', !(await p.isVisible('#personEnd')) && (await p.textContent('#dlg')).includes('última persona'));
@@ -330,8 +346,8 @@ async function staff(browser) {
   await en(p); await pic(p, 'people-en'); await p.click('[data-sec=avisos]'); check('notices in English', (await text(p)).includes('Nothing can be changed from here')); await pic(p, 'notices-en'); await p.click('[data-sec=empresas]'); check('admin in English', (await text(p)).includes('An admin gives and takes access'));
   await p.setViewportSize({width: 390, height: 800}); await p.waitForTimeout(100); await pic(p, 'phone'); check('staff app: no sideways scroll on a phone', await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
 }
-const guard = async f => { const b = await chrome(f !== cases); browsers.push(b); try { await f(b); } catch (e) { check(f.name, false, e.stack); } await b.close(); };
-const parts = {board, cases, real, staff}, only = process.argv[2];
+const guard = async f => { const b = await chrome(f !== cases && f !== soc); browsers.push(b); try { await f(b); } catch (e) { check(f.name, false, e.stack); } await b.close(); };
+const parts = {board, cases, soc, real, staff}, only = process.argv[2];
 await Promise.all(Object.entries(parts).filter(([k]) => !only || k === only).map(async ([k, f]) => { const t = Date.now(); await guard(f); console.log(`     ${k}: ${((Date.now() - t) / 1000).toFixed(1)} s`); }));
 check('no page errors and no outside requests', !problems.length, problems.slice(0, 6).join(' | '));
 await finish(failed ? 1 : 0);

@@ -24,7 +24,7 @@ from .web_tools import IP, USER, answer, body_of
 
 DEFAULTS = {"invitations_per_day": 20}         # per company, also those that were refused
 STAFF_ORG = "_ontagio"              # Ontagio's own; no company can get this short name
-ROLES = ("customer", "viewer")
+ROLES = ("customer", "analyst", "viewer")
 LAST = {"admin": "last_admin", "customer": "last_customer"}         # roles of which one person must stay
 ACTIVE = "deactivated_at IS NULL AND joined_at IS NOT NULL"
 

@@ -13,7 +13,7 @@ from .watch import SEVERITIES
 STAGE = {"low": "L1", "medium": "L2", "high": "L3", "critical": "L3"}
 PENALTY = {"low": 1, "medium": 5, "high": 15, "critical": 30}
 SILENT_AFTER = 300              # seconds without a signal from an agent
-QUIET_CLOSE = 24 * 3600         # an L1 ticket without news for this long is closed by the rules
+QUIET = 24 * 3600               # an L1 ticket without news for this long: the rules suggest closing it. A person does it (soc.py)
 WINDOW = 600
 
 # What an agent may send. Anything else is refused.  kind: suspicious?
@@ -37,7 +37,7 @@ async def raise_ticket(con, org_id, agent_id, rule, key, severity, ts, count, da
     """agent_id None: Ontagio itself opens the ticket. The caller holds lock_org. While a ticket is open the same thing only counts up on it;
     if it is more serious this time, the ticket becomes so. It never becomes less serious by itself."""
     dedupe = f"{rule}:{agent_id or 0}:{key}"
-    old = await one(con, "UPDATE tickets SET count=count+1,last_ts=GREATEST(last_ts,%s) WHERE org_id=%s AND dedupe=%s AND stage<>'closed' RETURNING id,number,severity,stage",
+    old = await one(con, "UPDATE tickets SET count=count+1,last_ts=GREATEST(last_ts,%s),hint='' WHERE org_id=%s AND dedupe=%s AND stage<>'closed' RETURNING id,number,severity,stage",
                     (ts, org_id, dedupe))
     if old:
         if SEVERITIES.index(severity) > SEVERITIES.index(old["severity"]):
@@ -117,9 +117,7 @@ async def on_event(con, org_id, agent_id, e):
                                {"src_ip": ip, "service": service, "failures": failures, **more})
         return
     if kind == "service.up":
-        for t in await rows(con, "SELECT id,number FROM tickets WHERE org_id=%s AND dedupe=%s AND stage='L2' AND verdict=''",
-                            (org_id, f"service_down:{agent_id}:{service}")):
-            await close(con, org_id, t["id"], t["number"], "rules", "recovered")
+        await recovered(con, org_id, f"service_down:{agent_id}:{service}")
         return
     if kind not in THRESHOLD:
         return
@@ -132,6 +130,11 @@ async def on_event(con, org_id, agent_id, e):
     await raise_ticket(con, org_id, agent_id, rule, key, severity, ts, n, {"src_ip": ip, "service": service, **e["data"], **more})
 
 
+async def recovered(con, org_id, dedupe):
+    """The trouble is over. The alert stays open with this remark until a person confirms it."""
+    await con.execute("UPDATE tickets SET hint='recovered' WHERE org_id=%s AND dedupe=%s AND stage<>'closed' AND verdict='' AND hint=''", (org_id, dedupe))
+
+
 async def close(con, org_id, ticket_id, number, who, verdict):
     """who: a user number, or the name of the part of Ontagio that closes it.
     A program never closes a ticket that a person marked as breach or risk; the caller looks, and the database refuses it (0014_decisions.sql)."""
@@ -142,21 +145,19 @@ async def close(con, org_id, ticket_id, number, who, verdict):
 
 
 async def tick(con, org_id, retention_days):
-    """Runs every 30 s for each company: old events, silent agents, quiet L1 tickets. For a deactivated company only the first:
+    """Runs every 30 s for each company: old events, silent agents. It closes nothing. For a deactivated company only the first:
     events hold IP addresses, and nothing else of its records may change any more."""
     await lock_org(con, org_id)
     await con.execute("DELETE FROM events WHERE org_id=%s AND ts<%s", (org_id, ago(retention_days * 86400)))
     if not await one(con, "SELECT 1 FROM orgs WHERE id=%s AND deactivated_at IS NULL", (org_id,)):
         return
     for a in await rows(con, "SELECT * FROM agents WHERE org_id=%s AND revoked IS NULL AND last_seen IS NOT NULL", (org_id,)):
-        opened = await one(con, "SELECT id,number,stage,verdict FROM tickets WHERE org_id=%s AND dedupe=%s AND stage<>'closed'", (org_id, f"agent_silent:{a['id']}:agent"))
+        opened = await one(con, "SELECT hint FROM tickets WHERE org_id=%s AND dedupe=%s AND stage<>'closed'", (org_id, f"agent_silent:{a['id']}:agent"))
         silent = a["last_seen"] < ago(SILENT_AFTER)
-        if silent and not opened:
+        if silent and (not opened or opened["hint"]):          # for the first time, or again
             await raise_ticket(con, org_id, a["id"], "agent_silent", "agent", "medium", a["last_seen"], 1, {"service": a["name"]})
-        elif opened and not silent and opened["stage"] == "L2" and not opened["verdict"]:         # as with service.up: what a person marked or raised stays
-            await close(con, org_id, opened["id"], opened["number"], "rules", "recovered")
-    for t in await rows(con, "SELECT id,number FROM tickets WHERE org_id=%s AND stage='L1' AND verdict='' AND last_ts<%s", (org_id, ago(QUIET_CLOSE))):
-        await close(con, org_id, t["id"], t["number"], "rules", "quiet")
+        elif opened and not silent and not opened["hint"]:
+            await recovered(con, org_id, f"agent_silent:{a['id']}:agent")
 
 
 def score(open_severities, silent, agents):

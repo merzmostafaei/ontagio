@@ -5,6 +5,7 @@ from psycopg.types.json import Jsonb
 
 from .db import ago, audit, lock_org, next_number, now, one
 from .errors import Refused
+from . import soc
 from .rules import close, mark
 
 AEPD_SECONDS = 72 * 3600
@@ -21,6 +22,11 @@ async def ticket_action(con, user, number, body):
     # Closing is no decision about personal data: whoever closed it, the company can still say that it was a breach.
     if closed and action != "breach":
         raise Refused("ticket_closed")
+    if t["verdict"] == "breach" or action == "breach":
+        if getattr(con, "role", user["role"]) != "customer":              # an analyst works on alerts; what is a breach is decided by somebody else
+            raise Refused("not_allowed", 403)
+    if action in ("pass", "assign"):
+        return await soc.ticket_action(con, user, t, body)
     if action == "escalate":
         if t["stage"] == "L3":
             raise Refused("already_l3")

@@ -3,6 +3,7 @@ import asyncio
 import ipaddress
 import json
 import logging
+import re
 import time
 from pathlib import Path
 
@@ -10,7 +11,7 @@ from aiohttp import web
 from psycopg.types.json import Jsonb
 
 from . import auth, cases, features, ingest, rules, services, signin
-from .db import EVERYBODY, ago, audit, one, rows
+from .db import EVERYBODY, WORK, ago, audit, one, rows
 from .errors import Refused
 from .web_tools import IP, USER, Ctx, answer, body_of
 
@@ -22,6 +23,7 @@ GATE = web.AppKey("gate", auth.Gate)
 COOKIE, PENDING, DEVICE = "ontagio_session", "ontagio_pending", "ontagio_device"
 OPEN = ("/api/login", "/api/link/", "/api/forgot")          # without a session
 VIEWER = ("/api/account/", "/api/devices/", "/api/layout", "/api/logout")       # all that a viewer may change: only their own things
+ANALYST = re.compile(r"/api/tickets/(?:[0-9]{1,9}|close)")          # and what an analyst may, besides that
 CSP = ("default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data:; "
        "connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
 
@@ -70,7 +72,7 @@ async def admit(request):
             user = await signed_in(request, COOKIE)
             if not user:
                 return answer({"error": "signed_out"}, status=401)
-            if user["role"] == "viewer" and request.method != "GET" and not request.path.startswith(VIEWER):
+            if user["role"] != "customer" and request.method != "GET" and not request.path.startswith(VIEWER) and not (user["role"] == "analyst" and ANALYST.fullmatch(request.path)):
                 return answer({"error": "not_allowed"}, status=403)
             request[USER] = user
 
@@ -166,7 +168,7 @@ def make_app(ctx, *, secure_cookie=False, retention_days=30, background=True):
     @routes.post("/api/tickets/{n:[0-9]{1,9}}")
     async def ticket(request):
         b, u = await body_of(request), request[USER]
-        async with db.acting(u) as con:
+        async with db.acting(u, WORK) as con:
             return answer(await cases.ticket_action(con, u, int(request.match_info["n"]), b))
 
     @routes.post("/api/incidents/{n:[0-9]{1,9}}")
@@ -309,7 +311,7 @@ async def overview(ctx, con, user):
     sources = (await one(con, "SELECT COUNT(DISTINCT src_ip) AS n FROM events WHERE org_id=%s AND ts>%s AND suspicious AND src_ip<>''", (org, day)))["n"]
     events = await rows(con, "SELECT e.ts,e.kind,e.service,e.src_ip,e.suspicious,e.data,a.name AS agent FROM events e JOIN agents a ON a.org_id=e.org_id AND a.id=e.agent_id "
                         "WHERE e.org_id=%s ORDER BY e.ts DESC,e.id DESC LIMIT 60", (org,))
-    severities = [r["severity"] for r in await rows(con, "SELECT severity FROM tickets WHERE org_id=%s AND stage<>'closed' AND rule<>'agent_silent'", (org,))]
+    severities = [r["severity"] for r in await rows(con, "SELECT severity FROM tickets WHERE org_id=%s AND stage<>'closed' AND rule<>'agent_silent' AND hint=''", (org,))]
     seen = [a for a in agents if a["status"] != "waiting"]
     log_rows = await rows(con, f"SELECT l.ts,l.action,l.target,l.actor,{who('l.user_id', 'person')} FROM audit l WHERE l.org_id=%s ORDER BY l.id DESC LIMIT 30", (org,))
     for r in log_rows:

@@ -18,7 +18,8 @@ from .errors import Refused
 
 log = logging.getLogger("ontagio")
 CHANGE = ("customer",)         # a viewer changes nothing of the company, and the staff has its own app
-EVERYBODY = (*CHANGE, "viewer")
+WORK = (*CHANGE, "analyst")      # works on alerts; no settings, keys, breach cases or payments
+EVERYBODY = (*WORK, "viewer")
 
 
 def now():
@@ -150,6 +151,7 @@ class DB:
                 raise Refused("signed_out", 401)
             if u["role"] not in roles:
                 raise Refused("not_allowed", 403)
+            con.role = u["role"]
             await con.execute("SELECT set_config('app.user_id',%s,true)", (str(int(user["id"])),))         # the database asks for it: 0014_decisions.sql
             yield con
 

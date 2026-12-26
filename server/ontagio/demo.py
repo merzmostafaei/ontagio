@@ -48,6 +48,7 @@ async def seed(db, user):
         if name == "web-demo":
             events += [ev("ssh.failed", "ssh", 5000 - i * 9, "203.0.113.45") for i in range(34)]
             events += [ev("service.error", "app", 9000 - i * 40) for i in range(6)]
+            events += [ev("service.down", "nginx", 7000), ev("service.up", "nginx", 6700)]
         else:
             events += [ev("sip.failed", "asterisk", 3000 - i * 6, "198.51.100.23") for i in range(60)]
             events += [ev("ssh.failed", "ssh", 1500 - i * 8, "192.0.2.77") for i in range(12)]
