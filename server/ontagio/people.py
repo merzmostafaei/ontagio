@@ -115,8 +115,9 @@ async def erase_user(con, keys, user_id, who, typed):
         raise Refused("still_active")
     if u["erased_at"]:
         raise Refused("already_erased")
-    await con.execute("UPDATE users SET name='Deleted user',email='deleted-'||id,pw='',layout=NULL,lang='es',totp='',totp_new='',totp_step=0,setup='',setup_until=NULL,"
+    await con.execute("UPDATE users SET name='Deleted user',email='deleted-'||id,pw='',layout=NULL,desk=NULL,lang='es',totp='',totp_new='',totp_step=0,setup='',setup_until=NULL,"
                       "erased_at=now() WHERE id=%s", (user_id,))
+    await con.execute("DELETE FROM panels WHERE user_id=%s", (user_id,))          # their names are the person's own words
     await _clear(con, [user_id])
     await con.execute("UPDATE mcp_tokens SET name='—' WHERE user_id=%s", (user_id,))
     dpo = (await one(con, "SELECT dpo FROM orgs WHERE id=%s", (org_id,)))["dpo"]

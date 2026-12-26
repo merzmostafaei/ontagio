@@ -3,21 +3,14 @@ let S;
 const L=(es,en)=>S.lang==='en'?en:es;
 const $=i=>document.getElementById(i);
 const esc=s=>String(s).replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
-const DESKS=[['Panel','Board'],['Triage','Triage'],['Incidente','Incident'],['Ejecutiva','Executive']];
 // Starting places, on a 12 x 24 grid that is then stored as fractions of the desktop, so widgets float freely.
-// The first desktop is the original dashboard; the other three are its presets. A narrow panel gets fewer, larger widgets.
+// There is one ready panel (p: it can be restored). The others are made, named and deleted by the user, like sheets in a workbook (n: name).
+// It keeps a free column at the left for app shortcuts (ic: column and row). A narrow screen gets fewer, larger widgets.
 const narrow=()=>innerWidth<1000;
-const LAYOUT=()=>(narrow()?[
- [['net',0,0,12,10],['stats',0,10,6,7],['threat',6,10,6,7],['tk',0,17,6,7],['analytics',6,17,6,7]],
- [['tk',0,0,6,8],['threat',6,0,6,8],['net',0,8,12,10],['detect',0,18,6,6],['stats',6,18,6,6]],
- [['net',0,0,12,10],['threat',0,10,5,7],['tk',0,17,5,7],['find',5,10,7,7],['tree',5,17,7,7]],
- [['stats',0,0,12,4],['net',0,4,12,12],['analytics',0,16,7,8],['threat',7,16,5,8]]
-]:[
- [['net',0,0,8,11],['stats',8,0,4,5.5],['threat',8,5.5,4,5.5],['analytics',0,11,5,6],['detect',5,11,4,6],['tk',9,11,3,6],['tree',0,17,5,7],['find',5,17,7,7]],
- [['net',0,0,8,12],['tk',8,0,4,6],['detect',8,6,4,6],['stats',0,12,6,6],['analytics',6,12,6,6],['threat',0,18,4,6],['tree',4,18,8,6]],
- [['net',0,0,7,13],['threat',7,0,5,7],['tk',7,7,5,6],['find',0,13,7,11],['tree',7,13,5,11]],
- [['stats',0,0,12,4],['net',0,4,8,11],['threat',8,4,4,11],['analytics',0,15,6,9],['detect',6,15,6,9]]
-]).map(d=>({w:d.map(([id,x,y,w,h])=>({id,x:x/12,y:y/24,w:w/12,h:h/24,z:1}))}));
+const LAYOUT=()=>[{id:1,n:'',p:1,ic:['team','alerts','hosts'].map((k,r)=>({k,c:0,r})),w:(narrow()?
+ [['squad',1.7,0,10.3,13],['feed',1.7,13,5.8,11],['crit',7.5,13,4.5,11]]:
+ [['squad',1,0,7,14.5],['feed',8,0,4,13.5],['net',1,14.5,4,9.5],['tk',5,14.5,3,9.5],['crit',8,13.5,4,10.5]]
+).map(([id,x,y,w,h])=>({id,x:x/12,y:y/24,w:w/12,h:h/24,z:1}))}];
 // sev: g serious, m medium, b low
 const ALERTS=()=>[
  {id:1,sev:'g',lv:'L3',host:'prod-de',ago:647,t:['Lectura masiva de transcripciones con la cuenta svc-api','Mass read of transcripts by the svc-api account'],why:['La cuenta svc-api leyó /transcripts muy por encima de lo normal, desde el panel de administración.','The svc-api account read /transcripts far above normal, coming from the admin panel.'],rec:['Aísla prod-de y decide si es una brecha de datos personales.','Isolate prod-de and decide whether this is a personal data breach.']},
@@ -30,14 +23,23 @@ const ALERTS=()=>[
  {id:8,sev:'b',lv:'L1',host:'db-01',ago:310,sug:['Coincide con la copia de seguridad','Matches the backup job'],t:['Pico de tráfico nocturno','Night traffic peak'],why:['El pico coincide con la hora de la copia de seguridad.','The peak matches the backup time.'],rec:['Se puede cerrar.','Safe to close.']},
  {id:9,sev:'b',lv:'L1',host:'prod-de',ago:425,sug:['Rotación de clave prevista','Planned key rotation'],t:['Cambio de clave API de Deepgram','Deepgram API key changed'],why:['Cambio registrado en el calendario del equipo.','Change listed in the team calendar.'],rec:['Se puede cerrar.','Safe to close.']}
 ];
-// Dashboards live in their own window and can also be opened on another screen (#pantalla-1, #pantalla-2...)
-const BOARDS=()=>[{id:1,w:[['net',0,0,7.5,14],['crit',7.5,0,4.5,14],['stats',0,14,6,10],['analytics',6,14,6,10]].map(([id,x,y,w,h])=>({id,x:x/12,y:y/24,w:w/12,h:h/24,z:1}))}];
-const fresh=()=>({v:5,boards:BOARDS(),brd:1,full:'',netInc:1,nar:narrow(),touch:0,note:'',lang:'es',desk:0,desks:LAYOUT(),alerts:ALERTS(),sel:1,flt:'open',sug:[6,7,8,9],
- who:{L1:'me',L2:'me',L3:'me'},born:Date.now(),affected:'',dpo:'',breach:0,cap:20,spent:3.4,tested:{a1:1,a2:0},
+// Agents have one job and fixed services. tested lists the levels where they passed the test; on lists the widgets (w:) and apps (a:) where they help.
+const JOBS={alerts:{t:['Ordenar alertas','Sort alerts'],i:'alerts',lv:'L1',c:'#4fd0ff',at:['a:alerts','w:crit','w:bulk','w:logs','w:analytics'],on:['a:alerts','w:crit'],d:['Pone primero lo importante y explica por qué. No cierra nada.','Puts what matters first and says why. Closes nothing.']},
+ tickets:{t:['Ordenar tickets','Sort tickets'],i:'tickets',lv:'L1',c:'#6ea8ff',at:['a:tickets','w:tk','w:queue'],on:['a:tickets','w:tk'],d:['Ordena los tickets y propone a qué nivel van.','Sorts tickets and proposes their level.']},
+ invest:{t:['Investigar','Investigate'],i:'search',lv:'L2',c:'#c09bff',at:['a:alerts','a:hosts','a:incidents','w:net','w:tree','w:find','w:logs'],on:['a:hosts','w:net'],d:['Une alertas relacionadas y resume qué ha pasado.','Links related alerts and sums up what happened.']},
+ report:{t:['Preparar borradores AEPD','Prepare AEPD drafts'],i:'file',lv:'L3',c:'#9aa4ff',at:['a:incidents','w:aepd','w:threat','w:find'],on:['a:incidents'],d:['Escribe el borrador. Una persona lo revisa y lo aprueba.','Writes the draft. A person reviews and approves it.']},
+ backup:{t:['Vigilar copias de seguridad','Watch backups'],i:'down',lv:'x1',c:'#8fd69b',at:['a:hosts','w:tree','w:logs'],on:['a:hosts'],d:['Avisa si falta una copia. No borra ni restaura nada.','Warns when a backup is missing. Deletes and restores nothing.']},
+ vpn:{t:['Vigilar túneles VPN','Watch VPN tunnels'],i:'vpn',lv:'L1',c:'#5fd3e0',at:['a:vpn','w:vpn','w:net'],on:['a:vpn'],d:['Avisa si un túnel cae o una clave no se renueva.','Warns when a tunnel drops or a key is not renewed.']}};
+const mk=(id,n,job,lv,svc,tested)=>({id,n,job,lv,svc,tested,on:[...JOBS[job].on],ask:''});
+const AGENTS=()=>[mk('g1',['Filtro web','Web filter'],'alerts','L1',['prod-de','app2-ie'],['L1']),mk('g2',['Filtro de accesos','Login filter'],'alerts','L1',['db-01','asterisk-01'],['L1']),mk('g3',['Orden de tickets','Ticket sorter'],'tickets','L1',['prod-de','asterisk-01','db-01','app2-ie'],['L1']),mk('g4',['Investigador','Investigator'],'invest','L2',['prod-de','asterisk-01','db-01','app2-ie'],['L2']),mk('g5',['Vigía de copias','Backup watcher'],'backup','x1',['db-01'],[]),mk('g6',['Redactor AEPD','AEPD writer'],'report','',['prod-de'],[])];
+// h: the people in each level. L1 to L3 are fixed; other posts can be added, renamed and removed.
+const TEAM=()=>[{id:'L1',h:[]},{id:'L2',h:[]},{id:'L3',h:['me']},{id:'x1',n:'',h:[]}];
+const fresh=()=>({v:7,agents:AGENTS(),team:TEAM(),tsel:'',tnew:0,draft:{},ttab:'org',asst:{on:1,open:0,r:46,b:14},pins:[],hinted:0,aiOn:1,aiTab:'chat',chat:[],bin:[],mtab:'panels',sure:'',full:'',netInc:1,nar:narrow(),touch:0,note:'',lang:'es',desk:1,desks:LAYOUT(),alerts:ALERTS(),sel:1,flt:'open',sug:[6,7,8,9],
+ born:Date.now(),affected:'',dpo:'',breach:0,cap:20,spent:3.4,
  os:'linux',host:'prod-de',term:[],ask:0,iso:0,closing:0,reason:'',wins:[],z:1,open:{'0':1,'0.0':1,'0.0.1':1,'0.0.2':1},
  log:[[12,'VPN',['Claves del túnel de prod-de renovadas','prod-de tunnel keys renewed']],[34,'db-01',['142 accesos SSH bloqueados','142 SSH logins blocked']],[647,'prod-de',['Alerta grave: lectura masiva de transcripciones','Serious alert: mass read of transcripts']]]});
 const HOURS=[21,18,16,24,19,15,17,22,26,31,28,25,29,64,81,47,33,27,24,30,26,22,28,19];
-const PEOPLE={me:['Tú','You'],marta:['Marta (compañera)','Marta (colleague)'],a1:['Agente IA de L1','L1 AI agent'],a2:['Agente IA de L2','L2 AI agent']};
+const PEOPLE={me:['Tú','You'],marta:['Marta','Marta']};
 const LEVELS={L1:['Triaje: ¿es real o ruido?','Triage: real or noise?'],L2:['Investigación: qué pasó','Investigation: what happened'],L3:['Decisión final y respuesta','Final decision and response']};
 const SEV={g:['Grave','Serious'],m:['Media','Medium'],b:['Baja','Low']};
 const HOSTS=[['prod-de','Hetzner · DE',3],['asterisk-01','Hetzner · DE',2],['db-01','Hetzner · DE',8],['app2-ie','AWS · IE',5]];
@@ -45,8 +47,9 @@ const TREE=[{n:['App principal · DE','Main app · DE'],c:[
   {n:'prod-de',x:1,c:[{n:['Procesos','Processes'],x:1,c:[{n:'nginx'},{n:'api'},{n:'curl ← api',x:1}]},{n:['Red','Network'],x:1,c:[{n:':443 HTTPS'},{n:':22 SSH'},{n:'185.220.x:443',x:1}]},{n:['Discos','Drives'],x:1,c:[{n:'/transcripts',x:1},{n:'/etc'},{n:'/var/log'}]}]},
   {n:'asterisk-01',x:1,c:[{n:'asterisk'},{n:':5060 SIP',x:1}]},{n:'db-01',c:[{n:'postgres'},{n:'backups'}]}]},
  {n:['App 2 · IE','App 2 · IE'],c:[{n:'app2-ie',c:[{n:'node'},{n:':443 HTTPS'}]}]}];
-const INSTALL={linux:'curl -s https://get.ontagio.io/agent.sh | sudo bash -s -- --token=TU-TOKEN --tenant=ximeron',docker:'docker run -d --name ontagio-agent -e TOKEN=TU-TOKEN -e TENANT=ximeron ontagio/agent:latest',windows:'iwr https://get.ontagio.io/agent.ps1 -UseB | iex   # --token TU-TOKEN --tenant ximeron'};
+const INSTALL_ES={linux:'curl -s https://get.ontagio.io/agent.sh | sudo bash -s -- --token=TU-TOKEN --tenant=ximeron',docker:'docker run -d --name ontagio-agent -e TOKEN=TU-TOKEN -e TENANT=ximeron ontagio/agent:latest',windows:'iwr https://get.ontagio.io/agent.ps1 -UseB | iex   # --token TU-TOKEN --tenant ximeron'};
+const INSTALL=()=>S.lang==='en'?Object.fromEntries(Object.entries(INSTALL_ES).map(([k,v])=>[k,v.replaceAll('TU-TOKEN','YOUR-TOKEN')])):INSTALL_ES;
 const P={alerts:'M12 4a5 5 0 0 0-5 5v4l-2 3h14l-2-3V9a5 5 0 0 0-5-5zM10 19a2 2 0 0 0 4 0',tickets:'M4 5h4v14H4zM10 5h4v9h-4zM16 5h4v5h-4z',incidents:'M12 3l8 3v6c0 4.5-3.3 7.600-8 9-4.700-1.400-8-4.500-8-9V6zM12 8v4.500M12 16v.1',hosts:'M4 5h16v6H4zM4 13h16v6H4zM7.500 8h.1M7.500 16h.1M12 8h5M12 16h5',vpn:'M8 11V8a4 4 0 0 1 8 0v3M5 11h14v9H5zM12 14.500v2',console:'M4 5h16v14H4zM7.500 9.500l3 2.500-3 2.500M12.500 15H16',ai:'M12 3v3M7 6h10a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2zM9.500 10.500v1.500M14.500 10.500v1.500M8 20.500h8M2.500 10v3M21.500 10v3',guide:'M12 6.500C10 5 7 4.500 4 5v13c3-.5 6 0 8 1.500 2-1.500 5-2 8-1.500V5c-3-.5-6 0-8 1.500zM12 6.500v13',settings:'M4 7h9M17 7h3M4 17h3M11 17h9M15 5v4M9 15v4',search:'M10.500 4a6.500 6.500 0 1 0 0 13 6.500 6.500 0 0 0 0-13zM15.500 15.500L20 20',x:'M5 5l14 14M19 5L5 19',min:'M5 12h14',max:'M5 5h14v14H5z',rest:'M8 8V4h12v12h-4M4 8h12v12H4z',net:'M12 12L5 6M12 12l7-5M12 12l-5 7M12 12l6 5M12 9.500a2.500 2.500 0 1 0 0 5 2.500 2.500 0 0 0 0-5M5 4.500a1.500 1.500 0 1 0 0 3 1.500 1.500 0 0 0 0-3M19 5.500a1.500 1.500 0 1 0 0 3 1.500 1.500 0 0 0 0-3M7 17.500a1.500 1.500 0 1 0 0 3 1.500 1.500 0 0 0 0-3M18 15.500a1.500 1.500 0 1 0 0 3 1.500 1.500 0 0 0 0-3',out:'M10 5H5v14h14v-5M14 4h6v6M20 4l-9 9',down:'M12 4v11M7.500 11L12 15.500 16.500 11M5 20h14',mode:'M4 4h7v9H4zM13 4h7v5h-7zM13 11h7v9h-7zM4 15h7v5H4z',home:'M4 11l8-7 8 7M6 9.500V20h12V9.500M10 20v-6h4v6',pin:'M9 4h6l-1 6 3 3H7l3-3zM12 13v7',plus:'M12 5v14M5 12h14',chev:'M9 6l6 6-6 6',lock:'M8 11V8a4 4 0 0 1 8 0v3M5 11h14v9H5z',chart:'M4 20h16M7 20v-7M12 20V6M17 20v-10',check:'M5 12.500l4.500 4.500L19 7.500',clock:'M12 4a8 8 0 1 0 0 16 8 8 0 0 0 0-16zM12 8v4.500l3 2',file:'M6 3h8l4 4v14H6zM9 12h6M9 16h6',undo:'M4.500 12a7.500 7.500 0 1 0 2.500-5.600M4.500 4.500v4h4',globe:'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM3 12h18M12 3c3 3 3 15 0 18M12 3c-3 3-3 15 0 18',plan:'M4 7h16v11H4zM4 11h16'};
-P.dash=P.mode;
+P.dash=P.mode;P.dots='M12 5.500v.1M12 12v.1M12 18.500v.1';P.mine='M3.500 7a1.500 1.500 0 0 1 1.500-1.500h4.500l2 2.500H19a1.500 1.500 0 0 1 1.500 1.500v8A1.500 1.500 0 0 1 19 19H5a1.500 1.500 0 0 1-1.500-1.500z';P.bin='M4.500 7h15M9 7V4.500h6V7M6.500 7l1 12.500h9l1-12.500M10.200 10.500v5.500M13.800 10.500v5.500';P.copy='M8.500 8.500h11v11h-11zM5 15.500H4.500v-11h11V5';P.team='M12 4a2.500 2.500 0 1 0 0 5 2.500 2.500 0 0 0 0-5M12 9v3.500M5.500 15.500v-3h13v3M5.500 15.500a2 2 0 1 0 0 4 2 2 0 0 0 0-4M12 12.500v3M12 15.500a2 2 0 1 0 0 4 2 2 0 0 0 0-4M18.500 15.500a2 2 0 1 0 0 4 2 2 0 0 0 0-4';
 const ic=n=>`<svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="${P[n]}"/></svg>`;
 const tile=(n,c='')=>`<span class="tile ${c}">${ic(n)}</span>`;

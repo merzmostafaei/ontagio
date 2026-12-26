@@ -2,8 +2,8 @@
 <html lang="es">
 <head>
 <meta charset="utf-8">
-<title>Ontagio landing and SOC OS</title>
-<meta name="claude:search" content="Clickable design of Ontagio in two parts. A landing page with a 3D globe you can turn and zoom, then a security operations centre (SOC) dashboard that works like an operating system: floating widgets to move and resize, a Start menu, a bottom dock, windows that snap, and dashboards that open on a second screen. The server's internal network is a zoomable 3D node graph widget. Dark teal, Spanish and English, sample data. Also: SIEM console, web desktop.">
+<title>Ontagio OS quiet desktop</title>
+<meta name="claude:search" content="Clickable design of Ontagio in two parts. A landing page with a 3D globe you can turn and zoom, then a security operations centre (SOC) dashboard that works like an operating system: floating widgets to move and resize, app shortcuts, a search bar, a Start menu with apps and widgets to drag out, a quiet bottom bar, windows that snap, a floating AI assistant with sample answers, a team chart where people and AI agents are dragged between levels, and screens that open on a second monitor. The server's internal network is a zoomable 3D node graph widget. Dark teal, Spanish and English, sample data. Also: SIEM console, web desktop.">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
@@ -11,12 +11,15 @@
 </head>
 <body>
 <main id="desktop">
+  <div id="find"></div>
   <div id="grid"></div>
   <div id="drop" hidden></div>
   <div id="wins"></div>
   <div id="snap" hidden></div>
 </main>
 <nav id="bar"></nav>
+<div id="asst" hidden></div>
+<div id="hint" hidden></div>
 <div id="pop"></div>
 <div id="tip" role="tooltip" hidden></div>
 <div id="toast" role="status"></div>

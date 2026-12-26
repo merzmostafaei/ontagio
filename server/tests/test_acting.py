@@ -19,6 +19,7 @@ CHANGES = {
     f"/api/services/{N}/has": ("services/1/has", {"has": ["voice"], "other": "x"}),
     "/api/settings": ("settings", {"org": "Late", "dpo": "x"}),
     "/api/layout": ("layout", {"layout": {"late": 1}}),
+    "/api/desk": ("desk", {"action": "new", "name": "late"}),
     "/api/alerts/{job}": ("alerts/settings", {"email_on": True, "min_severity": "low", "lang": "es"}),
     f"/api/mcp/tokens/{N}/revoke": ("mcp/tokens/1/revoke", {}),
     f"/api/tickets/{N}/responses": ("tickets/3/responses", {"action": "block_address", "agent": 1, "params": {"address": "203.0.113.50"}}),
@@ -127,7 +128,7 @@ async def test_the_role_counts_when_it_happens(w, monkeypatch):         # noqa: 
     async def end(con):
         await con.execute("SELECT pg_advisory_xact_lock(7002,1)")
         await con.execute("UPDATE users SET role='viewer' WHERE id=%s", (me,))
-    requests = [r for p, r in CHANGES.items() if p != "/api/layout"]
+    requests = [r for p, r in CHANGES.items() if p not in ("/api/layout", "/api/desk")]             # their own things: a viewer may
     assert await while_open(w, monkeypatch, c, end, requests) == [(403, {"error": "not_allowed"})] * len(requests)
 
 

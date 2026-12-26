@@ -15,11 +15,14 @@ const $ = (s, r = document) => r.querySelector(s), $$ = (s, r = document) => [..
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
 let lang = localStorage.getItem('ontagio-lang') === 'en' ? 'en' : 'es';
 const L = (es, en) => lang === 'en' ? en : es;
+let chosenHere = false;          // the language was chosen on the sign-in page
 let S = null, sec = 'panel', scene, grid, timer, offset = 0, hidden = [], layoutReady = false;
 const now = () => Date.now() / 1000 + offset;
 // The classic dashboard stays until the new interface is accepted; the choice is kept in this browser.
 const classic = localStorage.getItem('ontagio-ui') === 'classic';
 let desk = null;
+// The desktop's own data as the server answered last: a poll that left before a change must not bring the old one back.
+let deskSeq = 0;
 function setClassic(on) { localStorage.setItem('ontagio-ui', on ? 'classic' : 'os'); location.hash = ''; location.reload(); }
 
 async function api(path, body) {
@@ -46,7 +49,9 @@ const ERR = {
   not_allowed: ['Tu cuenta no tiene permiso para esto', 'Your account may not do this'],
   why_needed: ['Escribe por qué', 'Write why'], not_a_worker: ['Esa persona no puede trabajar en alertas', 'That person cannot work on alerts'], already_l3: ['Ya está en L3', 'It is already at L3'],
   not_suggested: ['Algo ha cambiado en una de estas alertas. No se ha cerrado ninguna: míralas otra vez.', 'Something changed in one of these alerts. None was closed: look at them again.'],
-  name_needed: ['Falta el nombre', 'The name is missing'], not_dismissed: ['Este caso ya está abierto', 'This case is already open'], already_breach: ['Este ticket ya tuvo un caso de brecha', 'This ticket already had a breach case'],
+  name_needed: ['Falta el nombre', 'The name is missing'], name_long: ['El nombre es demasiado largo (24 como máximo)', 'The name is too long (24 at most)'],
+  last_panel: ['El último panel no se puede borrar', 'The last panel cannot be deleted'], last_open_panel: ['Siempre hay un panel abierto', 'One panel is always open'],
+  too_many_panels: ['Puedes tener 20 paneles como máximo.', 'You can have at most 20 panels.'], bad_layout: ['Eso no se puede guardar', 'That cannot be saved'], not_dismissed: ['Este caso ya está abierto', 'This case is already open'], already_breach: ['Este ticket ya tuvo un caso de brecha', 'This ticket already had a breach case'],
 };
 const fail = e => { if (e.message !== 'signed_out') toast(ERR[e.message] ? L(...ERR[e.message]) : L('No se ha podido hacer', 'It could not be done') + `: ${e.message}`); };
 const after = (p, msg) => p.then(async () => { if (msg) toast(msg); await refresh(true); }).catch(fail);
@@ -321,7 +326,22 @@ const pageHtml = k => `<section class="sec on">${PARTS.map(p => p.top?.(k) || ''
 
 Object.assign(SECS, {cuenta: ['⚿', 'Mi cuenta', 'My account', 'Contraseña y segundo paso', 'Password and second step'], alertas: ['!', 'Alertas', 'Alerts', 'Las alertas abiertas', 'The open alerts']});
 const logout = () => api('logout', {}).then(showLogin).catch(fail);
-if (!classic) desk = createDesk({L, esc, $, $$, state, lang: () => lang, allowed, page: pageHtml, opened, ticket: n => ticketDialog(n), rule: r => Object.hasOwn(RULE, r) ? L(RULE[r][0], RULE[r][1]) : r, classic: setClassic, logout});
+// The language is the person's, kept on the server; the browser remembers it for the sign-in page.
+function setLang(l) {
+  lang = l; localStorage.setItem('ontagio-lang', lang);
+  if (!S) return step ? showStep() : showLogin();
+  if (S.desk) S.desk.lang = l;
+  deskSeq++; api('desk', {action: 'lang', lang: l}).then(d => { deskSeq++; S.desk = d; }).catch(fail);
+  if (classic) shell();
+  render(true);
+}
+function followLang() {
+  if (!S.desk || S.desk.lang === lang || !['es', 'en'].includes(S.desk.lang)) return;
+  lang = S.desk.lang; localStorage.setItem('ontagio-lang', lang); document.documentElement.lang = lang;
+  if (classic) shell();
+}
+if (!classic) desk = createDesk({L, esc, $, $$, state, lang: () => lang, setLang, allowed, page: pageHtml, opened, ticket: n => ticketDialog(n), rule: r => Object.hasOwn(RULE, r) ? L(RULE[r][0], RULE[r][1]) : r,
+  classic: setClassic, logout, api, toast: m => toast(m), fail: e => fail(e), refresh: () => refresh(), who: a => who(a), date: t => date(t), keep: d => { deskSeq++; S.desk = d; }});
 
 // --- dialogs
 const dlg = $('#dlg');
@@ -400,7 +420,7 @@ document.addEventListener('click', e => {
   if (b = q('[data-ui]')) return setClassic(b.dataset.ui === 'classic');
   if (PARTS.some(p => p.onClick?.(e, q))) return;
   if (b = q('[data-sec]')) go(b.dataset.sec);
-  else if (b = q('[data-l]')) { lang = b.dataset.l; localStorage.setItem('ontagio-lang', lang); if (S) { if (classic) shell(); render(true); } else if (step) showStep(); else showLogin(); }
+  else if (b = q('[data-l]')) { if (!S) chosenHere = true; setLang(b.dataset.l); }
   else if (q('#burger')) $('#side').classList.toggle('open');
   else if (q('#logout')) logout();
   else if (b = q('[data-view]')) { mapView = b.dataset.view; renderPanel(); }
@@ -463,7 +483,7 @@ function render(full) {
   const html = pageHtml(sec);
   if (html !== renderedPage || full) { c.innerHTML = html; renderedPage = html; }
 }
-async function refresh(full) { S = await api('state'); offset = S.now - Date.now() / 1000; render(full); }
+async function refresh(full) { const seq = deskSeq, got = await api('state'); if (seq !== deskSeq && S) got.desk = S.desk; S = got; followLang(); offset = S.now - Date.now() / 1000; render(full); }
 function poll() { clearTimeout(timer); timer = setTimeout(async () => { try { if (!document.hidden) { await refresh(); desk?.offline(false); } } catch (e) { if (e.message === 'signed_out') return; if (!classic) desk.offline(true); const st = $('#status'); st.className = 'pill2 badge-warn'; st.textContent = '● ' + L('Sin conexión', 'No connection'); } if (S) poll(); }, 5000); }
 setInterval(() => { if (S) $$('[data-deadline]').forEach(el => { el.textContent = clock(+el.dataset.deadline); }); }, 1000);
 function showLogin() {
@@ -518,5 +538,5 @@ function stepAction(a) {
   if (a === 'enter') { step = null; start().catch(fail); }
   if (a === 'link' || a === 'code') api('login/' + a, {}).then(r => { toast(L('Enviado', 'Sent')); return nextStep(r); }).catch(stepFail);
 }
-async function start() { S = await api('state'); if (!WATCH.rules.length) await loadWatch(); offset = S.now - Date.now() / 1000; $('#login').hidden = true; $('#login').innerHTML = ''; $('#app').hidden = !classic; if (classic) shell(); render(true); poll(); }
+async function start() { S = await api('state'); if (!WATCH.rules.length) await loadWatch(); if (chosenHere) { chosenHere = false; setLang(lang); } else followLang(); offset = S.now - Date.now() / 1000; $('#login').hidden = true; $('#login').innerHTML = ''; $('#app').hidden = !classic; if (classic) shell(); render(true); poll(); }
 start().catch(e => { if (e.message !== 'signed_out') { showLogin(); fail(e); } });
