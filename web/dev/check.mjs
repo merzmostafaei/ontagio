@@ -1,4 +1,4 @@
-// Opens the console in Chrome: demo mode first, then a real server with the real agent and an invented log.
+// Opens the console in Chrome (BROWSER=firefox: in Firefox): demo mode first, then a real server with the real agent and an invented log.
 //   node web/dev/check.mjs        pictures go to web/dev/shots/. One part only: check.mjs board/cases/soc/agents/real/staff/os
 // The parts before "os" use the classic dashboard: the pages are the same ones that the windows of the new interface show.
 // Eight servers share one throw-away PostgreSQL cluster. CHECK_PORT: first of the eight ports (18091).
@@ -9,7 +9,7 @@ import {appendFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFil
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {fileURLToPath} from 'node:url';
-import {chromium} from 'playwright-core';
+import {chromium, firefox} from 'playwright-core';
 
 const root = fileURLToPath(new URL('../..', import.meta.url)), shots = join(root, 'web/dev/shots'), py = join(root, '.venv/bin/python');
 mkdirSync(shots, {recursive: true});
@@ -37,7 +37,9 @@ function start(args, env = {}, cwd = join(root, 'server')) {
 }
 const until = async (n, fn, ms = 12000) => { const end = Date.now() + ms; let v; while (Date.now() < end) { v = await fn().catch(() => 0); if (v) { check(n, true); return v; } await new Promise(r => setTimeout(r, 150)); } check(n, false, 'timeout'); };
 // One browser per part, so that the software-drawn map of one does not hold up the others.
-const chrome = map => chromium.launch({executablePath: process.env.CHROME || '/usr/bin/google-chrome', args: map ? ['--use-angle=swiftshader', '--enable-unsafe-swiftshader'] : ['--disable-gpu']});
+// BROWSER=firefox: the same checks in Playwright's Firefox (once: npx playwright-core install firefox).
+const FIREFOX = process.env.BROWSER === 'firefox';
+const chrome = map => FIREFOX ? firefox.launch() : chromium.launch({executablePath: process.env.CHROME || '/usr/bin/google-chrome', args: map ? ['--use-angle=swiftshader', '--enable-unsafe-swiftshader'] : ['--disable-gpu']});
 const problems = [];
 async function open(browser, port, size, map = true, ui = 'classic') {
   const ctx = await browser.newContext({viewport: size, reducedMotion: 'reduce', acceptDownloads: true}), p = await ctx.newPage();
@@ -160,7 +162,7 @@ async function cases(browser) {
   check('the response in English', (await p.textContent('#dlg')).includes('SIMULATION') && (await p.textContent('#rsWhat')).includes('would be blocked')); await p.screenshot({path: join(shots, 'response-en.png')});
   await p.click('[data-act=close]'); await p.click('#lang [data-l=es]');
   await people(p, pw, mails);
-  await p.click('[data-sec=dispositivos]'); await until('my devices', async () => (await p.textContent('#content')).includes('Chrome'));
+  await p.click('[data-sec=dispositivos]'); await until('my devices', async () => (await p.textContent('#content')).includes(FIREFOX ? 'Firefox' : 'Chrome'));
   await p.screenshot({path: join(shots, 'devices.png')});
   await p.click('[data-sec=ajustes]'); await p.selectOption('#alMail', '1'); await p.selectOption('#alMin', 'medium');
   await until('a choice not saved yet survives a refresh', async () => { await p.waitForResponse(r => r.url().endsWith('/api/state')); await p.waitForTimeout(200); return await p.inputValue('#alMin') === 'medium'; });
