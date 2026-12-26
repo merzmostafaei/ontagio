@@ -112,7 +112,7 @@ export function createWidgets(c) {
   function draw() {
     if (busy) return;
     const list = [...shown()].sort(byPlace), keep = new Set(list.map(i => i.id));
-    for (const [id, el] of els) if (!keep.has(id)) { el.remove(); els.delete(id); }
+    for (const [id, el] of els) if (!keep.has(id)) { bodies[id].detach?.(); el.remove(); els.delete(id); }
     let before = null;
     for (const item of list) {
       const b = bodies[item.id], el = els.get(item.id) || build(item.id), name = L(...b.name), big = full === item.id && !small(), r = big ? {x: 0, y: 0, ...(({W, H}) => ({w: W, h: H}))(size())} : px(item);
@@ -132,6 +132,7 @@ export function createWidgets(c) {
       const body = el.children[1], typing = body.contains(document.activeElement) && document.activeElement.matches('input,textarea,select');
       const html = b.html(item);
       if (body._html !== html && !(typing && body._lang === c.lang())) { const y = body.scrollTop; body.innerHTML = html; body._html = html; body._lang = c.lang(); body.scrollTop = y; }
+      b.attach?.(body);
       el.classList.toggle('crit', item.id === 'crit' && !!body.querySelector('.big.warn'));
       // the order in the page is the order of reading, which a phone shows
       if (before ? before.nextSibling !== el : layer.firstElementChild !== el) if (!el.contains(document.activeElement)) layer.insertBefore(el, before ? before.nextSibling : layer.firstElementChild);
@@ -231,5 +232,5 @@ export function createWidgets(c) {
     noteTimer = setTimeout(() => { const at = panels.get(p.id); if (at) panels.save(p.id, {w: at.w.map(i => i.id === 'note' ? {...i, text} : i)}); }, 700);
   });
 
-  return {draw, add, remove, has, carry, toggleFull, usable, reset() { els.forEach(el => el.remove()); els.clear(); full = null; busy = false; }, hold: v => { busy = v; if (!v) draw(); }};
+  return {draw, add, remove, has, carry, toggleFull, usable, reset() { els.forEach((el, id) => { bodies[id].detach?.(); el.remove(); }); els.clear(); full = null; busy = false; }, hold: v => { busy = v; if (!v) draw(); }};
 }

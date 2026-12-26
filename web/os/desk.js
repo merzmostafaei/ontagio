@@ -206,7 +206,7 @@ export function createDesk(kit) {
     return `<section><div class="hd"><h3>${L('Aplicaciones', 'Apps')}</h3><span class="mut">${small() ? L('Toca para abrir', 'Tap to open') : L('Clic para abrir. Arrastra al escritorio o a la barra.', 'Click to open. Drag to the desktop or the bar.')}</span></div>
       <div class="apg">${APPS.filter(a => shown(a) && !(a.id === 'account' && kit.allowed('ajustes'))).map(a => `<button type="button" data-os="open" data-v="${a.id}" data-app="${a.id}" data-ctx="${a.id}">${tile(a.id, 'big')}<span>${esc(name(a))}</span>${a.note ? `<small>${L(...a.note)}</small>` : ''}</button>`).join('')}</div></section>
       <section><div class="hd"><h3>Widgets</h3><span class="mut">${small() ? L('Toca para añadir o quitar', 'Tap to add or remove') : L('Tarjetas vivas. Arrastra al panel o haz clic.', 'Live cards. Drag to the panel or click.')}</span></div>
-      <div class="wg">${Object.entries(bodies).filter(([k]) => widgets.usable(k)).map(([k, b]) => `<div role="button" tabindex="0" class="wcard ${widgets.has(k) ? 'on' : ''}" data-os="wtoggle" data-v="${k}" data-wid="${k}" aria-pressed="${widgets.has(k)}" aria-label="${esc(L(...b.name))}"><div class="pv" inert>${k === 'note' ? icon('file') : `<div class="wb">${b.html({})}</div>`}</div><b>${esc(L(...b.name))}</b><small class="mut">${widgets.has(k) ? L('En este panel', 'On this panel') : esc(L(...b.desc))}</small></div>`).join('')}</div></section>`;
+      <div class="wg">${Object.entries(bodies).filter(([k]) => widgets.usable(k)).map(([k, b]) => `<div role="button" tabindex="0" class="wcard ${widgets.has(k) ? 'on' : ''}" data-os="wtoggle" data-v="${k}" data-wid="${k}" aria-pressed="${widgets.has(k)}" aria-label="${esc(L(...b.name))}"><div class="pv" inert>${k === 'note' ? icon('file') : b.preview || `<div class="wb">${b.html({})}</div>`}</div><b>${esc(L(...b.name))}</b><small class="mut">${widgets.has(k) ? L('En este panel', 'On this panel') : esc(L(...b.desc))}</small></div>`).join('')}</div></section>`;
   }
   const time = () => new Date().toLocaleString(kit.lang() === 'en' ? 'en-GB' : 'es-ES', {hour: '2-digit', minute: '2-digit', day: 'numeric', month: 'short'});
   const foot = () => `<button type="button" class="tr" data-os="peek" aria-label="${L('Mostrar el escritorio', 'Show the desktop')}" title="${L('Mostrar el escritorio', 'Show the desktop')}">${icon('desktop')}</button>
@@ -296,6 +296,8 @@ export function createDesk(kit) {
     wtoggle: v => { if (widgets.has(v)) widgets.remove(v); else widgets.add(v); },
     wadd: v => { menu = null; widgets.add(v); },
     wrm: v => widgets.remove(v),
+    netmode: v => { bodies.net.mode(v); widgets.draw(); },
+    netzoom: v => bodies.net.zoom(v),
     wfull: v => widgets.toggleFull(v),
     // Closing from a widget: a moment to take it back, then the same request as a click in Equipo. Serious ones are never offered.
     wclose: v => offerClose(+v),

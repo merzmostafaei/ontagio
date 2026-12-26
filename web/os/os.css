@@ -143,6 +143,18 @@ body:has(#os:not([hidden])) #toast{bottom:90px}body:has(#osundo.on) #toast{botto
 #os .big b{font:600 36px 'JetBrains Mono',monospace}#os .big.warn b{color:var(--red)}#os .big span{color:var(--mut)}
 #os .cd.sm{font-size:18px}
 #os .note_{width:100%;height:100%;min-height:80px;resize:none;border:0;outline:0;background:none;color:var(--ink);font:14px/1.5 'Space Grotesk',system-ui,sans-serif}
+/* Red interna */
+#os .w[data-w=net]>.wb{padding:0;overflow:hidden;border-radius:0 0 16px 16px}
+#os .netslot{height:100%}
+#os .netview{position:relative;height:100%;min-height:200px;overflow:hidden}
+#os .netstage{position:absolute;left:0;right:0;top:38px;bottom:0;overflow:hidden}
+#os .netview canvas{position:absolute;inset:0;width:100%;height:100%;display:block;cursor:grab}
+#os .netview .labels{position:absolute;inset:0;pointer-events:none}
+#os .nettop{position:absolute;left:8px;right:8px;top:4px;display:flex;gap:8px;flex-wrap:wrap;align-items:center;pointer-events:none}#os .nettop>*{pointer-events:auto}
+#os .netzoom{position:absolute;right:8px;bottom:8px;display:flex;flex-direction:column;gap:4px}#os .netzoom button{width:28px;height:28px;border-radius:8px;border:1px solid var(--line2);background:#0d161dcc;color:var(--ink)}
+#os .netview.flat{overflow:auto}#os .netview.flat .netstage,#os .netview.flat .netzoom{display:none}#os .netview.flat .nettop{position:static;padding:4px 8px}
+#os .netlist ul{margin:8px 14px;padding-left:16px;font-size:13px}
+#os .sr{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
 /* the team */
 #os .levels{display:flex;flex-direction:column;gap:8px}
 #os .lvl{border:1px solid var(--line);border-radius:12px;padding:10px 12px}
@@ -180,7 +192,8 @@ body:has(#os:not([hidden])) #toast{bottom:90px}body:has(#osundo.on) #toast{botto
 @media(max-width:600px){
   #osgrid{position:static;display:flex;flex-direction:column;gap:10px;padding:8px;flex:none}
   #os .w{position:relative;left:auto!important;top:auto!important;width:auto!important;height:auto!important;min-height:150px;max-height:420px}
-  #os .w>header{cursor:default;touch-action:auto}#os .w>header button{opacity:1;width:40px;height:40px}#os .w>header [data-os=wrm]{margin-left:auto}#os .w>header [data-os=wfull],#os .w .rz{display:none}
+  #os .w>header{cursor:default;touch-action:auto}#os .w>header button{opacity:1;width:40px;height:40px}#os .w>header [data-os=wrm]{margin-left:auto}
+  #os .w[data-w=net]{height:320px!important}#os .netview canvas{touch-action:pan-y}#os .w>header [data-os=wfull],#os .w .rz{display:none}
   #os .team{grid-template-columns:1fr}
 }
 @media(prefers-reduced-motion:reduce){#os *{transition:none!important;animation:none!important}}

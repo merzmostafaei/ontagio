@@ -380,13 +380,14 @@ const stored = p => p.evaluate(async () => (await (await fetch('/api/state')).js
 // The floating widgets, the team and Mis cosas, in the demo, at the wide size; then dragging in narrower windows.
 async function widgetsCheck(p, pic, inicio) {
   await p.click('#ostab-' + (await stored(p)).panels[0].id); await p.waitForSelector(W('squad'));
-  check('the first panel has its widgets', (await p.$$eval('#os .w', all => all.map(e => e.dataset.w).sort())).join() === 'analytics,crit,feed,squad,tk');
+  check('without 3D, Red interna gives the same facts as a list', (await p.textContent(`${W('net')} .netlist`)).includes('voz-demo') && await p.isVisible(`${W('net')} .netlist li`));
+  check('the first panel has its widgets', (await p.$$eval('#os .w', all => all.map(e => e.dataset.w).sort())).join() === 'crit,feed,net,squad,tk');
   await pic('widgets');
   let b = await boxOf(p, W('tk')), c;
   const grab = async id => { const r = await boxOf(p, `${W(id)} header .grip`); return [r.x + 3, r.y + 6]; };
   await p.click(`${W('crit')} [data-os=wrm]`); check('remove a widget', await p.locator(W('crit')).count() === 0);
   await p.click('#osundo [data-os=undo]'); await p.waitForSelector(W('crit')); check('and take it back', true);
-  await p.click(`${W('analytics')} [data-os=wrm]`); await p.click(`${W('feed')} [data-os=wrm]`); await p.click(`${W('crit')} [data-os=wrm]`);
+  await p.click(`${W('net')} [data-os=wrm]`); await p.click(`${W('feed')} [data-os=wrm]`); await p.click(`${W('crit')} [data-os=wrm]`);
   b = await boxOf(p, W('tk'));
   let at = await grab('tk'); await drag(p, at, [at[0] + 420, at[1] - 40]); c = await boxOf(p, W('tk'));
   check('a widget moves by its title', Math.abs(c.x - b.x - 420) <= 12 && Math.abs(c.y - b.y + 40) <= 12, JSON.stringify([b, c]));
@@ -414,8 +415,8 @@ async function widgetsCheck(p, pic, inicio) {
   await inicio(); await p.locator('#osres [data-wid=vpn]').scrollIntoViewIfNeeded(); const card = await boxOf(p, '#osres [data-wid=vpn]');
   await drag(p, [card.x + 40, card.y + 30], [1150, 300]); await p.waitForSelector(W('vpn')); c = await boxOf(p, W('vpn'));
   check('a widget dragged from Inicio lands under the mouse', c.x <= 1150 && c.x + c.width >= 1150 && c.y <= 320 && c.y + c.height >= 300 && !(await p.isVisible('#osq')), JSON.stringify(c));
-  for (const id of ['stats', 'threat', 'detect', 'aepd', 'queue', 'bulk', 'ai', 'tree', 'find', 'logs']) { await inicio(); await p.click(`#osres [data-wid=${id}]`); await p.keyboard.press('Escape'); await p.waitForSelector(W(id)); }
-  check('every widget can be put on the panel', await p.locator('#os .w').count() === 14 || await p.locator('#os .w').count() === 15, String(await p.locator('#os .w').count()));
+  for (const id of ['analytics', 'stats', 'threat', 'detect', 'aepd', 'queue', 'bulk', 'ai', 'tree', 'find', 'logs']) { await inicio(); await p.click(`#osres [data-wid=${id}]`); await p.keyboard.press('Escape'); await p.waitForSelector(W(id)); }
+  check('every widget can be put on the panel', await p.locator('#os .w').count() === 15 || await p.locator('#os .w').count() === 16, String(await p.locator('#os .w').count()));
   await pic('all-widgets');
   await p.click('#osfindb'); await p.fill('#osq', 'plazo'); await p.click('#osres [data-os=wadd]'); check('the search finds widgets', await p.locator(W('aepd')).count() === 1);
   const search = async q => { await p.click('#osfindb'); await p.fill('#osq', q); };
@@ -433,8 +434,8 @@ async function widgetsCheck(p, pic, inicio) {
   check('the score says how it is calculated, in Spanish', (await p.textContent(`${W('stats')} details.how p`)).includes('Empieza en 100') && /crítica 30/.test(await p.textContent(`${W('stats')} details.how p`)));
   await reset();
   // a gap takes the widget that is dropped on it, and the one that is clicked comes to the front
-  const hole = await boxOf(p, W('analytics'));
-  await p.click(`${W('analytics')} [data-os=wrm]`);
+  const hole = await boxOf(p, W('net'));
+  await p.click(`${W('net')} [data-os=wrm]`);
   at = await grab('tk'); await drag(p, at, [hole.x + hole.width / 2, hole.y + hole.height / 2]); c = await boxOf(p, W('tk'));
   check('dropped on a gap, it fills it', Math.abs(c.x - hole.x) <= 12 && Math.abs(c.width - hole.width) <= 12, JSON.stringify([hole, c]));
   at = await grab('tk'); await drag(p, at, [at[0] + 500, at[1] - 300]);
@@ -478,7 +479,7 @@ async function widgetsCheck(p, pic, inicio) {
   await p.click('#ostab-' + id);
   for (const width of [1100, 760]) {
     await p.setViewportSize({width, height: 800}); await p.waitForTimeout(200);
-    await reset(); for (const k of ['squad', 'feed', 'analytics', 'crit']) await p.click(`${W(k)} [data-os=wrm]`);
+    await reset(); for (const k of ['squad', 'feed', 'net', 'crit']) await p.click(`${W(k)} [data-os=wrm]`);
     b = await boxOf(p, W('tk')); let h = await boxOf(p, `${W('tk')} header .grip`); await drag(p, [h.x + 3, h.y + 6], [h.x - 57, h.y - 54]); c = await boxOf(p, W('tk'));
     check(`${width}: a widget still moves`, Math.abs(c.x - b.x + 60) <= 12 && Math.abs(c.y - b.y + 60) <= 12, JSON.stringify([b, c]));
     h = await boxOf(p, `${W('tk')} .rz[data-r=se]`); await drag(p, [h.x + 12, h.y + 12], [h.x + 52, h.y + 32]); b = await boxOf(p, W('tk'));
@@ -490,6 +491,22 @@ async function widgetsCheck(p, pic, inicio) {
   check('on a phone: one column', boxes.length === 5 && boxes.every(r => r[0] >= 0 && r[1] > 340 && r[1] <= 390) && boxes.every((r, i) => !i || r[2] >= boxes[i - 1][3]), JSON.stringify(boxes));
   await pic('widgets-390');
   await p.setViewportSize(wide); await p.waitForTimeout(200);
+}
+// Red interna drawn in 3D needs a browser with WebGL; the rest of this part runs without it, and reads the list instead.
+async function netCheck(pw, mails) {
+  const browser = await chrome(true); browsers.push(browser);
+  const p = await open(browser, OS, wide, true, 'os'); await login(p, 'demo@example.com', pw, mails);
+  await p.waitForSelector(`${W('net')} canvas`);
+  await until('Red interna draws the servers and their services', async () => { const t = await p.$$eval(`${W('net')} .lab`, all => all.filter(e => +e.style.opacity).map(e => e.textContent)); return t.includes('voz-demo') && t.includes('web-demo') && t.length > 3; });
+  await p.waitForTimeout(500); await p.screenshot({path: join(shots, 'os-net.png')});
+  await p.click(`${W('net')} [data-os=netmode][data-v=incident]`);
+  await until('Incidente shows the address that the serious alert names', async () => (await p.$$eval(`${W('net')} .lab`, all => all.map(e => e.textContent))).includes('192.0.2.77') && (await p.textContent(`${W('net')} .nettop .pill2`)).includes('en rojo'));
+  await p.waitForTimeout(500); await p.screenshot({path: join(shots, 'os-net-incident.png')});
+  const b = await boxOf(p, W('net')); await drag(p, [b.x + b.width / 2, b.y + b.height / 2], [b.x + b.width / 2 + 80, b.y + b.height / 2]);
+  check('dragging inside turns the drawing and leaves the widget where it is', near((await boxOf(p, W('net'))).x, b.x));
+  await p.click(`${W('net')} [data-os=netzoom][data-v=in]`); await p.click(`${W('net')} [data-os=netmode][data-v=state]`);
+  await p.click(`${W('net')} [data-os=wrm]`); await p.click('#osundo [data-os=undo]'); await p.waitForSelector(`${W('net')} canvas`); check('removed and taken back, it is drawn again', true);
+  await browser.close();
 }
 async function desktop(browser) {
   const {pw, mails} = await demoServer(OS);
@@ -574,6 +591,7 @@ async function desktop(browser) {
   await p.keyboard.press('Alt+Shift+Digit1'); check('Alt Shift 1 is the first panel', await p.locator('#os .sc').count() === 3);
   await p.reload(); await p.waitForSelector('#ic-team'); check('the panels are kept on the server', (await tabs()).join() === 'Panel,Noche <b>');
   await widgetsCheck(p, pic, inicio);
+  await netCheck(pw, mails);
   await p.goto(`http://localhost:${OS}/#pantalla-tickets`); await p.waitForSelector(`${win('tickets')} .kan`); c = await boxOf(p, win('tickets'));
   check('the address of one app alone', near(c.width, 1440) && near(c.height, 828) && await p.locator('#ostart').count() === 0 && !(await p.isVisible(`${win('tickets')} header`))); await pic('alone');
   await p.goto(`http://localhost:${OS}/#tickets`); await p.waitForSelector(`${win('tickets')} .kan`);

@@ -31,7 +31,7 @@ async def test_the_first_panel(people):
     assert (await state(c))["desk"] == {"panels": [], "bin": [], "pins": [], "hinted": False, "lang": "es"}
     d = await started(c)
     (p,) = d["panels"]
-    assert p["name"] == "" and p["ready"] and p["open"] and [w["id"] for w in p["w"]] == ["squad", "feed", "analytics", "tk", "crit"] and [i["k"] for i in p["ic"]] == ["team", "alerts", "hosts"]
+    assert p["name"] == "" and p["ready"] and p["open"] and [w["id"] for w in p["w"]] == ["squad", "feed", "net", "tk", "crit"] and [i["k"] for i in p["ic"]] == ["team", "alerts", "hosts"]
     assert len((await started(c))["panels"]) == 1           # asking again adds nothing
     assert (await state(c))["desk"]["panels"] == d["panels"]
 

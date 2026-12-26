@@ -17,7 +17,7 @@ WIDGETS = ("squad", "feed", "net", "stats", "threat", "analytics", "detect", "tk
 PANELS, NAME, NOTE, DAYS = 20, 24, 1000, 30
 OLD_NAMES = {"map": "net", "ai": "detect"}          # widgets of the earlier dashboard that are called differently now
 # The first panel: fractions of the desktop. The strip on the left is for the shortcuts.
-READY_W = (("squad", .08, 0, .58, .6), ("feed", .66, 0, .34, .57), ("analytics", .08, .6, .25, .4), ("tk", .33, .6, .33, .4), ("crit", .66, .57, .34, .43))
+READY_W = (("squad", .08, 0, .58, .6), ("feed", .66, 0, .34, .57), ("net", .08, .6, .33, .4), ("tk", .41, .6, .25, .4), ("crit", .66, .57, .34, .43))
 READY_IC = (("team", 0, 0), ("alerts", 0, 1), ("hosts", 0, 2))
 
 

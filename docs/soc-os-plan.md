@@ -58,6 +58,12 @@ a read-only transaction of the person's company, the same for every role that re
 results of each kind, 120 searches a person and minute, the newest 3000 tickets and 500 cases, addresses of the last 30 days. One typing mistake is
 forgiven in words of 4 letters or more (two from 8), never in numbers or addresses. A ticket older than the list of the page is fetched when opened.
 
+## Red interna (stage 3)
+
+`web/os/netview.js` around the existing 3D view (`web/scene.js`): servers, their services and the flow of records of the last 24 hours. "Incidente"
+greys the rest and draws, for each open serious alert, the address that it names and its way to the service. No path is guessed. Without WebGL the same
+facts stand in a list. It is on the ready panel in the place of Análisis de datos; panels that people saved are not changed.
+
 ## Export of a whole panel (addition of the owner, after stage 3)
 
 - "Exportar" in the menu next to a panel's name and in Mis cosas, three choices: **PDF report**, **PNG picture**, **data**: a zip with one CSV per

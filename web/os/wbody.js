@@ -1,6 +1,10 @@
 // What is inside the floating widgets. Only what the product really has; where there is nothing, the widget says so.
+import {createNetView} from './netview.js';
+import {icon} from './base.js';
+
 export function createBodies(c) {
   const {L, esc, state, w, RULE, SEV, ago, clockEl, urgent, agents, team, classic, empty, frow} = c;
+  const net = createNetView(c);
   const rank = {critical: 0, high: 1, medium: 2, low: 3};
   const open = () => state().tickets.filter(t => t.stage !== 'closed').sort(urgent);
   const serious = () => open().filter(t => rank[t.severity] < 2);
@@ -38,6 +42,7 @@ export function createBodies(c) {
 
   // [name, description, app, width, height, html]
   const list = {
+    net: [['Red interna', 'Internal network'], ['Servicios y flujos de cada servidor', 'Services and flows of each server'], 'hosts', 460, 320, () => '<div class="netslot"></div>'],
     squad: [['Equipo de agentes', 'Agent team'], ['Quién hace L1, L2 y L3', 'Who does L1, L2 and L3'], 'team', 620, 420, () => team.rows()],
     feed: [['Trabajo de los agentes', 'Work of the agents'], ['Lo primero, primero', 'First things first'], 'alerts', 460, 400, feed],
     stats: [['Métricas', 'Metrics'], ['Puntuación por reglas, eventos, nodos', 'Score by rules, events, nodes'], 'hosts', 360, 240, () => classic('stats')],
@@ -64,5 +69,8 @@ export function createBodies(c) {
     note: [['Nota', 'Note'], ['Texto libre', 'Free text'], '', 300, 220, note],
   };
   const allowed = {ai: () => c.allowed('ia'), aepd: () => c.allowed('incidentes')};
-  return Object.fromEntries(Object.entries(list).map(([k, [name, desc, app, width, height, html]]) => [k, {name, desc, app, size: [width, height], html, show: allowed[k] || (() => true)}]));
+  const bodies = Object.fromEntries(Object.entries(list).map(([k, [name, desc, app, width, height, html]]) => [k, {name, desc, app, size: [width, height], html, show: allowed[k] || (() => true)}]));
+  // The 3D view is one element that is moved in, not text that is written again; Inicio shows its icon.
+  Object.assign(bodies.net, {attach: net.attach, detach: net.detach, mode: net.mode, zoom: net.zoom, preview: icon('net')});
+  return bodies;
 }

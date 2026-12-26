@@ -4,7 +4,7 @@ const reduce = matchMedia('(prefers-reduced-motion:reduce)').matches;
 const C = h => new T.Color(h), TEAL = C('#35e0c0'), CYAN = C('#4fd0ff'), ALERT = C('#f7613a'), EDGE = C('#2b4650'), OFF = C('#55626d');
 
 export function createScene(holder) {
-  const canvas = holder.querySelector('canvas'), labels = holder.querySelector('#labels');
+  const canvas = holder.querySelector('canvas'), labels = holder.querySelector('.labels, #labels');
   let renderer;
   try { renderer = new T.WebGLRenderer({canvas, alpha: true, antialias: true}); } catch { return null; }
   renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
@@ -21,7 +21,7 @@ export function createScene(holder) {
   canvas.addEventListener('wheel', e => { e.preventDefault(); zoom(1 + e.deltaY * .0012); }, {passive: false});
   const dist = e => Math.hypot(e.touches[0].clientX - e.touches[1].clientX, e.touches[0].clientY - e.touches[1].clientY);
   canvas.addEventListener('touchstart', e => { if (e.touches.length === 2) pinch = dist(e); }, {passive: true});
-  canvas.addEventListener('touchmove', e => { e.preventDefault(); if (pinch && e.touches.length === 2) { const d = dist(e); zoom(pinch / d); pinch = d; } }, {passive: false});
+  canvas.addEventListener('touchmove', e => { if (e.touches.length === 2) e.preventDefault(); if (pinch && e.touches.length === 2) { const d = dist(e); zoom(pinch / d); pinch = d; } }, {passive: false});
   canvas.addEventListener('touchend', e => { if (e.touches.length < 2) pinch = 0; });
 
   const base = new T.Group(), world = new T.Group(), graph = new T.Group();
@@ -54,9 +54,10 @@ export function createScene(holder) {
   }
   function clear(g) { for (const o of [...g.children]) { g.remove(o); o.geometry.dispose(); o.material.dispose(); } }
 
-  // hot: set of "agentId:service" with an open serious ticket
-  function setData(agents, hot) {
-    const next = JSON.stringify([agents.map(a => [a.id, a.name, a.status, a.snapshot.location, a.snapshot.destinations, services(a)]), [...hot]]);
+  // hot: set of "agentId:service" with an open serious ticket. incident ({paths: [{agent, service, from}]}): everything else
+  // goes grey, and each address that a serious ticket names is drawn with its way to the service.
+  function setData(agents, hot, incident = null) {
+    const next = JSON.stringify([agents.map(a => [a.id, a.name, a.status, a.snapshot.location, a.snapshot.destinations, services(a)]), [...hot], incident]);
     if (next === sig) return;
     sig = next; clear(world); clear(graph); labels.textContent = ''; marks = []; pulses = []; dirty = true;
     const placed = agents.filter(a => a.snapshot.location);
@@ -77,18 +78,30 @@ export function createScene(holder) {
     agents.forEach((a, i) => {
       const n = agents.length, ang = i / n * Math.PI * 2, hub = n === 1 ? new T.Vector3() : new T.Vector3(Math.cos(ang) * 1.45, 0, Math.sin(ang) * 1.45);
       const list = services(a);
-      ball(graph, hub, a.status === 'active' ? TEAL : OFF, .13, a.name, false);
+      const paths = incident ? incident.paths.filter(p => p.agent === a.id) : [], drawn = new Set();
+      ball(graph, hub, a.status === 'active' && (!incident || paths.length) ? TEAL : OFF, .13, a.name, false);
+      // the way from an address: to the service, or to the server itself when the service is not one of the drawn ones
+      const source = (from, to, k) => {
+        if (!from || drawn.size >= 6 || drawn.has(from + to.x + to.y)) return;
+        drawn.add(from + to.x + to.y);
+        const out = to.clone().sub(hub);
+        if (out.lengthSq() < .01) out.set(0, 1, 0);
+        const q = to.clone().add(out.normalize().multiplyScalar(.9)).add(new T.Vector3(0, .45 + k * .28, 0));
+        ball(graph, q, ALERT, .06, from, true); line(graph, new T.LineCurve3(q, to), ALERT, true);
+      };
+      paths.filter(p => !list.some(s => s.name === p.service)).forEach((p, k) => source(p.from, hub, k));
       list.forEach((s, k) => {
         const y = list.length === 1 ? 0 : 1 - k / (list.length - 1) * 2, r = Math.sqrt(1 - y * y * .8), d = n === 1 ? 1.35 : .85;
         const p = hub.clone().add(new T.Vector3(Math.cos(k * golden + ang) * r * d, y * d * .85, Math.sin(k * golden + ang) * r * d));
         const bad = hot.has(a.id + ':' + s.name);
-        ball(graph, p, bad ? ALERT : s.up === false ? OFF : TEAL, .08, s.name, bad);
-        line(graph, new T.LineCurve3(hub, p), bad ? ALERT : EDGE, s.flow && a.status === 'active');
+        ball(graph, p, bad ? ALERT : s.up === false || incident ? OFF : TEAL, .08, s.name, bad);
+        line(graph, new T.LineCurve3(hub, p), bad ? ALERT : EDGE, s.flow && a.status === 'active' && (!incident || bad));
+        paths.filter(x => x.service === s.name).forEach((x, j) => source(x.from, p, j));
       });
     });
     setView(view);
   }
-  function setView(v) { if (v !== view) radius = v === 'world' ? 4.1 : 5; view = v; dirty = true; base.visible = v === 'world'; graph.visible = v === 'graph'; }
+  function setView(v, near) { if (v !== view) radius = near || (v === 'world' ? 4.1 : 5); view = v; dirty = true; base.visible = v === 'world'; graph.visible = v === 'graph'; }
   function resize() { const w = holder.clientWidth, h = holder.clientHeight; if (!w || !h) return; renderer.setSize(w, h, false); cam.aspect = w / h; cam.updateProjectionMatrix(); dirty = true; }
   new ResizeObserver(resize).observe(holder);
 
