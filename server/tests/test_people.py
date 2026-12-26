@@ -288,7 +288,7 @@ async def test_a_viewer_changes_nothing_of_the_company(w):
     vera = await w.person("vera@one.test")
     before = {t: w.all(t) for t in ("tickets", "incidents", "agents", "orgs", "responses")}
     for path, body in (("tickets/3", {"action": "resolved"}), ("incidents/1", {"action": "notified"}), ("services", {"name": "x"}), ("services/1/command", {}), ("services/1/code", {}), ("services/1/cancel", {}), ("agents/1/revoke", {}), ("settings", {"org": "x"}),
-                       ("tickets/3/responses", {}), ("triage", {"enabled": True}), ("anything/new", {})):
+                       ("tickets/3/responses", {}), ("ai/installs", {"version": 1}), ("anything/new", {})):
         assert await w.post(vera, path, **body) == (403, {"error": "not_allowed"}), path
     assert before == {t: w.all(t) for t in before}
     assert (await w.post(vera, "layout", layout={}))[0] == 200 and (await w.post(vera, "account/password", password=PW, new="another long password"))[0] == 200
@@ -669,7 +669,7 @@ async def test_rights(w):
     assert w.con.execute("SELECT org_id FROM alert_sends WHERE state='waiting' GROUP BY 1").fetchall() == [(1,)]
 
 
-LATER = ("0002", "0010", "0012", "0013", "0018", "0019")
+LATER = ("0002", "0010", "0012", "0013", "0018", "0019", "0020")
 
 
 def test_0002_runs_before_the_later_files(cluster, tmp_path):

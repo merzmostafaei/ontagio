@@ -3,13 +3,14 @@ from datetime import datetime, timedelta, timezone
 
 from psycopg.types.json import Jsonb
 
+from . import soc
 from .db import ago, audit, lock_org, next_number, now, one
 from .errors import Refused
-from . import soc
 from .rules import close, mark
 
 AEPD_SECONDS = 72 * 3600
 FIELDS = ("nature", "data_types", "subjects", "records", "consequences", "measures")
+DORA = ("description", "services", "clients", "impact", "cause", "measures")
 
 
 async def ticket_action(con, user, number, body):
@@ -53,6 +54,26 @@ async def ticket_action(con, user, number, body):
     else:
         raise Refused("unknown_action")
     mark(con)
+    return {}
+
+
+async def propose(con, org, ticket_id, run_id, draft):
+    """Texts of an agent for a report. They stand beside the fields; a person takes each one over, or not."""
+    for field, text in draft.items():
+        await con.execute("INSERT INTO case_proposals(org_id,ticket_id,run_id,field,text) VALUES(%s,%s,%s,%s,%s)", (org, ticket_id, run_id, field, text))
+
+
+async def dora_save(con, user, number, body):
+    """The draft for DORA: a note for the person who reports. It starts no clock, has no deadline and goes nowhere."""
+    org = user["org_id"]
+    i = await one(con, "SELECT id FROM incidents WHERE org_id=%s AND number=%s AND status IN ('open','approved')", (org, number))
+    if not i:
+        raise LookupError
+    given = body.get("fields")
+    if not isinstance(given, dict):
+        raise Refused("bad_fields")
+    await con.execute("INSERT INTO case_dora(org_id,incident_id,user_id,fields) VALUES(%s,%s,%s,%s)", (org, i["id"], user["id"], Jsonb({k: str(given.get(k, "")).strip()[:4000] for k in DORA})))
+    await audit(con, org, user["id"], "incident.dora_save", f"incident:{number}")
     return {}
 
 

@@ -177,6 +177,12 @@ def make_app(ctx, *, secure_cookie=False, retention_days=30, background=True):
         async with db.acting(u) as con:
             return answer(await cases.incident_action(con, u, int(request.match_info["n"]), b))
 
+    @routes.post("/api/incidents/{n:[0-9]{1,9}}/dora")
+    async def dora(request):
+        b, u = await body_of(request), request[USER]
+        async with db.acting(u) as con:
+            return answer(await cases.dora_save(con, u, int(request.match_info["n"]), b))
+
     @routes.post("/api/agents/{n:[0-9]{1,9}}/revoke")
     async def revoke(request):
         u = request[USER]
@@ -304,6 +310,15 @@ async def overview(ctx, con, user):
     incidents = [cases.incident_view(r | {"approved_by": r["approver"]}, user["dpo"], history.get(r["id"], [])) for r in await rows(
         con, f"SELECT i.*,t.rule,t.data,t.number AS ticket,{who('i.approved_by', 'approver')} FROM incidents i JOIN tickets t ON t.org_id=i.org_id AND t.id=i.ticket_id "
         "WHERE i.org_id=%s ORDER BY i.number DESC", (org,))]
+    if incidents:
+        by, proposals = {i["ticket"]: i for i in incidents}, {}
+        for p in await rows(con, "SELECT t.number,p.field,p.text,p.ts,v.name,v.version,x.names FROM case_proposals p JOIN tickets t ON t.org_id=p.org_id AND t.id=p.ticket_id JOIN incidents i ON i.org_id=t.org_id AND i.ticket_id=t.id "
+                            "JOIN agent_runs r ON r.org_id=p.org_id AND r.id=p.run_id JOIN agent_versions v ON v.id=r.version_id LEFT JOIN agent_texts x ON x.org_id=r.org_id AND x.run_id=r.id WHERE p.org_id=%s ORDER BY p.id", (org,)):
+            proposals.setdefault(p.pop("number"), []).append(p)
+        dora = {r["number"]: r for r in await rows(con, f"SELECT DISTINCT ON (d.incident_id) i.number,d.ts,d.fields,{who('d.user_id', 'by')} FROM case_dora d JOIN incidents i ON i.org_id=d.org_id AND i.id=d.incident_id "
+                                                   "WHERE d.org_id=%s ORDER BY d.incident_id,d.id DESC", (org,))}
+        for n, i in by.items():
+            i["proposals"], i["dora"] = proposals.get(n, []), dora.get(i["number"])
     hours = [{"n": 0, "s": 0} for _ in range(24)]
     for r in await rows(con, "SELECT floor(extract(epoch FROM now()-ts)/3600)::int AS h,COUNT(*) AS n,SUM(suspicious::int) AS s FROM events WHERE org_id=%s AND ts>%s GROUP BY h", (org, day)):
         if 0 <= r["h"] < 24:

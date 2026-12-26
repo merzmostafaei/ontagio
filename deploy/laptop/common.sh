@@ -19,6 +19,8 @@ install_laptop_units() {
     for unit in "$OPT"/current/deploy/laptop/systemd/*; do install -m 644 "$unit" "$UNITS/"; done
     mkdir -p "$UNITS/ontagio.service.d"
     install -m 644 "$OPT/current/deploy/laptop/laptop.conf" "$UNITS/ontagio.service.d/laptop.conf"
+    mkdir -p "$UNITS/ontagio-staff.service.d"
+    install -m 644 "$OPT/current/deploy/laptop/staff.conf" "$UNITS/ontagio-staff.service.d/laptop.conf"
     systemctl daemon-reload
 }
 

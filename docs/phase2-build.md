@@ -4,9 +4,7 @@ For whoever continues. The order and the decisions: [phase2.md](phase2.md).
 
 ## State (2026-12-26)
 
-- Done: tag `phase-1` in both repositories, pushed. docs/laptop.md installs that tag and updates by `git fetch --tags; git checkout phase-2; git submodule update --init; sudo ./deploy/laptop/update.sh`. Branch `phase2` made from it.
-- **No code of phase 2 exists yet.** All code was read; the design below is decided but not written or tested.
-- Next: step 0, then the nine steps of phase2.md in order, each with its tests. At the end tag `phase-2` in both repositories.
+All steps are written on branch `phase2` and tested with stand-ins. What nobody has tried with the real thing: [todo.md](todo.md), 10. The text below is the design; where the program differs, the program is right.
 
 ## Step 0: going back without losing data
 

@@ -5,7 +5,7 @@ import asyncio
 
 import pytest
 
-from ontagio import billing, people
+from ontagio import billing, catalog, people
 from test_people import MARTA, Crew, w          # noqa: F401
 from test_signin import PW
 
@@ -20,12 +20,15 @@ CHANGES = {
     "/api/settings": ("settings", {"org": "Late", "dpo": "x"}),
     "/api/layout": ("layout", {"layout": {"late": 1}}),
     "/api/alerts/{job}": ("alerts/settings", {"email_on": True, "min_severity": "low", "lang": "es"}),
-    "/api/triage": ("triage", {"enabled": False}),
     f"/api/mcp/tokens/{N}/revoke": ("mcp/tokens/1/revoke", {}),
     f"/api/tickets/{N}/responses": ("tickets/3/responses", {"action": "block_address", "agent": 1, "params": {"address": "203.0.113.50"}}),
     f"/api/responses/{N}": ("responses/2", {"decision": "refuse"}),
     "/api/soc/levels/{level}": ("soc/levels/L2", {"user": 1}),
     "/api/tickets/close": ("tickets/close", {"numbers": [4]}),
+    f"/api/incidents/{N}/dora": ("incidents/1/dora", {"fields": {"cause": "x"}}),
+    f"/api/ai/connections/{N}": ("ai/connections/1", {"action": "limit", "limit": 5}),
+    "/api/ai/installs": ("ai/installs", {"version": 2, "connection": 1}),
+    f"/api/ai/installs/{N}": ("ai/installs/1", {"action": "pause"}),
 }
 MORE = [("alerts/test", {}), ("alerts/telegram-link", {}), ("alerts/telegram-unlink", {})]           # the other jobs of /api/alerts/{job}
 SIGN_IN = "nobody is signed in; the person's row is locked and must be active (locked_user)"
@@ -34,6 +37,7 @@ OTHERWISE = {
     "/api/account/{action}": "sign-in role: door.still() locks the active person",
     f"/api/devices/{N}/remove": "sign-in role: only the person's own devices, which a deactivation has already deleted",
     "/api/logout": "deletes only the own session",
+    "/api/ai/connections": "sign-in role: confirmed(), and then db.acting(): test_models.py", "/api/ai/catalog": "asks GitHub first; db.acting() before and after: test_catalog.py",
     "/api/mcp/tokens": "sign-in role: door.still() locks the active person",
     "/api/people": "sign-in role: confirmed(), then _may() after the company's lock", f"/api/people/{N}/deactivate": "sign-in role: confirmed(), then _may() after the company's lock",
     "/api/billing/checkout": "sign-in role: door.still() locks the active person", "/api/billing/cancel": "sign-in role: door.still() locks the active person",
@@ -57,6 +61,9 @@ async def ready(w, monkeypatch):            # noqa: F811
     monkeypatch.setattr(w.ctx.alerts, "ready", lambda channel: True)
     w.con.execute("INSERT INTO alert_settings(org_id,email_on) VALUES(1,true)")
     w.con.execute("INSERT INTO tickets(org_id,agent_id,number,rule,dedupe,severity,stage,count,first_ts,last_ts,data,hint) VALUES(1,1,4,'service_down','service_down:1:late','medium','L2',1,now(),now(),'{}','recovered')")
+    catalog.put_ours(w.con)
+    w.con.execute("INSERT INTO model_connections(org_id,name,kind,url,model,month_tokens,consent_by,consent_to) VALUES(1,'x','openai','https://x.test','x',9,1,'x.test')")
+    w.con.execute("INSERT INTO agent_installs(org_id,version_id,connection_id,accepted_by) VALUES(1,1,1,1)")
     return await w.person("ana@one.test"), w.id["ana@one.test"]
 
 

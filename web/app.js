@@ -3,7 +3,7 @@ import {RULE, KIND, SEV, VERDICT, AGENT, CASE, FIELD, WATCH, loadWatch} from './
 import people from './parts/people.js';
 import alerts from './parts/alerts.js';
 import soc from './parts/soc.js';
-import ai from './parts/ai.js';
+import agents from './parts/agents.js';
 import mcp from './parts/mcp.js';
 import response from './parts/response.js';
 import plans from './parts/plans.js';
@@ -65,7 +65,7 @@ function clock(deadline) {
 }
 const clockEl = c => `<span class="mono" data-deadline="${c.deadline}">${clock(c.deadline)}</span>`;
 // Names come from the server as an e-mail, or as one of these words.
-const WHO = {rules: ['reglas', 'rules'], local: ['comando local', 'local command'], ai: ['IA', 'AI'], unknown: ['desconocido', 'unknown']};
+const WHO = {rules: ['reglas', 'rules'], local: ['comando local', 'local command'], ai: ['IA', 'AI'], staff: ['Ontagio', 'Ontagio'], unknown: ['desconocido', 'unknown']};
 // Somebody whose personal data were erased comes as "deleted-" and the number that the records keep.
 function whoText(n) { const gone = /^deleted-(\d+)$/.exec(n || ''); return !n ? '—' : gone ? L(`Usuario eliminado (${gone[1]})`, `Deleted user (${gone[1]})`) : WHO[n] ? L(...WHO[n]) : n; }
 const who = n => esc(whoText(n));
@@ -291,7 +291,8 @@ const PAGES = {
 // --- the parts that live in files of their own (web/parts/). What each may export is described in parts/README.md.
 const state = () => S;
 const kit = {L, $, $$, esc, api, toast, fail, after, dialog: (...a) => dialog(...a), closeDialog: () => dlg.close(), state, lang: () => lang, w, pill, who, date, ago, stat, frow, empty, F, PW, CODE, RULE, SEV, render: () => render(true), refresh: () => refresh(true), go, download};
-const PARTS = [serviceGuide, soc, people, alerts, ai, mcp, response, plans].map(make => make(kit));
+kit.agents = agents(kit);          // the SOC page shows its agents too
+const PARTS = [serviceGuide, soc, () => kit.agents, people, alerts, mcp, response, plans].map(make => make(kit));
 for (const p of PARTS) { Object.assign(SECS, p.sections); Object.assign(PAGES, p.pages); }
 const cards = k => PARTS.map(p => p.cards?.[k]?.() || '').join('');
 
@@ -319,6 +320,7 @@ function caseDialog(n) {
     <form id="caseForm" data-n="${n}" style="margin-top:12px">${Object.keys(c.fields).map(k => `<div class="field"><label for="f_${k}">${w(FIELD, k)}</label>${long.includes(k) ? `<textarea id="f_${k}" maxlength="4000" ${live ? '' : 'readonly'}>${esc(c.fields[k])}</textarea>` : `<input id="f_${k}" maxlength="4000" value="${esc(c.fields[k])}" ${live ? '' : 'readonly'}>`}</div>`).join('')}
     <div class="row">${live ? `<button class="btn sm">${L('Guardar borrador', 'Save draft')}</button>` : ''}<button type="button" class="btn ghost sm" data-cact="pdf" data-n="${n}">⤓ PDF</button>
       ${c.status === 'open' ? `<button type="button" class="btn ghost sm" data-cact="approve" data-n="${n}">${L('Aprobar', 'Approve')}</button>` : ''}${c.status === 'approved' ? `<button type="button" class="btn ghost sm" data-cact="notified" data-n="${n}">${L('Ya lo he notificado a la AEPD', 'I have notified the AEPD')}</button>` : ''}</div></form>
+    ${PARTS.map(p => p.incident?.(c) || '').join('')}
     <details id="history"><summary class="muted">${L('Historial del caso (no se puede cambiar)', 'Case history (cannot be changed)')}</summary>${c.history.map(h => `<div class="frow"><span>${date(h.ts)} · ${w(STEP, h.action)}${h.note ? ': ' + esc(h.note) : ''}</span><span>${who(h.by)}</span></div>`).join('')}</details>
     ${live ? `<p class="cap" style="margin-top:12px">${L('Ontagio no envía nada: la notificación la presentas tú en la sede electrónica de la AEPD. Puedes notificar con datos pendientes y completarlos después (art. 33.4).', 'Ontagio sends nothing: you file the notification yourself at the AEPD online office. You may notify with pending data and complete it later (Art. 33(4)).')}</p>
       <details><summary class="muted">${L('No hay que notificar', 'It does not have to be notified')}</summary><div class="field" style="margin-top:8px"><label for="reason">${L('Motivo (queda documentado, art. 33.5)', 'Reason (it is documented, Art. 33(5))')}</label><textarea id="reason"></textarea></div><button class="btn ghost sm" data-cact="dismiss" data-n="${n}">${L('Cerrar sin notificar', 'Close without notifying')}</button></details>` : ''}
@@ -428,7 +430,7 @@ function render(full) {
   scene?.run(false);
   const c = $('#content');
   if (!full && c.contains(document.activeElement) && document.activeElement.matches('input,textarea')) return;      // somebody is typing
-  const html = `<section class="sec on">${PAGES[sec]()}${cards(sec)}</section>`;
+  const html = `<section class="sec on">${PARTS.map(p => p.top?.(sec) || '').join('')}${PAGES[sec]()}${cards(sec)}</section>`;
   if (html !== renderedPage || full) { c.innerHTML = html; renderedPage = html; }
 }
 async function refresh(full) { S = await api('state'); offset = S.now - Date.now() / 1000; render(full); }

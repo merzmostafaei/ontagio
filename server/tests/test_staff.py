@@ -99,6 +99,8 @@ ROUTES = {
     ("POST", f"/api/admin/users/{N}/deactivate"): [("admin/users/{vera}/deactivate", {"typed": "deactivate user {vera}"}, NO, NO, OK)],
     ("POST", f"/api/admin/users/{N}/erase"): [("admin/users/{vera}/erase", {"typed": "erase user {vera}"}, NO, NO, OK)],
     ("POST", f"/api/admin/companies/{N}/deactivate"): [("admin/companies/2/deactivate", {"typed": "deactivate company two"}, NO, NO, OK)],
+    ("GET", "/api/admin/agents"): [("admin/agents", None, NO, NO, OK)],
+    ("POST", f"/api/admin/agents/{N}"): [("admin/agents/999", {"action": "approve", "note": "looks fine"}, NO, NO, GONE)],
     ("POST", "/api/account/{action}"): [("account/password", {"new": "short"}, *[(400, "password_short")] * 3)],
     ("POST", "/api/logout"): [("logout", {}, OK, OK, OK)],
 }
@@ -310,9 +312,13 @@ READS = {
     "users": "id org_id email name role created joined_at deactivated_at erased_at", "staff_assignments": "id org_id user_id assigned_by assigned_at ended_at ended_by",
     "ticket_comments": "id org_id ticket_id user_id ts text", "alert_sends": "id org_id state done", "audit": "id org_id ts user_id actor action target details",
     "billing_events": "id org_id event type result received",
+    # The catalog holds what creators made public; of the companies only the text of their reports is seen, not whose it is.
+    "agent_definitions": "id repo created", "agent_versions": "id definition_id commit content sha256 name creator version level state note submitted_org submitted_by submitted_at checked_at reviewed_at",
+    "agent_decisions": "id version_id ts user_id action creator note", "agent_reports": "id version_id ts text",
 }
 WRITES = {("tickets", "UPDATE", c) for c in ("stage", "verdict", "closed_by", "closed_at")} | {("ticket_comments", "INSERT", c) for c in ("org_id", "ticket_id", "user_id", "text")} \
-    | {("audit", "INSERT", c) for c in ("org_id", "actor", "user_id", "action", "target", "details")}
+    | {("audit", "INSERT", c) for c in ("org_id", "actor", "user_id", "action", "target", "details")} \
+    | {("agent_versions", "UPDATE", c) for c in ("state", "note", "reviewed_at")} | {("agent_decisions", "INSERT", c) for c in ("version_id", "user_id", "action", "creator", "note")}
 
 
 def test_the_rights_are_exactly_these(root):
@@ -518,7 +524,7 @@ OWN = {f"/api/admin/companies/{N}/assign/{U}", f"/api/admin/companies/{N}/unassi
 
 def test_the_lists_are_complete():
     """Each route that changes something is tested while a change waits: tickets with WAITS, the admin's with OWN."""
-    changing = {p for m, p in ROUTES if m == "POST"} - {"/api/logout", "/api/account/{action}"}         # these change only the own account
+    changing = {p for m, p in ROUTES if m == "POST"} - {"/api/logout", "/api/account/{action}", f"/api/admin/agents/{N}"}         # the own account, and the catalog, which belongs to no company: test_catalog.py
     assert changing == OWN | {f"/api/companies/{N}/tickets/{T}"}
 
 

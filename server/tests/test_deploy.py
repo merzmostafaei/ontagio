@@ -386,7 +386,7 @@ def test_example_settings():
     example = json.loads((REPO / "config/ontagio.example.json").read_text())
     whole = config.defaults()
     assert config.merge(whole, example) == whole                    # only known names, and copying it changes nothing
-    assert {"mail", "alerts", "triage", "response", "mcp"} <= set(example)
+    assert {"mail", "alerts", "runner", "response", "mcp"} <= set(example)
     assert response.own_networks({"own_addresses": ["192.88.1.7", "2a0e:1:2:3::/64"]}, "https://x.invalid")
 
 

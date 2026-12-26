@@ -18,17 +18,17 @@ from pathlib import Path
 
 from aiohttp import web
 
-from . import alerts, auth, authlog, billing, config, keys as keyfile, mail, people, pg, restore, signin, sqlite_import, staff, watch
+from . import alerts, auth, authlog, billing, catalog, config, keys as keyfile, mail, models, people, pg, restore, signin, sqlite_import, staff, watch
 from .app import make_app, make_entrance
 from .cases import AEPD_SECONDS
 from .db import DB, StaffDB, lock_org, now, one, rows
-from .demo import seed, seed_staff
+from .demo import seed, seed_agents, seed_staff
 from .errors import Refused
 from .people import STAFF_ORG
 from .web_tools import Ctx
 
 COMMANDS = ("serve", "serve-staff", "stop", "add-user", "add-staff", "reset-2fa", "reset-password", "check-log",
-            "deactivate-user", "erase-user", "deactivate-org", "backup", "restore", "new-key", "import-sqlite", "alert-operator", "internal-account", "other-items", "park")
+            "deactivate-user", "erase-user", "deactivate-org", "backup", "restore", "new-key", "import-sqlite", "alert-operator", "internal-account", "other-items", "park", "allow-model")
 
 
 async def add_user(db, org, email, name, password, role="customer"):
@@ -268,6 +268,8 @@ def serve(a, cluster, database, folder):
         mailer = mail.choose(cfg["mail"], folder / "mail")
         if a.behind_https and not inside and not cfg["base_url"].startswith("https://"):
             sys.exit("config: base_url must be the https:// address that people open.")
+    with cluster.connect(database, pg.SUPER) as con:
+        catalog.put_ours(con)
     here = f"http://localhost:{a.port}"
     db = (StaffDB if inside else DB)(cluster, database)
     door = signin.SignIn(db, keys, mailer, here if inside else cfg["base_url"] or here, cfg["timezone"], "staff" if inside else "console")
@@ -283,7 +285,9 @@ def serve(a, cluster, database, folder):
                   + "\n".join(f"  {email}   {code}" for email, code in codes) + "\n", flush=True)
         elif a.demo:
             password = secrets.token_urlsafe(12)
-            await seed(db, await add_user(db, "Demo S.L.", "demo@example.com", "Demo", password))
+            user = await add_user(db, "Demo S.L.", "demo@example.com", "Demo", password)
+            await seed(db, user)
+            await seed_agents(db, user)
             print(f"\nDEMO, invented data.  {here}   demo@example.com   {password}\nIts invented mailbox:  {here}/demo/mail\n", flush=True)
         elif inside:
             print(f"{here}   the app of Ontagio's own staff.", flush=True)
@@ -325,7 +329,7 @@ def main():
     folder = Path(os.environ.get("ONTAGIO_DATA", Path(__file__).resolve().parents[1] / "data")).resolve()
     if a.command == "alert-operator":           # before anything that needs the database
         return alerts.tell_operator(str(a.file or ""), folder)
-    if a.command not in ("internal-account", "park") and ((a.command in ("restore", "import-sqlite")) != bool(a.file) or a.file and not a.file.is_file()):
+    if a.command not in ("internal-account", "park", "allow-model") and ((a.command in ("restore", "import-sqlite")) != bool(a.file) or a.file and not a.file.is_file()):
         sys.exit(f"{a.command}: a file is needed" if a.command in ("restore", "import-sqlite") else "No file is expected here.")
     os.umask(0o077)
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
@@ -364,6 +368,16 @@ def main():
             cluster.prepare(database)
             with cluster.connect(database, pg.SUPER) as con:
                 print("\n".join(f"{day}  {text}" for day, text in watch.others(con)) or "Nobody has typed anything yet.")
+        elif a.command == "allow-model":            # a model on this computer or another address that the page refuses
+            if str(a.file) not in ("on", "off"):
+                sys.exit("allow-model on, or allow-model off")
+            cluster.prepare(database)
+            with cluster.connect(database, pg.SUPER) as con:
+                try:
+                    models.allow(con, input("E-mail of the account: ").strip().lower(), input("Address and port of the model, for example 127.0.0.1:11434: ").strip().lower(), str(a.file) == "on")
+                except ValueError as exc:
+                    sys.exit(f"Nothing was changed: {exc}.")
+            print("Done. It is in the activity log of the company.")
         elif a.command == "internal-account":
             if str(a.file) not in ("on", "off"):
                 sys.exit("internal-account on, or internal-account off")

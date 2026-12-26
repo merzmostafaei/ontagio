@@ -28,12 +28,22 @@ Programs that accept only OAuth cannot connect.
 | `list_breach_cases` | cases with the hours left of the 72 h; `status`, `limit`, `before` |
 | `get_breach_case` | one case with the steps taken |
 
+Only for a key made with **"Investigate too"**, a permission of its own that keys made before do not have:
+
+| Tool | Gives |
+|---|---|
+| `get_ticket_events` | the events around one ticket: time, kind, service, counts, and **the IP addresses**; 50 of them, 200 at most. No lines of logs, process names or free text |
+| `get_service_checklist` | what the company ticked that this service has, and which rules can work |
+
+**This is not automatic L1 work.** Your AI looks only when you ask it, and nothing it says goes into Ontagio by itself. For automatic work: the page "AI agents" ([agents.md](agents.md)).
+Ontagio never asks for the account, password or session of your AI: only your AI gets a key, and that key is Ontagio's.
+
 ## What the AI sees, and what it does not
 
 It sees: rules, severities, stages, counts and times; numbers of tickets and cases; names of agents, services and processes; ports; which
 fields of a case are filled in.
 
-It does not see: e-mail addresses, names of people, the company's name, the DPO contact, IP addresses, passwords, keys, sessions, the sign-in
+It does not see: e-mail addresses, names of people, the company's name, the DPO contact, IP addresses (except with "Investigate too"), passwords, keys, sessions, the sign-in
 log, who did a step, reasons for not notifying, or the text of any field of a case. For the last two it only sees whether they exist.
 
 Names of agents and services are shortened and cleaned; anything shaped like an e-mail, an IP address or a key becomes `[hidden]`. The filter

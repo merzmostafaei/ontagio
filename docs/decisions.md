@@ -236,7 +236,7 @@ Known limit: Wazuh was not run. The mapping was checked against the official 4.1
 Known limits: neither the agent's units nor the server's have run under systemd; `systemd-analyze` only read them. The sandbox may
 refuse something. The origin and licence of `web/world.json` are unknown (`docs/dependencies.md`).
 
-## S5: AI triage
+## S5: AI triage (replaced in phase 2 by the agents: part "Phase 2" below)
 
 Off until three things are true: `triage.enabled` in the settings file, a key (there as `triage.api_key` or in the variable `ONTAGIO_AI_KEY`),
 and a customer user of that company has switched it on. **The real API has never been called; everything was tested with an invented server.**
@@ -436,3 +436,25 @@ history keeps it with name and time. The clock and the reminders keep following 
 | L.13 | A program can announce which events it sends; only then a rule that has never fired is "active" | Otherwise the page would promise too much, or never say "active" | `"sends"`, `watch.view()` |
 | L.14 | Type and reason of an own event are single code words without four digits in a row; checked in the agent and again here | No name, number or message can travel in them | `own_event()` |
 | L.15 | An open alert becomes more serious if the same thing happens in a more serious form, never less | One alert for each thing, with the right place in the list | `raise_ticket()` |
+
+## Phase 2: people and AI agents
+
+| # | Decision | Why | Where to change it |
+|---|---|---|---|
+| P.1 | No alert closes by itself. "Works again", "quiet for 24 h" and "looks like a false alarm" are suggestions; several can be confirmed with one click, never a serious one | Decided by the owner | `soc.py` (`SUGGESTED`), `rules.py` |
+| P.2 | Every level always has a person. An agent stands beside that person and never replaces them | If an agent fails, there is nobody to look for: the person has it already | `soc_levels`, `soc_person()` |
+| P.3 | An agent works once on an alert at each level; then a person has it. Only "pass up" with medium or high confidence goes on by itself, one level | It can only add caution | `Runner.finish()` |
+| P.4 | An agent is a settings file and calls nothing. Its "tools" are the facts that Ontagio puts into the question | Nothing to run, nothing to misuse | `agents_format.py` |
+| P.5 | Only fixed words, numbers and stand-ins leave. Who a stand-in is stays here | A log cannot give orders with words that never leave, and no personal data goes out | `event_facts()`, `Names` |
+| P.6 | The highest possible cost is booked before each question, under the lock of the company. Unknown real cost: the booked one counts | The limit holds also with many alerts at once | `Runner.book()` |
+| P.7 | Claude prices are in the program (`CLAUDE` in `models.py`), read from the public price page on 2026-12-26. If they change, the count is wrong until an update | The API gives no prices. The page tells people to set a limit at the provider too | `models.CLAUDE`, `PRICE_CHECKED` |
+| P.8 | One file opens connections to typed addresses. The name is looked up once and exactly the checked address is used; no redirects | A typed address must not reach Ontagio itself or a cloud's metadata | `outgoing.py` |
+| P.9 | A model on the laptop itself: only with `sudo ontagio allow-model on`, one exact address and port for one company | The page can never open the way to this computer | `models.allow()` |
+| P.10 | Every version is one commit. The number of a version is used once. A new version must be accepted and tried again; until then a person works | A change on GitHub can never reach a user by itself | `catalog.py`, `agent_version_fixed()` |
+| P.11 | Disabled by the staff: no question goes out from that moment; within 30 seconds the people see why | The check is made at every question, not only by the clock | `Runner.install()`, `stopped()` |
+| P.12 | What was sent is deleted after 30 days. With a breach case the list of stand-ins stays with the case; the text goes | Decided by the owner | `KEEP_TEXT`, `forget()` |
+| P.13 | "Tried" means: every sample got an answer in the right form. Whether the answers are good is shown beside what was expected, and the person decides | An automatic mark would promise too much | `try_it()`, `ours/samples.json` |
+| P.14 | DORA: notes in a table of their own, no deadlines, marked "not legally checked" | Decided by the owner; no lawyer has looked at it | `case_dora`, `agents.js` |
+
+Known limits: the count of tokens before a question is the number of its bytes, so a small limit stops earlier than it would have to. A model may still be fooled by the choice of event types and numbers that
+an attacker causes; it can then only suggest something wrong. The same person can hold two staff accounts, which "two people" cannot see.

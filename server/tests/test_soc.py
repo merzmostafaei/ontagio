@@ -90,7 +90,7 @@ async def test_an_analyst(team):
     lisa, vera = await client("lisa@one.test"), await client("vera@one.test")
     s = await state(lisa)
     assert s["soc"]["works"] and not s["soc"]["mine"] and not s["people"]["mine"]
-    for path, body in (("settings", {"org": "x"}), ("soc/levels/L1", {"user": ids["lisa"]}), ("mcp/tokens", {"name": "x", "password": PW}), ("services", {"name": "x"}), ("triage", {"enabled": True}),
+    for path, body in (("settings", {"org": "x"}), ("soc/levels/L1", {"user": ids["lisa"]}), ("mcp/tokens", {"name": "x", "password": PW}), ("services", {"name": "x"}), ("ai/installs", {"version": 1}), ("ai/connections", {}), ("ai/catalog", {"url": "x"}), ("ai/installs/1", {"action": "pause"}), ("incidents/1/dora", {"fields": {}}),
                        ("billing/checkout", {"plan": "aepd", "password": PW}), ("people", {}), (f"tickets/{by['L2']}/responses", {}), ("incidents/1", {"action": "approve"}), ("alerts/settings", {}),
                        (f"tickets/{by['L2']}", {"action": "breach", "aware_at": time.time() - 60}), (f"agents/{a['id']}/revoke", {}), ("tickets/1/close", {}), ("tickets/close/x", {})):
         assert await do(lisa, path, **body) == (403, "not_allowed"), path

@@ -14,7 +14,7 @@ HERE = Path(__file__).resolve().parent
 LIMIT = 420             # seconds for everything
 EACH = 170              # seconds for one file
 AT_ONCE = 4
-SLOW = ("test_key.py", "test_staff.py", "test_commands.py", "test_people.py", "test_turns.py", "test_backup.py", "test_signin.py", "test_triage.py", "test_deploy.py")
+SLOW = ("test_key.py", "test_staff.py", "test_commands.py", "test_people.py", "test_turns.py", "test_backup.py", "test_signin.py", "test_runner.py", "test_catalog.py", "test_models.py", "test_deploy.py")
 sys.path.insert(0, str(HERE.parent))
 
 

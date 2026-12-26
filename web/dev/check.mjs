@@ -1,6 +1,6 @@
 // Opens the console in Chrome: demo mode first, then a real server with the real agent and an invented log.
-//   node web/dev/check.mjs        pictures go to web/dev/shots/. One part only: check.mjs board/cases/soc/real/staff
-// Six servers share one throw-away PostgreSQL cluster. CHECK_PORT: first of the six ports (18091).
+//   node web/dev/check.mjs        pictures go to web/dev/shots/. One part only: check.mjs board/cases/soc/agents/real/staff
+// Seven servers share one throw-away PostgreSQL cluster. CHECK_PORT: first of the seven ports (18091).
 // Whatever happens, everything that it starts is stopped and its folder removed; after LIMIT seconds it gives up.
 import {spawn, spawnSync} from 'node:child_process';
 import {createHmac} from 'node:crypto';
@@ -13,7 +13,7 @@ import {chromium} from 'playwright-core';
 const root = fileURLToPath(new URL('../..', import.meta.url)), shots = join(root, 'web/dev/shots'), py = join(root, '.venv/bin/python');
 mkdirSync(shots, {recursive: true});
 const tmp = mkdtempSync(join(existsSync('/dev/shm') ? '/dev/shm' : tmpdir(), 'ontagio-check-')), kids = [], browsers = [], LIMIT = 200;
-const BOARD = +(process.env.CHECK_PORT || 18091), REAL = BOARD + 1, CASES = BOARD + 2, STAFF = BOARD + 3, INSIDE = BOARD + 4, SOC = BOARD + 5;
+const BOARD = +(process.env.CHECK_PORT || 18091), REAL = BOARD + 1, CASES = BOARD + 2, STAFF = BOARD + 3, INSIDE = BOARD + 4, SOC = BOARD + 5, AGENTS = BOARD + 6;
 const own = {ONTAGIO_DATA: join(tmp, 'data'), ONTAGIO_CONFIG: join(tmp, 'settings.local.json'), ONTAGIO_PG_FAST: '1'};
 const ended = k => k.exitCode !== null || k.signalCode !== null;
 let ending;
@@ -209,6 +209,27 @@ async function soc(browser) {
   await p.click('#lang [data-l=en]'); await p.click('[data-sec=soc]'); check('the SOC page in English', (await p.textContent('#soc')).includes('Investigates, connects related events')); await p.screenshot({path: join(shots, 'soc-en.png'), fullPage: true});
   await p.setViewportSize({width: 390, height: 800}); await p.waitForTimeout(100); check('SOC: no sideways scroll on a phone', await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth)); await p.context().close();
 }
+// AI agents with an invented model: try, give a level, what it said, pause; the forms for a model; a draft for a case.
+async function agents(browser) {
+  const {pw, mails} = await demoServer(AGENTS), p = await open(browser, AGENTS, wide, false), text = async (s = '#content') => p.textContent(s), pic = (n, full = true) => p.screenshot({path: join(shots, `agents-${n}.png`), fullPage: full});
+  await login(p, 'demo@example.com', pw, mails); await p.click('[data-sec=ia]'); check('two agents of ours, not tried yet', await p.locator('[data-install]').count() === 2 && /sin probar[^]*sin probar/.test(await text())); await pic('start');
+  check('no level before the trial', await p.locator('[data-ag=assign]').count() === 0);
+  await p.click('[data-install="1"] [data-ag=try]'); await until('the trial shows its answers', async () => await p.locator('[data-install="1"] [data-ag=assign]').count() && /Se esperaba/.test(await text('[data-install="1"]')), 20000); await pic('tried');
+  check('invented answers say so', (await text('[data-tries="1"]')).includes('INVENTADO'));
+  await p.click('[data-install="1"] [data-ag=sent]'); await p.waitForSelector('#agSent'); check('what was sent can be read, with stand-ins', /ADDRESS-1|SERVICE-1/.test(await text('#agSent')) && !(await text('#agSent')).includes('203.0.113')); await p.click('[data-act=close]');
+  await p.click('[data-sec=soc]'); check('only agents of the own level are offered', await p.locator('[data-soc-level=L1] optgroup option').count() === 1 && await p.locator('[data-soc-level=L2] optgroup').count() === 0);
+  await p.selectOption('[data-soc-level=L1]', 'ai:1'); await until('the agent has level L1', async () => (await text('#soc tr[data-level=L1]')).includes('trabajando')); await pic('soc');
+  await p.click('[data-sec=tickets]'); await until('it looked at the open alert', async () => { await p.click('.kc:has-text("Errores repetidos")'); const ok = await p.locator('#agentBox').count() && (await text('#agentBox')).includes('Parece falsa alarma'); if (!ok) { await p.click('[data-act=close]'); await p.waitForTimeout(1500); } return ok; }, 30000);
+  check('a person decides', (await text('#agentBox')).includes('Decide una persona') && await p.isVisible('[data-soc-confirm]')); await p.locator('#dlg').screenshot({path: join(shots, 'agents-ticket.png')});
+  await p.click('[data-soc-confirm]'); await until('one click closes it', async () => p.locator('.kcol:nth-child(4) .kc:has-text("Errores repetidos")').count());
+  await p.click('[data-sec=ia]'); await p.click('[data-install="1"] [data-ag=pause]'); await until('paused', async () => (await text('[data-install="1"]')).includes('en pausa')); await p.click('[data-install="1"] [data-ag=resume]'); await until('and at work again', async () => (await text('[data-install="1"]')).includes('trabajando'));
+  await p.click('#agCatalog [data-ag=about]'); check('creator, version, permissions, review date and the honest sentence', /Creador[^]*Versión[^]*Revisado[^]*Qué puede ver[^]*no garantiza/.test(await text('#dlg'))); await p.locator('#dlg').screenshot({path: join(shots, 'agents-about.png')}); await p.click('[data-act=close]');
+  await p.click('[data-install="1"] [data-ag=remove]'); await p.click('[data-ag=removeYes]'); await until('removed', async () => await p.locator('[data-install]').count() === 1);
+  await p.click('[data-sec=soc]'); check('the level is mine again', (await text('#soc tr[data-level=L1]')).includes('una persona')); await p.click('[data-sec=incidentes]'); await p.click('#content [data-case]:visible'); await p.click('#dora summary'); check('DORA: not legally checked, no deadline', /no revisado por un abogado/.test(await text('#dora')) && !(await p.locator('#dora [data-deadline]').count()));
+  await p.fill('#d_cause', 'Una <b>clave</b>'); await p.click('#doraForm button'); await until('DORA notes are saved', async () => (await text('#toast')).includes('Guardado')); await p.locator('#dlg').screenshot({path: join(shots, 'agents-dora.png')}); await p.click('[data-act=close]');
+  await p.click('#lang [data-l=en]'); await p.click('[data-sec=ia]'); check('the page in English', (await text()).includes('It cannot close, block, change or send anything')); await pic('en');
+  await p.setViewportSize({width: 390, height: 800}); await p.waitForTimeout(100); check('agents: no sideways scroll on a phone', await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth)); await pic('phone'); await p.context().close();
+}
 // Inviting a colleague, who chooses a password in another browser; then the account is deactivated.
 async function people(p, pw, mails) {
   await p.click('[data-sec=personas]'); await p.click('#people [data-people=end]'); check('the last person who decides cannot be deactivated', !(await p.isVisible('#personEnd')) && (await p.textContent('#dlg')).includes('última persona'));
@@ -343,11 +364,14 @@ async function staff(browser) {
   await p.click('tr:has-text("Demo Norte") [data-act=members]'); await p.waitForSelector('#members'); await p.click('[data-act=endcompany]'); check('open cases are shown first', /sin terminar: [1-9]/.test(await text(p, '#casesLeft'))); await p.locator('#dlg').screenshot({path: join(shots, 'staff-end-company.png')}); await p.click('#dlg [data-act=close]');
   await p.click('[data-sec=equipo]'); await p.click('#staff tr:has-text("operator@") [data-act=endperson]'); const n = /deactivate user (\d+)/.exec(await text(p, '#dlg'))[1]; await p.fill('#typed', `deactivate user ${n}`); await prove(); await p.locator('#dlg').screenshot({path: join(shots, 'staff-end-person.png')}); await p.click('#endPersonForm button.btn');
   await until('a colleague is deactivated', async () => /operator@[^]*desactivada/.test(await text(p, '#staff')));
+  await p.click('[data-sec=agentes]'); await p.waitForSelector('#versions'); check('one agent waits for a review', /Vigía \(demo\)[^]*por revisar/.test(await text(p, '#versions'))); await p.click('#versions tr:has-text("Vigía") [data-act=review]'); check('with all its instructions', (await text(p, '#job')).length > 100);
+  await p.fill('#note', 'Leído entero'); await p.check('#creator'); await prove(); await p.locator('#dlg').screenshot({path: join(shots, 'staff-review.png')}); await p.click('#reviewForm button'); await until('approved, and that it was the creator is kept', async () => /Vigía \(demo\)[^]*aprobado/.test(await text(p, '#versions'))); await pic(p, 'agents');
+  await p.click('#versions tr:has-text("Vigía") [data-act=review]'); check('the decision can be read', (await text(p, '#dlg')).includes('es su creador')); await p.fill('#note', 'Prueba de parada'); await prove(); await p.click('#reviewForm button'); await until('disabled for everybody', async () => /Vigía \(demo\)[^]*desactivado/.test(await text(p, '#versions')));
   await en(p); await pic(p, 'people-en'); await p.click('[data-sec=avisos]'); check('notices in English', (await text(p)).includes('Nothing can be changed from here')); await pic(p, 'notices-en'); await p.click('[data-sec=empresas]'); check('admin in English', (await text(p)).includes('An admin gives and takes access'));
   await p.setViewportSize({width: 390, height: 800}); await p.waitForTimeout(100); await pic(p, 'phone'); check('staff app: no sideways scroll on a phone', await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
 }
-const guard = async f => { const b = await chrome(f !== cases && f !== soc); browsers.push(b); try { await f(b); } catch (e) { check(f.name, false, e.stack); } await b.close(); };
-const parts = {board, cases, soc, real, staff}, only = process.argv[2];
+const guard = async f => { const b = await chrome(![cases, soc, agents].includes(f)); browsers.push(b); try { await f(b); } catch (e) { check(f.name, false, e.stack); } await b.close(); };
+const parts = {board, cases, soc, agents, real, staff}, only = process.argv[2];
 await Promise.all(Object.entries(parts).filter(([k]) => !only || k === only).map(async ([k, f]) => { const t = Date.now(); await guard(f); console.log(`     ${k}: ${((Date.now() - t) / 1000).toFixed(1)} s`); }));
 check('no page errors and no outside requests', !problems.length, problems.slice(0, 6).join(' | '));
 await finish(failed ? 1 : 0);

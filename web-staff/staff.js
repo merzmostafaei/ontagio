@@ -6,7 +6,7 @@ const $ = (s, r = document) => r.querySelector(s), $$ = (s, r = document) => [..
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
 let lang = localStorage.getItem('ontagio-lang') === 'en' ? 'en' : 'es';
 const L = (es, en) => lang === 'en' ? en : es;
-let S = null, sec = 'panel', C = null, step = null, timer, offset = 0, awake = true;          // C: the company that is open
+let S = null, sec = 'panel', C = null, G = null, step = null, timer, offset = 0, awake = true;          // C: the company that is open
 const now = () => Date.now() / 1000 + offset;
 
 // Our header with a GET tells the server that a person is here. A page left alone does not send it, and is signed out after 30 minutes.
@@ -33,6 +33,7 @@ const ERR = {
   confirmation_needed: ['La frase no es exactamente esa', 'The sentence is not exactly that'], last_admin: ['Es el último admin activo de Ontagio', 'This is the last active admin of Ontagio'],
   last_customer: ['Es la última persona de la empresa que decide. Desactiva la empresa entera, o que añadan a otra.', 'This is the last person of the company who decides. Deactivate the whole company, or let them add another one.'],
   already_deactivated: ['Ya estaba desactivada', 'It was already deactivated'], still_active: ['Primero hay que desactivar la cuenta', 'The account must be deactivated first'], already_erased: ['Ya estaba borrada', 'It was already erased'],
+  already_decided: ['Ya no se puede: el estado ha cambiado. Mira otra vez.', 'No longer possible: the state has changed. Look again.'], note_needed: ['Escribe el motivo', 'Write the reason'], second_person: ['Ya lo has aprobado. Hace falta otra persona.', 'You approved it already. Another person is needed.'],
   already_assigned: ['Ya estaba asignada', 'Already assigned'], not_staff: ['No es una persona activa del equipo', 'Not an active person of the staff'], sees_all: ['Un operador ya ve todas las empresas', 'An operator already sees all companies'],
 };
 const fail = e => { if (e.message !== 'signed_out') toast(ERR[e.message] ? L(...ERR[e.message]) : L('No se ha podido hacer', 'It could not be done') + `: ${e.message}`); };
@@ -42,6 +43,7 @@ function toast(m) { const t = $('#toast'); t.textContent = m; t.style.opacity = 
 // --- words and small pieces
 const ROLE = {staff: ['Soporte L1/L2', 'Support L1/L2'], operator: ['Operador', 'Operator'], admin: ['Admin', 'Admin'], customer: ['decide', 'decides'], viewer: ['solo mira', 'only looks']};
 const STATE = {active: ['activa', 'active', 'badge-ok'], invited: ['invitada', 'invited', 'badge-warn'], gone: ['desactivada', 'deactivated', ''], erased: ['borrada', 'erased', '']};
+const REVIEW = {submitted: ['recibido', 'submitted', ''], checking: ['comprobando', 'checking', ''], waiting: ['por revisar', 'to review', 'badge-warn'], approved: ['aprobado', 'approved', 'badge-ok'], rejected: ['rechazado', 'rejected', ''], disabled: ['desactivado', 'disabled', '']};
 const PAY = {mismatch: ['El pago no coincide con lo pedido', 'The payment does not match the order'], unknown_checkout: ['Pago sin pedido conocido', 'Payment for an unknown order'], second_payment: ['Segundo pago: hay que devolverlo a mano', 'Second payment: somebody must give it back by hand']};
 const w = (table, k) => Object.hasOwn(table, k) ? esc(L(table[k][0], table[k][1])) : esc(k);
 const pill = (table, k) => `<span class="pill2 ${table[k]?.[2] || ''}">● ${w(table, k)}</span>`;
@@ -70,6 +72,7 @@ const SECS = {
   empresas: ['▤', 'Empresas', 'Companies', 'Quién mira qué, y cerrar una empresa', 'Who looks where, and closing a company', 'admin'],
   equipo: ['☺', 'Equipo', 'Staff', 'Las cuentas de Ontagio', 'Ontagio\'s own accounts', 'admin'],
   avisos: ['⚠', 'Avisos', 'Notices', 'Pagos y alertas que alguien debe mirar', 'Payments and alerts that somebody should look at', 'admin'],
+  agentes: ['✦', 'Agentes de IA', 'AI agents', 'Revisar lo que se ofrece en el catálogo', 'Review what is offered in the catalog', 'admin'],
   cuenta: ['⚙', 'Mi cuenta', 'My account', 'Contraseña y códigos', 'Password and codes'],
 };
 const PAGES = {
@@ -99,6 +102,9 @@ const PAGES = {
   avisos: () => { const name = n => esc(S.admin.companies.find(o => o.id === n)?.name ?? '—'); return `<div class="grid g2"><div class="card scroll"><h3>${L('Pagos (90 días)', 'Payments (90 days)')}</h3><p class="cap">${L('Desde aquí no se cambia nada: ni planes ni dinero.', 'Nothing can be changed from here: no plans and no money.')}</p>${S.admin.payments.length ? table('payments', [L('Cuándo', 'When'), L('Empresa', 'Company'), L('Qué', 'What'), ''], S.admin.payments.map(p =>
       `<tr><td>${date(p.ts)}</td><td>${name(p.org_id)}</td><td class="warn">${w(PAY, p.what)}</td><td class="mono faint">${esc(p.target)}</td></tr>`)) : empty(L('Nada.', 'Nothing.'))}</div>
     <div class="card scroll"><h3>${L('Alertas que no llegaron (7 días)', 'Alerts that did not arrive (7 days)')}</h3>${S.admin.failed_alerts.length ? table('failed', [L('Empresa', 'Company'), L('Cuántas', 'How many'), L('Última', 'Last')], S.admin.failed_alerts.map(a => `<tr><td>${name(a.org_id)}</td><td class="mono warn">${a.n}</td><td>${date(a.last)}</td></tr>`)) : empty(L('Ninguna.', 'None.'))}</div></div>`; },
+  agentes: () => !G ? empty('…') : `<div class="note ${G.second_approval ? '' : 'amber'}" style="margin-bottom:14px">${G.second_approval ? L('Hacen falta dos personas para aprobar; quien lo creó no cuenta.', 'Two people must approve; the creator does not count.') : L('Ahora basta una persona, también si es su propio agente; queda anotado. <b>Antes del primer cliente real, activa catalog.second_approval.</b>', 'One person is enough for now, also for an own agent; it is recorded. <b>Switch on catalog.second_approval before the first real customer.</b>')}</div>
+    <div class="card scroll">${table('versions', [L('Agente', 'Agent'), L('Nivel', 'Level'), L('Creador', 'Creator'), L('Origen', 'Source'), L('Estado', 'State'), L('Avisos', 'Reports'), ''], G.versions.map(v => `<tr><td><b>${esc(v.name || '—')}</b> ${v.version ? 'v' + esc(v.version) : ''}</td><td>${v.level || '—'}</td><td>${esc(v.creator || '—')}</td><td class="mono">${esc(v.repo)} <span class="faint">${esc(v.commit.slice(0, 10))}</span></td>
+      <td>${pill(REVIEW, v.state)}</td><td class="mono ${v.reports.length ? 'warn' : ''}">${v.reports.length || '—'}</td><td>${B('review', L('Ver', 'See'), `data-n="${v.id}"`)}</td></tr>`))}</div>`,
   cuenta: () => `<div class="card" style="max-width:560px"><h3>${esc(S.user.name)}</h3>${frow('Email', esc(S.user.email))}${frow(L('Función', 'Role'), w(ROLE, S.user.role))}${frow(L('Sesión', 'Session'), L('8 horas; 30 minutos sin uso', '8 hours; 30 minutes without use'))}${frow(L('Segundo paso', 'Second step'), L('app de autenticación, siempre', 'authenticator app, always'))}
     <div class="row" style="margin-top:12px">${B('password', L('Cambiar contraseña', 'Change password'))}${B('recovery', L('Códigos de recuperación nuevos', 'New recovery codes'))}</div></div>`,
 };
@@ -126,6 +132,16 @@ function caseDialog(n) {
     ${Object.entries(c.fields).map(([k, v]) => `<div style="margin-top:10px"><div class="muted" style="font-size:11.5px">${w(FIELD, k)}</div><div style="white-space:pre-wrap">${v ? esc(v) : `<span class="pend">${L('PENDIENTE', 'PENDING')}</span>`}</div></div>`).join('')}
     <div class="note" style="margin-top:14px">${L('Solo la empresa puede cambiar, aprobar o notificar este caso. Si el reloj corre, avísala.', 'Only the company can change, approve or notify this case. If the clock is running, tell them.')}</div>`);
 }
+function reviewDialog(n) {
+  const v = G.versions.find(x => x.id === n), a = v.content, forms = v.state === 'waiting' ? [['approve', L('Aprobar', 'Approve')], ['reject', L('Rechazar', 'Reject')]] : v.state === 'approved' ? [['disable', L('Desactivar para todos', 'Disable for everybody')]] : [];
+  dialog(`${esc(v.name || v.repo)} ${v.version ? 'v' + esc(v.version) : ''}`, `${frow(L('Estado', 'State'), pill(REVIEW, v.state))}${frow(L('Origen', 'Source'), `<span class="mono">${esc(v.repo)}</span>`)}${frow('Commit', `<span class="mono" style="word-break:break-all">${esc(v.commit)}</span>`)}${frow('SHA-256', `<span class="mono" style="word-break:break-all">${esc(v.sha256 || '—')}</span>`)}${v.note ? frow(L('Nota', 'Note'), esc(v.note)) : ''}
+    ${a ? `${frow(L('Nivel', 'Level'), esc(a.level))}${frow(L('Pide ver', 'Asks to see'), a.tools.map(esc).join(', '))}${frow(L('Modelo', 'Model'), `${esc(a.model.size)} · ${a.model.context}`)}<b style="display:block;margin-top:10px">${L('Instrucciones', 'Instructions')}</b><pre class="code" id="job" style="white-space:pre-wrap">${esc(a.instructions)}</pre>` : ''}
+    ${v.decisions.map(d => `<div class="frow"><span>${date(d.ts)} · ${esc(d.by)} · ${esc(d.action)}${d.creator ? ` · <b class="warn">${L('es su creador', 'is its creator')}</b>` : ''}</span><span>${esc(d.note)}</span></div>`).join('')}${v.reports.map(r => `<p class="note" style="white-space:pre-wrap"><span class="faint">${date(r.ts)} · ${L('aviso de un usuario', 'report of a user')}</span>\n${esc(r.text)}</p>`).join('')}
+    ${forms.length ? `<form id="reviewForm" data-n="${n}" style="margin-top:12px"><p class="cap">${v.state === 'waiting' ? L('Lee las instrucciones enteras. ¿Hacen lo que dicen? ¿Intentan sacar datos, dar órdenes a personas o engañar? Una revisión baja el riesgo; no garantiza nada.', 'Read all the instructions. Do they do what they say? Do they try to get data out, give people orders or deceive? A review lowers the risk; it guarantees nothing.') : L('Deja de trabajar enseguida en todas las empresas. No se puede deshacer; hace falta una versión nueva.', 'It stops working at once in all companies. It cannot be undone; a new version is needed.')}</p>
+      <div class="field"><label for="what">${L('Decisión', 'Decision')}</label><select id="what">${forms.map(([k, l]) => `<option value="${k}">${l}</option>`).join('')}</select></div><div class="field"><label for="note">${L('Motivo. Lo leen las empresas.', 'Reason. The companies read it.')}</label><textarea id="note" maxlength="500" required></textarea></div>
+      ${v.state === 'waiting' ? `<label class="cap" style="display:flex;gap:8px;margin-bottom:10px"><input type="checkbox" id="creator"> ${L('Este agente lo he creado yo', 'I am the creator of this agent')}</label>` : ''}${PROOF()}<button class="btn sm">${L('Guardar la decisión', 'Save the decision')}</button></form>` : ''}`);
+}
+const loadAgents = async () => { G = await api('admin/agents'); if (sec === 'agentes') draw(true); };
 function assignDialog(n) {
   const o = S.admin.companies.find(x => x.id === n), free = S.admin.staff.filter(p => !p.deactivated_at && p.role !== 'operator' && !o.assigned.includes(p.id));
   dialog(`${L('Acceso a', 'Access to')} ${esc(o.name)}`, `${o.assigned.map(u => `<div class="frow"><span>${esc(S.admin.staff.find(p => p.id === u)?.email ?? u)}</span>${B('unassign', L('Quitar', 'Remove'), `data-n="${n}" data-u="${u}"`)}</div>`).join('') || empty(L('Nadie asignado. Los operadores ven todas las empresas.', 'Nobody assigned. Operators see all companies.'))}
@@ -166,6 +182,7 @@ const ACTS = {
   do: async b => { await api(`companies/${C.id}/tickets/${b.dataset.n}`, {action: b.dataset.do}); await openCompany(C.id); dlg.close(); toast(L('Hecho', 'Done')); },
   assign: b => assignDialog(+b.dataset.n), members: b => members(b.dataset.n), endperson: b => endPerson(+b.dataset.n), erase: b => erasePerson(+b.dataset.n), endcompany: endCompany,
   unassign: async b => { await api(`admin/companies/${b.dataset.n}/unassign/${b.dataset.u}`, proof()); await refresh(true); assignDialog(+b.dataset.n); toast(L('Acceso quitado', 'Access removed')); },
+  review: b => reviewDialog(+b.dataset.n),
   password: () => accountDialog('password'), recovery: () => accountDialog('recovery'), restart: () => showLogin(), enter: () => { step = null; return start(); },
 };
 const FORMS = {
@@ -173,6 +190,7 @@ const FORMS = {
   codeForm: async () => { try { await nextStep(await api(step.step === 'setup' ? 'login/setup' : 'login/verify', {code: $('#code').value})); } catch (e) { if (e.message === 'signin_expired') showLogin(); throw e; } },
   commentForm: async f => { await api(`companies/${C.id}/tickets/${f.dataset.n}`, {action: 'comment', text: $('#text').value}); await openCompany(C.id); ticketDialog(+f.dataset.n); },
   assignForm: async f => { await api(`admin/companies/${f.dataset.n}/assign/${$('#person').value}`, proof()); await refresh(true); assignDialog(+f.dataset.n); toast(L('Asignada', 'Assigned')); },
+  reviewForm: async f => { const v = G.versions.find(x => x.id === +f.dataset.n), r = await api('admin/agents/' + v.id, {...proof(), action: $('#what').value, note: $('#note').value, creator: $('#creator')?.checked, sha256: v.sha256}); await loadAgents(); dlg.close(); toast(r.approvals !== undefined ? L('Anotado. Falta otra persona.', 'Recorded. Another person is needed.') : L('Hecho', 'Done')); },
   endPersonForm: async f => { await api(`admin/users/${f.dataset.n}/deactivate`, proof()); await done(); },
   eraseForm: async f => { await api(`admin/users/${f.dataset.n}/erase`, proof()); await done(); },
   endCompanyForm: async f => { const r = await api(`admin/companies/${f.dataset.n}/deactivate`, proof()); await done(); toast(L(`Desactivada: ${r.people} personas, ${r.agents} agentes. Casos sin terminar: ${r.cases}`, `Deactivated: ${r.people} people, ${r.agents} agents. Cases not finished: ${r.cases}`)); },
@@ -193,7 +211,7 @@ document.addEventListener('submit', e => {
 });
 
 // --- frame and refresh
-function go(k) { sec = k; C = null; $('#side').classList.remove('open'); draw(true); $('#content').scrollTop = 0; refresh().catch(fail); }
+function go(k) { sec = k; C = null; if (k === 'agentes') loadAgents().catch(fail); $('#side').classList.remove('open'); draw(true); $('#content').scrollTop = 0; refresh().catch(fail); }
 let drawn = '';
 function draw(full) {
   document.documentElement.lang = lang;
@@ -218,7 +236,7 @@ setInterval(() => { if (S) $$('[data-deadline]').forEach(el => { el.textContent 
 const head = () => `<div class="row" style="justify-content:space-between"><div class="logo" style="padding:0"><span class="m">O</span>Ontagio <span class="pill2 badge-warn">${L('equipo', 'staff')}</span></div><div class="seg langseg">${['es', 'en'].map(x => `<button type="button" data-l="${x}" class="${x === lang ? 'on' : ''}">${x.toUpperCase()}</button>`).join('')}</div></div>`;
 const full = 'style="width:100%;justify-content:center"';
 function showLogin() {
-  S = C = M = step = null; sec = 'panel'; clearTimeout(timer); if (dlg.open) dlg.close(); $('#content').innerHTML = drawn = ''; dlg.innerHTML = '';
+  S = C = M = G = step = null; sec = 'panel'; clearTimeout(timer); if (dlg.open) dlg.close(); $('#content').innerHTML = drawn = ''; dlg.innerHTML = '';
   $('#app').hidden = true; $('#login').hidden = false; document.documentElement.lang = lang;
   $('#login').innerHTML = `<form class="card" id="loginForm">${head()}<p class="cap" style="margin:14px 0">${L('Solo para el equipo de Ontagio.', 'Only for Ontagio\'s own staff.')}</p>${F('email', 'Email', 'email', 'autocomplete="username"')}${F('password', L('Contraseña', 'Password'), 'password', 'autocomplete="current-password"')}<button class="btn" ${full}>${L('Entrar', 'Sign in')}</button></form>`;
 }

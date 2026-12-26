@@ -41,5 +41,6 @@ breach can only be closed by the company. **Nothing is sent to the AEPD.** If yo
 - The company sees in its log that Ontagio looked and what Ontagio changed. It sees "Ontagio", not your name.
 - **The company reads your comments.** Write no names and no personal data. A comment cannot be changed or deleted.
 - Changes by an admin need password and code. A code works once: for the next change, wait for the next code.
+- An admin also reviews what is offered in the catalog of agents ([agents.md](agents.md)): approve, reject, or disable for everybody. Each decision needs password, code and a reason, and is kept for ever. Who uses an agent is not shown.
 - Deactivating somebody ends all assignments at once. The last active admin cannot be deactivated.
 - Deactivating a company shows its open breach cases first. Finish them with the company before.

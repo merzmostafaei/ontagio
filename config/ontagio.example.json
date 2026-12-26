@@ -8,11 +8,10 @@
   "alerts": {"telegram_token": "", "operator_email": ""},
   "_people": "Invitations per company and day, also those that were refused.",
   "people": {"invitations_per_day": 20},
-  "triage": {
-    "_help": "AI help with L1 tickets (Claude API). Needs enabled=true and a key, here or in the variable ONTAGIO_AI_KEY; each company must also switch it on. See docs/decisions.md, S5, first.",
-    "enabled": false,
-    "api_key": ""
-  },
+  "_runner": "The AI agents. Every company adds its own model and key on the page, never here. timeout_seconds: how long one answer may take. at_once: questions at the same time. runs_per_hour: per company.",
+  "runner": {"timeout_seconds": 60, "at_once": 4, "runs_per_hour": 60},
+  "_catalog": "docs/agents.md. second_approval: true means that two people of the staff must approve an agent, and its creator does not count. Must be true before the first real customer.",
+  "catalog": {"second_approval": false, "submissions_per_day": 10},
   "_response": "own_addresses: the public addresses or networks of this Ontagio server; nobody may ask to block them. minutes: how long a request waits for approval.",
   "response": {"own_addresses": [], "minutes": 30},
   "_mcp": "docs/mcp.md. per_minute: requests per key. origins: other web pages that may send requests, for example https://ai.your-domain.es; normally none.",

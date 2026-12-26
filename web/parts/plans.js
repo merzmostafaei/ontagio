@@ -1,7 +1,7 @@
 // Plans and payment. With the mode "off" it only shows the planned prices; "test" is a pretend payment. Real payments do not exist.
 const NAME = {basico: 'Básico', aepd: 'AEPD', dora: 'DORA'};
 const FEATURE = {monitoring: ['Monitorización y alertas', 'Monitoring and alerts'], board: ['Panel y mapa', 'Board and map'], cases: ['Casos con reloj de 72 h', 'Cases with the 72 h clock'],
-  draft: ['Borrador para la AEPD', 'Draft for the AEPD'], dora_deadlines: ['Plazos DORA', 'DORA deadlines']};
+  draft: ['Borrador para la AEPD', 'Draft for the AEPD'], dora_deadlines: ['Plazos DORA (no revisados por un abogado)', 'DORA deadlines (not legally checked)']};
 const MORE = {basico: ['Sin responsabilidad legal', 'No legal responsibility'], dora: ['Para entidades financieras', 'For financial entities']};
 const STATE = {none: ['sin suscripción', 'no subscription', ''], waiting: ['pago pendiente', 'payment waiting', 'badge-warn'], active: ['activa', 'active', 'badge-ok'], past_due: ['pago fallido', 'payment failed', 'badge-warn'], cancelled: ['terminada', 'ended', '']};
 const TYPE = {checkout: ['Pago iniciado', 'Payment started'], 'payment.succeeded': ['Pago recibido', 'Payment received'], 'payment.failed': ['Pago fallido', 'Payment failed'], 'subscription.ended': ['Suscripción terminada', 'Subscription ended']};

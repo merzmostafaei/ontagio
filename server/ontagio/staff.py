@@ -14,7 +14,7 @@ from datetime import timedelta
 
 from aiohttp import web
 
-from . import auth, cases, people, rules, signin
+from . import agents_format, auth, cases, ingest, people, rules, signin
 from .app import CTX, GATE, PROXY, WEB, address, respond, signed_in
 from .db import ago, audit, now, one, rows
 from .errors import Refused
@@ -142,6 +142,47 @@ async def ticket_action(con, me, org, number, body):
         raise Refused("is_breach" if t["verdict"] == "breach" else "is_risk", 403)
     await rules.close(con, org, t["id"], number, me["id"], action)
     return {}
+
+
+# --- the catalog of agents: only an admin
+async def reviews(ctx, con):
+    """What waits, what is approved, and what users reported. The staff has no right to see who uses an agent."""
+    versions = await rows(con, "SELECT v.id,v.definition_id,d.repo,v.commit,v.content,v.sha256,v.name,v.creator,v.version,v.level,v.state,v.note,v.submitted_at,v.checked_at,v.reviewed_at "
+                          "FROM agent_versions v JOIN agent_definitions d ON d.id=v.definition_id ORDER BY v.state<>'waiting',v.id DESC LIMIT 300")
+    decisions, reports = {}, {}
+    for d in await rows(con, f"SELECT d.version_id,d.ts,d.action,d.creator,d.note,CASE WHEN d.user_id IS NULL THEN 'Ontagio' ELSE {who('d.user_id')} END AS by FROM agent_decisions d ORDER BY d.id"):
+        decisions.setdefault(d.pop("version_id"), []).append(d)
+    for r in await rows(con, "SELECT version_id,ts,text FROM agent_reports ORDER BY id DESC LIMIT 200"):
+        reports.setdefault(r.pop("version_id"), []).append(r)
+    return {"second_approval": ctx.cfg["catalog"]["second_approval"], "file": agents_format.FILE,
+            "versions": [v | {"decisions": decisions.get(v["id"], []), "reports": reports.get(v["id"], [])} for v in versions]}
+
+
+async def review(con, me, n, b, second):
+    """The database knows the same steps (agent_version_fixed in 0019) and keeps every decision."""
+    action, note = b.get("action"), ingest._text(b.get("note", ""), 500).strip()
+    v = await one(con, "SELECT state,sha256 FROM agent_versions WHERE id=%s FOR UPDATE", (n,))
+    if not v:
+        raise LookupError
+    if action not in ("approve", "reject", "disable"):
+        raise Refused("unknown_action")
+    if v["state"] != ("approved" if action == "disable" else "waiting"):
+        raise Refused("already_decided")
+    if len(note) < 5:                       # the creator or the users read it
+        raise Refused("note_needed")
+    if action == "approve" and b.get("sha256") != v["sha256"]:             # exactly what was read on the page
+        raise Refused("already_decided")
+    creator = b.get("creator") is True
+    if action == "approve" and await one(con, "SELECT 1 FROM agent_decisions WHERE version_id=%s AND user_id=%s AND action='approve'", (n, me["id"])):
+        raise Refused("second_person")
+    await con.execute("INSERT INTO agent_decisions(version_id,user_id,action,creator,note) VALUES(%s,%s,%s,%s,%s)", (n, me["id"], action, creator, note))
+    if action == "approve" and second:
+        yes = await one(con, "SELECT count(DISTINCT user_id) AS n FROM agent_decisions WHERE version_id=%s AND action='approve' AND NOT creator AND user_id IS NOT NULL", (n,))
+        if yes["n"] < 2:
+            return {"state": "waiting", "approvals": yes["n"]}
+    state = {"approve": "approved", "reject": "rejected", "disable": "disabled"}[action]
+    await con.execute("UPDATE agent_versions SET state=%s,note=%s,reviewed_at=now() WHERE id=%s", (state, note, n))
+    return {"state": state}
 
 
 def make_app(ctx, *, secure_cookie=False, letters=None):
@@ -279,6 +320,21 @@ def make_app(ctx, *, secure_cookie=False, letters=None):
             email = (await one(con, "SELECT email FROM users WHERE id=%s", (n,)))["email"]
             await people.erase_user(con, door.keys, n, me["id"], typed)
         return answer({"letters": await people.drop_letters(db, letters, email) if letters else 0})
+
+    @routes.get("/api/admin/agents")
+    async def catalog(request):
+        async with db.staff(admin(request)) as con:
+            await db.role(con, "admin")
+            return answer(await reviews(ctx, con))
+
+    @routes.post(f"/api/admin/agents/{N}")
+    async def decide(request):
+        me, b = admin(request), await body_of(request)
+        await people.confirmed(door, me, b, request[IP], me["org_id"])
+        async with db.staff(me) as con:
+            await con.execute("SELECT pg_advisory_xact_lock_shared(7002,%s)", (int(me["org_id"]),))         # the deactivation of a colleague takes it alone
+            await db.role(con, "admin")
+            return answer(await review(con, me, number(request), b, ctx.cfg["catalog"]["second_approval"]))
 
     # --- the page: these files and no others
     @routes.get("/")

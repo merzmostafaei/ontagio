@@ -1,6 +1,7 @@
 #!/bin/sh
 # sudo ontagio-laptop status                       what runs, and is anything wrong
 # sudo ontagio-laptop stop | start                 everything of Ontagio on this computer
+# sudo ontagio-laptop staff on | off               the page where Ontagio's staff reviews agents, only on this computer
 # sudo ontagio-laptop backup [FOLDER]              data and keys, in two encrypted files. The second asks for a password
 # sudo ontagio-laptop restore DATA [KEYS]          puts a backup back. KEYS: only on another computer than the one that made it
 set -eu
@@ -29,7 +30,7 @@ encrypted_data() {      # sets FILE
 case "${1:-}" in
     status)
         bad=0
-        for u in ontagio ontagio-tunnel ontagio-mailpit ontagio-awake ontagio-laptop-backup.timer ontagio-manager ontagio-intake; do
+        for u in ontagio ontagio-staff ontagio-tunnel ontagio-mailpit ontagio-awake ontagio-laptop-backup.timer ontagio-manager ontagio-intake; do
             systemctl is-enabled "$u" > /dev/null 2>&1 || { echo "$u: not used"; continue; }
             state=$(systemctl is-active "$u" || :)
             [ "$state" = active ] || bad=1
@@ -51,6 +52,14 @@ case "${1:-}" in
         for u in ontagio-awake ontagio-manager ontagio-intake; do ! systemctl is-enabled "$u" > /dev/null 2>&1 || systemctl start "$u" || say "$u did not start"; done
         wait_healthy || die "Ontagio does not answer. See: journalctl -u ontagio -n 50"
         say "it runs: $CONSOLE" ;;
+    staff)
+        case "${2:-}" in
+            on) systemctl enable -q --now ontagio-staff
+                wait_healthy "$STAFF_HEALTH" || die "it does not answer. See: journalctl -u ontagio-staff -n 50"
+                say "it runs: http://localhost:8091   Without an account yet: sudo ontagio add-staff (role: admin)" ;;
+            off) systemctl disable -q --now ontagio-staff; say "it is off" ;;
+            *) die "usage: ontagio-laptop staff on | off" ;;
+        esac ;;
     backup-daily)
         take_lock
         to=$(folder)

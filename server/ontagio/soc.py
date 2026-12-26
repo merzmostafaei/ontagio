@@ -16,7 +16,8 @@ WORKERS = "role IN ('customer','analyst') AND deactivated_at IS NULL AND joined_
 # What somebody may confirm with one click, and with what word the alert is then closed. Never a serious one, one of L3, one that a person
 # marked, or one that may be a data leak.
 SUGGESTED = ("CASE WHEN t.stage NOT IN ('L1','L2') OR t.severity NOT IN ('low','medium') OR t.verdict<>'' OR COALESCE(t.data->>'review','') NOT IN ('','false') THEN NULL "
-             "WHEN t.hint<>'' THEN t.hint WHEN t.stage='L1' AND t.last_ts<now()-make_interval(secs=>%(quiet)s) THEN 'quiet' END")
+             "WHEN t.hint<>'' THEN t.hint WHEN (SELECT r.result='false_alarm' AND r.confidence<>'low' FROM agent_runs r WHERE r.org_id=t.org_id AND r.ticket_id=t.id AND r.level=t.stage AND r.state='answered' "
+             "AND r.ticket_count=t.count ORDER BY r.id DESC LIMIT 1) THEN 'false_positive' WHEN t.stage='L1' AND t.last_ts<now()-make_interval(secs=>%(quiet)s) THEN 'quiet' END")
 
 
 def reason_of(body, needed=False):
@@ -32,13 +33,14 @@ async def worker(con, org, user_id):
     return user_id
 
 
-async def hand_over(con, org, ticket, who, to_level, to_user, reason):
-    """The caller holds lock_org. who: the number of a person, or the name of a program. to_user None: the person of that level."""
+async def hand_over(con, org, ticket, who, to_level, to_user, reason, person_only=True):
+    """The caller holds lock_org. who: the number of a person, or the name of a program. to_user None: the person of that level.
+    person_only: no agent works on it while it stays on this level."""
     person = who if isinstance(who, int) else None
     if to_level != ticket["stage"]:
         await con.execute("UPDATE tickets SET stage=%s WHERE org_id=%s AND id=%s", (to_level, org, ticket["id"]))
-    await con.execute("INSERT INTO ticket_work(org_id,ticket_id,level,user_id,reason) VALUES(%s,%s,%s,%s,%s) ON CONFLICT (org_id,ticket_id) DO UPDATE "
-                      "SET level=EXCLUDED.level,user_id=EXCLUDED.user_id,reason=EXCLUDED.reason,since=now()", (org, ticket["id"], to_level, to_user, reason))
+    await con.execute("INSERT INTO ticket_work(org_id,ticket_id,level,user_id,reason,person_only) VALUES(%s,%s,%s,%s,%s,%s) ON CONFLICT (org_id,ticket_id) DO UPDATE "
+                      "SET level=EXCLUDED.level,user_id=EXCLUDED.user_id,reason=EXCLUDED.reason,person_only=EXCLUDED.person_only,since=now()", (org, ticket["id"], to_level, to_user, reason, person_only))
     await con.execute("INSERT INTO handovers(org_id,ticket_id,actor,by_user,from_level,to_level,to_user,reason) VALUES(%s,%s,%s,%s,%s,%s,%s,%s)",
                       (org, ticket["id"], "user" if person else who, person, ticket["stage"], to_level, to_user, reason))
     mark(con)
@@ -51,7 +53,7 @@ async def ticket_action(con, user, t, body):
         if t["stage"] == "L3":
             raise Refused("already_l3")
         to = LEVELS[LEVELS.index(t["stage"]) + 1]
-        await hand_over(con, org, t, user["id"], to, None, reason_of(body, needed=True))
+        await hand_over(con, org, t, user["id"], to, None, reason_of(body, needed=True), person_only=False)
         await audit(con, org, user["id"], "ticket.escalate", f"ticket:{n}", stage=to)
     else:
         person = await worker(con, org, body.get("user"))
@@ -75,22 +77,20 @@ async def confirm(con, user, numbers):
     return {"closed": len(found)}
 
 
-def setup(app, ctx):
-    async def level(request):
-        b, u, name = await body_of(request), request[USER], request.match_info["level"]
-        async with ctx.db.acting(u) as con:
-            person = await worker(con, u["org_id"], b.get("user"))
-            await con.execute("INSERT INTO soc_levels(org_id,level,user_id,changed_by) VALUES(%s,%s,%s,%s) ON CONFLICT (org_id,level) DO UPDATE "
-                              "SET user_id=EXCLUDED.user_id,changed_by=EXCLUDED.changed_by,changed_at=now()", (u["org_id"], name, person, u["id"]))
-            await audit(con, u["org_id"], u["id"], "soc.level", name, user=person)
-        return answer({})
+async def set_person(con, user, level, person):
+    """That person does this level by hand: an agent that had it stops. (Its route is in catalog.py, together with the agent of a level.)"""
+    org, person = user["org_id"], await worker(con, user["org_id"], person)
+    await con.execute("INSERT INTO soc_levels(org_id,level,user_id,changed_by) VALUES(%s,%s,%s,%s) ON CONFLICT (org_id,level) DO UPDATE "
+                      "SET user_id=EXCLUDED.user_id,install_id=NULL,changed_by=EXCLUDED.changed_by,changed_at=now()", (org, level, person, user["id"]))
+    await audit(con, org, user["id"], "soc.level", level, user=person)
 
+
+def setup(app, ctx):
     async def several(request):
         b, u = await body_of(request), request[USER]
         async with ctx.db.acting(u, WORK) as con:
             return answer(await confirm(con, u, b.get("numbers")))
 
-    app.router.add_post("/api/soc/levels/{level:L[123]}", level)
     app.router.add_post("/api/tickets/close", several)
 
 

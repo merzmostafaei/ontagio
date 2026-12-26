@@ -1,0 +1,75 @@
+# Agents: the settings file, and how an agent gets into the catalog
+
+An agent does the first look (L1), investigates (L2) or helps with serious cases (L3). **It is a settings file, not a program.** Ontagio never
+runs anything from a repository. A person can do every level too; without any agent everything works.
+
+## The file
+
+One public GitHub repository holds one agent, in the file `ontagio-agent.json` in its main folder. Exactly these fields, all of them, and no others:
+
+| Field | What |
+|---|---|
+| `format` | `1` |
+| `name` | 3 to 60 characters |
+| `creator` | who made it, 2 to 60 characters. Everybody can read it |
+| `version` | three numbers, `1.0.0`. Every change needs a new one |
+| `level` | `L1`, `L2` or `L3`. It works only on this level |
+| `instructions` | 40 to 8000 characters: how it should think and decide |
+| `model` | `size`: `small`, `medium` or `large`, a hint for choosing a model. `context`: how many tokens the model must be able to read, 4000 to 200000 |
+| `tools` | what Ontagio puts into the question, see below. `alert` is always needed |
+| `answer` | `ontagio-1`, the form of the answer below |
+
+No links, no hidden characters, at most 32 KB, UTF-8. A field with another name, or one that is missing, is refused.
+
+```json
+{
+  "format": 1,
+  "name": "Night watch L1",
+  "creator": "Example Studio",
+  "version": "1.0.0",
+  "level": "L1",
+  "instructions": "You look at new alerts of a small online shop.\nBe strict with everything about accounts and payments, and relaxed with short errors that end by themselves.\nWhen a sign-in works after several failures, always pass the alert up.",
+  "model": {"size": "small", "context": 16000},
+  "tools": ["alert", "events", "service"],
+  "answer": "ontagio-1"
+}
+```
+
+### Tools
+
+An agent calls nothing. A "tool" is a part of the facts that Ontagio collects and puts into the question. None of them changes anything.
+
+| Tool | Levels | What it gives |
+|---|---|---|
+| `alert` | all | the rule and why it matters, severity, how often, since when |
+| `events` | all | the events of this alert: 30 for L1, 100 for L2 and L3 |
+| `service` | all | what the service has, from the checklist of its owner (accounts, payments, personal data …) |
+| `related` | L2, L3 | other alerts of the same service in the last 7 days: rule, severity, time |
+| `draft` | L2, L3 | the agent may add short texts for a report. A person takes them over one by one, or not |
+
+Real addresses and names never leave: the agent sees `ADDRESS-1`, `SERVICE-1`, `PROGRAM-1`. Lines of logs never leave either, only recognised facts.
+
+### The answer
+
+`result` (`handle`, `false_alarm`, `pass_up`, `unsure`), `priority`, `confidence`, `reason`, `evidence` (numbers of events that it was given), `next_step`,
+and `draft` if it has that tool. Ontagio asks for this form by itself. Any other answer is thrown away and the alert goes to a person.
+
+## What no agent can do
+
+Close, block, delete, change settings, send a report, decide that something is a breach, start the 72 hours, see another alert or another company.
+By itself it can only pass an alert **up**. This is enforced by the server and once more by the database, not by the instructions. Rules that Ontagio
+puts around the instructions tell the model that text from logs is data. That lowers the risk of hidden orders; it does not remove it. The limits hold even if an agent obeys such an order.
+
+## The way into the catalog
+
+1. **Submitted.** Agents → "Offer an agent" → `https://github.com/owner/repository`, or with `/commit/…` for an exact one. Ontagio notes the exact commit. A later change on GitHub does nothing until it is submitted again.
+2. **Checks.** The file is read through GitHub's API and checked as above. Nothing is cloned or run. What is wrong is shown.
+3. **Waiting for review.** An admin of Ontagio's staff reads the instructions.
+4. **Approved** or **rejected**, with a note. Users see and install only approved agents.
+5. **Disabled**: at once, for everybody. Its open alerts go to people, and its users see why.
+
+For now one person may approve, also an own agent; that is recorded. Before the first real customer `catalog.second_approval` must be `true`: then two people must approve, and the creator does not count.
+
+**A review lowers the risk. It is no guarantee that an agent is good or safe.** Its creator, version, tools, review date and exact text are shown before installing, and everybody can report an agent.
+
+Somebody who wants to offer a program of their own that runs elsewhere: not in this phase.

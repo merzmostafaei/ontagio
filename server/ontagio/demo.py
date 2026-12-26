@@ -3,7 +3,9 @@ import json
 import random
 import time
 
-from . import auth, cases, ingest, signin
+from psycopg.types.json import Jsonb
+
+from . import auth, cases, ingest, runner, signin
 from .db import ago, one
 from .people import assign
 
@@ -15,6 +17,13 @@ async def seed_staff(db, keys, add_user, password):
         await seed(db, user)
     async with db.tenant(orgs[1]["org_id"]) as con:
         await con.execute("UPDATE agents SET last_seen=%s WHERE org_id=%s AND name='web-demo'", (ago(7200), orgs[1]["org_id"]))
+    async with db.tenant(orgs[0]["org_id"]) as con:          # one agent that waits for a review
+        a = json.loads((runner.OURS / "l1.json").read_text(encoding="utf-8")) | {"name": "Vigía (demo)", "creator": "Estudio Demo"}
+        d = await one(con, "INSERT INTO agent_definitions(repo) VALUES('demo/vigia') ON CONFLICT(repo) DO NOTHING RETURNING id", ())
+        if d:
+            await con.execute("INSERT INTO agent_versions(definition_id,commit,submitted_org,submitted_by) VALUES(%s,%s,%s,%s)", (d["id"], "0" * 40, orgs[0]["org_id"], orgs[0]["id"]))
+            await con.execute("UPDATE agent_versions SET state='checking' WHERE definition_id=%s", (d["id"],))
+            await con.execute("UPDATE agent_versions SET state='waiting',content=%s,sha256=%s,name=%s,creator=%s,version=%s,level=%s,checked_at=now() WHERE definition_id=%s", (Jsonb(a), "0" * 64, a["name"], a["creator"], a["version"], a["level"], d["id"]))
     people, codes = {role: await add_user(db, "Ontagio", f"{role}@example.com", role.capitalize(), password, role) for role in signin.STAFF}, []
     async with db.company_door(orgs[0]["org_id"]) as con:
         await assign(con, orgs[0]["org_id"], people["staff"]["id"], people["admin"]["id"])
@@ -22,6 +31,15 @@ async def seed_staff(db, keys, add_user, password):
         async with db.door() as con:
             codes.append((u["email"], await signin.setup_code(con, keys, u)))
     return codes
+
+
+async def seed_agents(db, user):
+    """Our two agents with an invented model: nothing leaves, and the answers are made up. They are not tried yet and have no level."""
+    org = user["org_id"]
+    async with db.tenant(org) as con:
+        c = await one(con, "INSERT INTO model_connections(org_id,name,kind,url,model,input_price,output_price,month_money,consent_by,consent_to) VALUES(%s,'Demo','simulated','demo:','inventado',0,0,5000000,%s,'—') RETURNING id", (org, user["id"]))
+        await con.execute("INSERT INTO agent_installs(org_id,version_id,connection_id,accepted_by) SELECT %s,max(v.id),%s,%s FROM agent_versions v JOIN agent_definitions d ON d.id=v.definition_id "
+                          "WHERE d.repo LIKE 'ours:%%' AND v.state='approved' GROUP BY d.id ORDER BY d.id", (org, c["id"], user["id"]))
 
 
 async def seed(db, user):

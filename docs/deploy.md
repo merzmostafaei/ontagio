@@ -176,7 +176,8 @@ start: **never change or lose that part.** All others are in `config/ontagio.exa
 | `response` | `own_addresses` must be there. When the server's address changes, change it here | `docs/decisions.md`, S9 |
 | `mail` | `host`, `port`, `security`, `user`, `password`, `from`. Port 587 with `starttls`: Hetzner blocks 465 for new accounts | `docs/alerts.md`, 1 |
 | `alerts` | `operator_email`: your address, for failed backups and restarts. `telegram_token` only if you want Telegram | `docs/alerts.md`, 2 and 3 |
-| `triage` | Leave it off. First the open legal points | `docs/decisions.md`, S5 |
+| `runner`, `catalog` | Nothing. Every company adds its own model on the page. `catalog.second_approval` must be `true` before the first real customer. **Release phase-1 does not know these two names: take them out before going back to it** | `docs/agents.md` |
+| `triage` | Does nothing any more; the name is still accepted | `docs/decisions.md`, S5 |
 | `mcp` | Nothing. `origins` only for a web page that asks by itself | `docs/mcp.md` |
 | `billing` | Leave `mode` at `off`. With `test`, customers switch plans without paying; `live` does not exist and stops the start | `docs/payments.md` |
 
@@ -360,6 +361,9 @@ cannot open it. The script then says so and does nothing. You choose:
 - or `rollback.sh --restore-database /var/lib/ontagio/backups/FILE.dump` with the backup from before the update (the script names
   it). **Everything written since then is missing in Ontagio:** tickets, breach decisions, the 72 h clock, the log. Write down the
   open cases first. Access withdrawn since then is valid again: see "After a restore" in step 11.
+
+Since phase 2: if the newer database changes only added something, no backup is needed and nothing is lost. What only the newer release knows
+(agents, their runs, who has a level) is kept aside in the same database and is there again after the next update. The script says so.
 
 ## 14. Watching it and keeping it up to date
 

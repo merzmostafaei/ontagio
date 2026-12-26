@@ -258,6 +258,31 @@ async def test_another_company_cannot_be_reached(two):
     assert "srv" not in json.dumps([await (await b.get("/api/mcp")).json()]) and con.execute("SELECT count(DISTINCT org_id) FROM mcp_calls").fetchone()[0] == 1
 
 
+async def test_investigating_needs_its_own_permission(two):
+    """An old or ordinary key does not see the two tools at all; a key made for it reads the events and the checklist of its own company."""
+    con, _, a, b, ta, tb = two
+    more = {"get_ticket_events", "get_service_checklist"}
+    key = (await make(a, "my claude", investigate=True))["token"]
+    names = lambda r: {t["name"] for t in r["result"]["tools"]}         # noqa: E731
+    assert not more & names(await (await rpc(a, ta, "tools/list")).json()) and more <= names(await (await rpc(a, key, "tools/list")).json())
+    for n in more:
+        r = await rpc(a, ta, "tools/call", {"name": n, "arguments": {"number": 1}})
+        assert "error" in await r.json()
+    e = (await tool(a, key, "get_ticket_events", number=1))["structuredContent"]
+    assert e["events"] and all(x["address"] == "203.0.113.9" and x["kind"] == "ssh.failed" for x in e["events"])
+    con.execute("UPDATE agents SET has=%s WHERE org_id=1", (Jsonb(["accounts"]),))
+    c = (await tool(a, key, "get_service_checklist", number=1))["structuredContent"]
+    assert len(c["has"]) == 1 and c["rules"]
+    n = con.execute("SELECT number FROM tickets WHERE org_id=1 AND rule='new_port'").fetchone()[0]
+    text = json.dumps([await tool(a, key, "get_ticket_events", number=n), c])
+    assert "SECRET" not in text and "ontmcp_" not in text and "private.test" not in text
+    other = (await make(b, "theirs", investigate=True))["token"]
+    for n in more:
+        assert (await tool(b, other, n, number=1)).get("isError")
+    ids = [t["id"] for t in (await (await a.get("/api/mcp")).json())["tokens"] if t["investigate"]]
+    assert len(ids) == 1 and (await a.post(f"/api/mcp/tokens/{ids[0]}/revoke", json={}, headers=H)).status == 200 and (await rpc(a, key, "tools/list")).status == 401
+
+
 async def test_wrong_arguments(two):
     _, _, a, _, ta, _ = two
     for name, args in (("get_ticket", {}), *(("get_ticket", {"number": n}) for n in ("1", 0, -1, 1.5, True, None, 10**30, [1], {"a": 1}, "1; DROP TABLE tickets")),

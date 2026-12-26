@@ -13,6 +13,7 @@ from ontagio.db import audit, one, rows
 PW = "a long password 1"
 CUSTOMER = ("orgs", "users", "devices", "sessions", "recovery_codes", "challenges", "mail_links", "auth_log", "agents", "events", "tickets", "incidents",
             "incident_history", "audit")
+CATALOG = ("agent_definitions", "agent_versions", "agent_decisions", "parked_migrations")          # for all companies: what it holds is public
 APPEND_ONLY = ("audit", "auth_log", "incident_history")
 
 
@@ -55,7 +56,7 @@ def test_every_table_is_protected(root):
     assert set(tables(root)) >= set(CUSTOMER)
     for t in tables(root):
         assert root.execute("SELECT relrowsecurity AND relforcerowsecurity FROM pg_class WHERE oid=%s::regclass", (t,)).fetchone()[0], f"{t} has no forced row security"
-        assert t == "orgs" or root.execute("SELECT 1 FROM information_schema.columns WHERE table_name=%s AND column_name='org_id'", (t,)).fetchone(), f"{t} has no org_id"
+        assert t == "orgs" or t in CATALOG or root.execute("SELECT 1 FROM information_schema.columns WHERE table_name=%s AND column_name='org_id'", (t,)).fetchone(), f"{t} has no org_id"
     # whatever the app may touch, its rule names the current company
     for t, using, check in root.execute("SELECT tablename,qual,with_check FROM pg_policies WHERE 'ontagio_app'=ANY(roles) OR 'public'=ANY(roles)"):
         for rule in (using, check):
@@ -82,7 +83,7 @@ async def test_a_unique_value_tells_nothing_about_another_company(db, root):
     found = root.execute("SELECT t.relname,i.indisprimary,(SELECT string_agg(attname,',' ORDER BY k.n) FROM unnest(i.indkey) WITH ORDINALITY k(c,n) JOIN pg_attribute ON attrelid=t.oid AND attnum=k.c) "
                          "FROM pg_index i JOIN pg_class t ON t.oid=i.indrelid WHERE i.indisunique AND t.relnamespace='public'::regnamespace AND has_table_privilege('ontagio_app',t.oid,'INSERT')").fetchall()
     open_ones = {(t, c) for t, primary, c in found if not primary and not c.startswith("org_id,")}
-    assert open_ones <= {("agents", "token"), ("agents", "enroll"), ("tunnels", "address"), ("tunnels", "public_key")}, "a random token cannot be guessed; anything else must begin with org_id"
+    assert open_ones <= {("agents", "token"), ("agents", "enroll"), ("tunnels", "address"), ("tunnels", "public_key"), ("agent_definitions", "repo"), ("agent_versions", "definition_id,commit")}, "a random token cannot be guessed; anything else must begin with org_id"
 
 
 def test_times_have_a_zone(root):
