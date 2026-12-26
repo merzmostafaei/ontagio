@@ -71,7 +71,7 @@ def clean_event(e, now):
 def own_event(raw):
     """(kind, facts). Only short words of code pass, never a sentence: a reason with a name, a number or a message in it is left out."""
     if raw.get("sends") is not None:            # which types this program reports: so the page knows that a rule can work before anything bad happens
-        return watch.OWN, {"sends": sorted({t for t in map(watch.slug, _list(raw["sends"], 40)) if t in watch.EVENTS})}
+        return watch.SENDS, {"sends": sorted({t for t in map(watch.slug, _list(raw["sends"], 40)) if t in watch.EVENTS})}
     name = watch.slug(raw.get("type"))
     if not name:
         raise Bad("no type")

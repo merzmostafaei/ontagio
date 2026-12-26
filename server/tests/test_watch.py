@@ -168,6 +168,7 @@ async def test_a_rule_is_on_only_with_its_facts(w):
     assert need["call_expensive"] == ("own", ["call.expensive"]) and need["file_changed"][0] == "wazuh" and need["signin_refused"][0] == "log" and need["ssh_bruteforce"][0] is None
     await send(c, key, own("", sends=["call.expensive"]))
     assert states(await page(c, n))["call_expensive"] == "needs"                        # there is no log any more through which it could come
+    assert w.con.execute("SELECT DISTINCT kind FROM events").fetchall() == [("service.sends",)] and rules.KINDS["service.sends"] is False          # not shown as a warning
     n, key = await service(w, c, ["voice", "personal"], logs=[{"from": "ssh"}, *APP, {"from": "file", "parser": "asterisk", "name": "/var/log/asterisk/full"}])
     s = states(await page(c, n))
     assert (s["sip_bruteforce"], s["signin_refused"], s["call_expensive"], s["service_report"]) == ("on", "listening", "needs", "listening")

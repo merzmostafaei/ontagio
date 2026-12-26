@@ -12,7 +12,7 @@ export const KIND = {
   'signin.refused': ['Inicio de sesión rechazado', 'Refused sign-in'], 'session.start': ['Sesión iniciada', 'Session started'], 'session.end': ['Sesión terminada', 'Session ended'],
   'service.error': ['Error del servicio', 'Service error'], 'service.failed_start': ['Fallo al arrancar', 'Failed start'], 'service.down': ['Servicio caído', 'Service down'],
   'service.up': ['Servicio recuperado', 'Service back'], 'port.new': ['Nuevo puerto abierto', 'New open port'], 'disk.high': ['Disco casi lleno', 'Disk almost full'],
-  'file.changed': ['Archivo del sistema cambiado', 'System file changed'], 'malware.suspected': ['Posible programa malicioso', 'Possible malicious program'], 'test.event': ['Prueba (inofensiva)', 'Test (harmless)'], 'service.event': ['Aviso del propio servicio', 'Report from the service itself'],
+  'file.changed': ['Archivo del sistema cambiado', 'System file changed'], 'malware.suspected': ['Posible programa malicioso', 'Possible malicious program'], 'test.event': ['Prueba (inofensiva)', 'Test (harmless)'], 'service.sends': ['El programa dice qué puede avisar', 'The program says what it can report'], 'service.event': ['Aviso del propio servicio', 'Report from the service itself'],
 };
 // The names of the other rules and events, the checklist and all explanations are in watch.json, which the server reads too.
 export let WATCH = {groups: [], events: {}, rules: []};

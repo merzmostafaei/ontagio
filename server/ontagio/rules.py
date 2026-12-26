@@ -21,7 +21,7 @@ KINDS = {
     "ssh.failed": True, "ssh.accepted": False, "sip.failed": True, "signin.refused": True,
     "session.start": False, "session.end": False, "service.error": False, "service.failed_start": False,
     "service.down": False, "service.up": False, "port.new": True, "disk.high": False,
-    "file.changed": False, "malware.suspected": True, "test.event": False, watch.OWN: True,
+    "file.changed": False, "malware.suspected": True, "test.event": False, watch.OWN: True, watch.SENDS: False,
     **{t: e["suspicious"] for t, e in watch.EVENTS.items() if "as" not in e},          # what a service may report itself
 }
 # kind: (rule, how many events from the same address or service in ten minutes, severity). The basic rules of web/watch.json: always on.
@@ -78,7 +78,7 @@ async def _optional(con, org_id, agent_id, e, has):
         return
     # Nothing ticked asks for it. A single event that is serious by itself is still shown, as the service's own warning.
     single = [r for r in watch.BY_KIND.get(kind, ()) if r["count"] == 1 and not r.get("basic")]
-    if single or kind == watch.OWN and data.get("severity") != "info" and not data.get("sends"):
+    if single or kind == watch.OWN and data.get("severity") != "info":
         said = data.get("severity")
         base = single[0]["severity"] if single else said if said in SEVERITIES else "medium"
         severity, more = watch.weigh(single[0]["id"] if single else "service_report", base, has, said)

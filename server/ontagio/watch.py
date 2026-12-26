@@ -21,6 +21,7 @@ ITEMS = tuple(i["id"] for g in DATA["groups"] for i in g["items"])
 EVENTS = DATA["events"]
 RULES = {r["id"]: r for r in DATA["rules"]}
 OWN = "service.event"                       # a type that this file does not know
+SENDS = "service.sends"                     # a program says which types it can send
 DELICATE = ("personal", "sensitive")        # with these a possible leak weighs more
 BY_KIND = {}
 for _r in DATA["rules"]:
