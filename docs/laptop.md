@@ -26,12 +26,14 @@ Wazuh یعنی: اگر فایل‌های سیستمِ سرورهای شما عو
 ```sh
 sudo apt update && sudo apt install -y git gh
 gh auth login
-gh repo clone merzmostafaei/ontagio -- --recurse-submodules
+gh repo clone merzmostafaei/ontagio -- --recurse-submodules --branch phase-1
 cd ontagio
 sudo ./deploy/laptop/install.sh
 ```
 
 <div dir="rtl">
+
+`phase-1` نام نسخهٔ آزمایش‌شده است. لپ‌تاپ روی همین نسخه می‌ماند تا خودتان بخش ۶ را اجرا کنید؛ هیچ چیزی خودش به نسخهٔ بعدی نمی‌رود. (پیام Git دربارهٔ «detached HEAD» عادی است.)
 
 برای نصب بدون Wazuh، آخر خط آخر بنویسید `--without-wazuh`.
 
@@ -82,11 +84,15 @@ sudo ./deploy/laptop/install.sh
 
 ```sh
 cd ~/ontagio
-git pull --recurse-submodules
+git fetch --tags
+git checkout phase-2
+git submodule update --init
 sudo ./deploy/laptop/update.sh
 ```
 
 <div dir="rtl">
+
+به‌جای `phase-2` نام نسخه‌ای را بنویسید که می‌خواهید (`git tag` همه را نشان می‌دهد). اگر آن نام هنوز وجود ندارد، نسخهٔ تازه‌ای آماده نیست.
 
 اول خودش پشتیبان می‌گیرد. اگر نسخهٔ تازه کار نکند، نسخهٔ قبلی خودش برمی‌گردد. بعد روی هر سرور: `sudo ontagio-agent update`
 

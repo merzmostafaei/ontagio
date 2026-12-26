@@ -1,5 +1,5 @@
 #!/bin/sh
-# sudo ./deploy/laptop/update.sh      after: git pull --recurse-submodules
+# sudo ./deploy/laptop/update.sh      after: git checkout VERSION && git submodule update --init   (docs/laptop.md, part 6)
 # Installs the version of this clone. A backup is made first, and if the new version does not work the old one comes back by itself.
 set -eu
 HERE=$(dirname "$(readlink -f "$0")")

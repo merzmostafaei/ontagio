@@ -32,7 +32,7 @@ It listens only on this machine. How the parts fit together: `server/ontagio/fea
 
 ## On a laptop that runs all day
 
-`sudo ./deploy/laptop/install.sh` on a fresh Ubuntu 24.04 (clone with `--recurse-submodules`). Install, sign in, update, backup, restore: `docs/laptop.md` (Persian).
+`sudo ./deploy/laptop/install.sh` on a fresh Ubuntu 24.04 (clone with `--recurse-submodules --branch phase-1`). Install, sign in, update, backup, restore: `docs/laptop.md` (Persian).
 
 ## Connect a service
 
