@@ -127,7 +127,7 @@ if ! systemctl is-enabled ontagio-awake > /dev/null 2>&1; then
 fi
 
 # --- 6. your account
-if ! systemctl is-active --quiet ontagio; then
+if ! healthy; then             # not "is it active": without an account it starts again and again
     # server.key alone says nothing: it is there from the first try, also if that ended before there was an account.
     if [ ! -e "$DATA/server.key" ] && [ -z "$YES" ] && ask "Do you have a backup of another Ontagio laptop that should be put back here?"; then
         printf 'ontagio: full path of the file ...-data.age: '; read -r data
