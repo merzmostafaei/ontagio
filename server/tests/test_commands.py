@@ -15,6 +15,7 @@ import pytest
 
 from homes import free_port, home       # noqa: F401
 from ontagio import config, pg
+from ontagio.__main__ import let_go
 
 
 def wait_for(port, p):
@@ -318,3 +319,13 @@ def test_a_false_server_on_our_port_never_gets_a_password(home, monkeypatch):
         s.shutdown(socket.SHUT_RDWR)
         t.join(5)
     assert len(got) == 6 and not any(got)
+
+
+@pytest.mark.parametrize("error", [SystemExit("pg_ctl failed: server does not shut down"), psycopg.OperationalError("the database system is shutting down")])
+def test_a_slow_stop_does_not_fail_what_is_done(capsys, error):
+    class Slow:
+        def stop_if_idle(self):
+            raise error
+
+    let_go(Slow())
+    assert "did not stop yet" in capsys.readouterr().err

@@ -75,6 +75,7 @@ As a control, the same question for old versions that are known to be bad (jspdf
 |---|---|---|
 | PostgreSQL 16 | Ubuntu 24.04 | Must be 16.16 or newer. Older ones let somebody with SQL rights of the app role read rows in spite of row security ([CVE-2026-120154](https://www.postgresql.org/support/security/CVE-2026-120154/)). Ubuntu has 16.16 since 2026-12-07 |
 | Caddy | its own package source | 2.11.9 was the newest; OSV: none. The version is not fixed by us |
+| PostgreSQL 17 (laptop with Parrot OS 7) | Parrot | 17.12-0+deb13u1 in a Parrot 7.5 container on 2026-12-26: has the correction named above |
 | Python 3.12, nftables, curl | Ubuntu 24.04 | corrected by Ubuntu's automatic updates |
 
 ## Licences

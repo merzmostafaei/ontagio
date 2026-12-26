@@ -183,7 +183,8 @@ class Cluster:
                     time.sleep(.05)
             if others:
                 return False
-            self.run("pg_ctl", "stop", "-w", "-t", 30, "-m", "fast", "-D", self.data)
+            # on a slow disk, writing everything out after a restore takes more than half a minute
+            self.run("pg_ctl", "stop", "-w", "-t", 100, "-m", "fast", "-D", self.data)
             return True
 
     # --- databases

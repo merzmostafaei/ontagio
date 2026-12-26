@@ -16,6 +16,7 @@ import sys
 import time
 from pathlib import Path
 
+import psycopg
 from aiohttp import web
 
 from . import alerts, auth, authlog, billing, catalog, config, keys as keyfile, mail, models, people, pg, restore, signin, sqlite_import, staff, watch
@@ -181,6 +182,15 @@ def born(pid):
         return None if stat[0] == "Z" else stat[19]         # Z: it has ended, its parent has not noticed yet
     except (OSError, IndexError):
         return None
+
+
+def let_go(cluster):
+    """At the end of a command. The work is done by now: a database that is slow to stop must not turn it into a failure,
+    or ontagio-laptop.sh puts the old keys back beside restored data and says that nothing changed."""
+    try:
+        cluster.stop_if_idle()
+    except (SystemExit, psycopg.Error) as exc:
+        print(f"The database did not stop yet: {exc}", file=sys.stderr)
 
 
 def stop(folder):
@@ -402,7 +412,7 @@ def main():
     finally:
         signal.signal(signal.SIGTERM, signal.SIG_IGN)
         signal.signal(signal.SIGINT, signal.SIG_IGN)
-        cluster.leave() if a.wait_for_console else cluster.stop_if_idle()
+        cluster.leave() if a.wait_for_console else let_go(cluster)
 
 
 if __name__ == "__main__":

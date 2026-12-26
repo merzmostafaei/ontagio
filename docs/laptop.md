@@ -10,7 +10,7 @@
 
 | | با Wazuh | بدون Wazuh |
 |---|---|---|
-| سیستم | اوبونتو ۲۴٫۰۴ یا جدیدتر | همان |
+| سیستم | اوبونتو ۲۴٫۰۴ یا Parrot OS 7، یا جدیدتر | همان |
 | حافظه (RAM) | حداقل ۸ گیگابایت، بهتر ۱۶ | ۲ گیگابایت |
 | جای خالی دیسک | ۴۰ گیگابایت | ۱۵ گیگابایت |
 | پردازنده | ۴ هسته | ۲ هسته |
@@ -26,14 +26,14 @@ Wazuh یعنی: اگر فایل‌های سیستمِ سرورهای شما عو
 ```sh
 sudo apt update && sudo apt install -y git gh
 gh auth login
-gh repo clone merzmostafaei/ontagio -- --recurse-submodules --branch phase-1
+gh repo clone merzmostafaei/ontagio -- --recurse-submodules --branch phase-2.1
 cd ontagio
 sudo ./deploy/laptop/install.sh
 ```
 
 <div dir="rtl">
 
-`phase-1` نام نسخهٔ آزمایش‌شده است. لپ‌تاپ روی همین نسخه می‌ماند تا خودتان بخش ۶ را اجرا کنید؛ هیچ چیزی خودش به نسخهٔ بعدی نمی‌رود. (پیام Git دربارهٔ «detached HEAD» عادی است.)
+`phase-2.1` نام نسخهٔ آزمایش‌شده است (اولین نسخه‌ای که روی Parrot هم نصب می‌شود). لپ‌تاپ روی همین نسخه می‌ماند تا خودتان بخش ۶ را اجرا کنید؛ هیچ چیزی خودش به نسخهٔ بعدی نمی‌رود. (پیام Git دربارهٔ «detached HEAD» عادی است.)
 
 برای نصب بدون Wazuh، آخر خط آخر بنویسید `--without-wazuh`.
 
@@ -87,14 +87,14 @@ sudo ./deploy/laptop/install.sh
 ```sh
 cd ~/ontagio
 git fetch --tags
-git checkout phase-2
+git checkout phase-2.1
 git submodule update --init
 sudo ./deploy/laptop/update.sh
 ```
 
 <div dir="rtl">
 
-به‌جای `phase-2` نام نسخه‌ای را بنویسید که می‌خواهید (`git tag` همه را نشان می‌دهد). اگر آن نام هنوز وجود ندارد، نسخهٔ تازه‌ای آماده نیست.
+به‌جای `phase-2.1` نام نسخه‌ای را بنویسید که می‌خواهید (`git tag` همه را نشان می‌دهد). اگر آن نام هنوز وجود ندارد، نسخهٔ تازه‌ای آماده نیست.
 
 اول خودش پشتیبان می‌گیرد. اگر نسخهٔ تازه کار نکند، نسخهٔ قبلی خودش برمی‌گردد. بعد روی هر سرور: `sudo ontagio-agent update`
 
