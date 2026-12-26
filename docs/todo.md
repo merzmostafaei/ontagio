@@ -39,7 +39,10 @@ Most important first. "Untested" means: written, but never run in the real thing
 22. **Real commands on servers are not built.** The console and the response actions are a simulation, shown only in demo mode. Real commands need a new way for the
     agent to take orders, which is a large change of its safety: separate later work. Outside demo mode the server still accepts the simulated requests; only the page
     hides them.
-23. **Left out of the design, no real source:** threats blocked, AI detection percentages, processes, CPU peaks and files touched in the findings.
+23. **Left out of the design, no real source:** security score beyond the one by rules, threats blocked, AI detection percentages, processes, drives, CPU peaks and files touched in the findings.
 24. **Left out of the design:** "Bloquear" (a lock screen without the password would protect nothing).
 25. **Untested:** touch dragging on a real phone or tablet, Firefox, Safari, two real monitors.
-26. The classic dashboard and its library (gridstack) stay until stage 5 is accepted.
+26. The classic dashboard and its library (gridstack) stay until stage 6 is accepted.
+27. **Later:** scheduled panel reports by e-mail.
+28. The e-mail alerts have their own language setting (Guide, alerts); a switch of the interface language does not change it.
+29. A few errors of the server that no page knows show their code after "It could not be done".

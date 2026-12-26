@@ -17,6 +17,6 @@ Each file exports one function: `export default kit => ({...})`. app.js calls it
 `closeDialog`, `render`, `refresh`, `go(key)`, `F(id, label, type, more)`, `PW()` and `CODE()` (fields `acPw`, `acCode`), `w(table, key)`, `pill`, `who`,
 `date`, `ago`, `stat`, `frow`, `empty`, `RULE`, `SEV`, `download`, `lang()`, `$`, `$$`.
 
-The pages show both in the classic dashboard and in the windows of the new interface (web/os/desk.js): find elements by id, never by the container of the classic one.
+The pages show both in the classic dashboard and in the windows of the new interface (web/os/desk.js; in the Equipo window as tabs): find elements by id, never by the container of the classic one.
 
 No inline scripts or `onclick`: the page's security policy blocks them.

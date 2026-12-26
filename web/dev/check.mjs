@@ -376,11 +376,19 @@ const win = id => `#os .win[data-app=${id}]`;
 async function desktop(browser) {
   const {pw, mails} = await demoServer(OS);
   const p = await open(browser, OS, wide, false, 'os'), pic = n => p.screenshot({path: join(shots, `os-${n}.png`)});
+  const tabs = () => p.$$eval('#ostabs .ptab', all => all.map(e => e.textContent.trim()));
+  const inicio = async () => { if (!(await p.isVisible('#osq'))) await p.click('#ostart'); await p.waitForSelector('#osq'); };
+  const app = async id => { await inicio(); await p.click(`#osres .apg [data-v=${id}]`); await p.waitForSelector(`${win(id)} .bd>.sec`); };
   await login(p, 'demo@example.com', pw, mails);
   check('the desktop, not the old dashboard', await p.isVisible('#os') && !(await p.isVisible('#app')) && await p.isVisible('#osdemo'));
-  await pic('desktop');
-  await p.click('#dk-tickets'); await p.waitForSelector(`${win('tickets')} .kan`);
+  await p.waitForSelector('#ic-team');
+  check('one panel, three shortcuts, nothing pinned', (await tabs()).join() === 'Panel' && await p.locator('#os .sc').count() === 3 && await p.locator('#osbar .dk').count() === 0);
+  check('a hint at first', await p.isVisible('#oshint .card')); await pic('desktop');
+  await p.click('[data-os=hint]'); check('which goes away', !(await p.isVisible('#oshint .card')));
+  await inicio(); await pic('start');
+  await p.click('#osres .apg [data-v=tickets]'); await p.waitForSelector(`${win('tickets')} .kan`);
   check('a window has its own address', p.url().endsWith('#tickets'));
+  check('an open app is in the bar', await p.isVisible('#dk-tickets'));
   let b = await boxOf(p, win('tickets'));
   await drag(p, [b.x + 200, b.y + 20], [b.x + 260, b.y + 60]);
   let c = await boxOf(p, win('tickets'));
@@ -399,8 +407,8 @@ async function desktop(browser) {
   await p.dblclick(`${win('tickets')} h2`); c = await boxOf(p, win('tickets'));
   check('a double click gives the size back', c.width < 1200, JSON.stringify(c));
   await p.click(`${win('tickets')} [data-os=min]`); check('minimise', !(await p.isVisible(win('tickets'))));
-  await p.click('#dk-tickets'); check('and back from the dock', await p.isVisible(win('tickets')));
-  await p.click('#dk-incidents'); await p.waitForSelector(`${win('incidents')} [data-case]`);
+  await p.click('#dk-tickets'); check('and back from the bar', await p.isVisible(win('tickets')));
+  await app('incidents'); await p.waitForSelector(`${win('incidents')} [data-case]`);
   check('two windows, the new one in front', await p.locator('#os .win').count() === 2 && p.url().endsWith('#incidents'));
   await pic('two-windows');
   await p.click(`${win('incidents')} [data-case]`); await p.waitForSelector('#caseForm'); await p.click('#dlg [data-act=close]');
@@ -408,21 +416,45 @@ async function desktop(browser) {
   b = await boxOf(p, win('tickets')); await p.focus(`${win('tickets')} header`); await p.keyboard.press('ArrowRight'); await p.keyboard.press('Shift+ArrowDown'); c = await boxOf(p, win('tickets'));
   check('the keyboard moves and resizes', near(c.x, b.x + 24) && c.height >= b.height, JSON.stringify([b, c]));
   await p.click(`${win('tickets')} [data-os=close]`);
-  await p.keyboard.press('Control+k'); await p.fill('#osq', 'ssh');
-  check('search finds alerts', await p.locator('#osres [data-os=ticket]').count() > 0);
-  await p.fill('#osq', 'ajus'); await p.keyboard.press('Enter'); await p.waitForSelector(`${win('settings')} #settings`);
+  // search
+  await p.click('#osfindb'); await p.fill('#osq', 'ssh'); check('search finds alerts', await p.locator('#osres [data-os=ticket]').count() > 0); await pic('search');
+  await p.keyboard.press('Escape'); await p.keyboard.press('Control+k'); await p.fill('#osq', 'ajus'); await p.keyboard.press('Enter'); await p.waitForSelector(`${win('settings')} #settings`);
   await p.fill('#fDpo', 'dpo@example.com'); await p.click(`${win('settings')} #settings button`);
   await until('a form inside a window saves', async () => (await p.textContent('#toast')).includes('Guardado'));
-  for (const id of ['alerts', 'hosts', 'vpn', 'console', 'ai', 'guide']) { await p.click(`#dk-${id}`); await p.waitForSelector(`${win(id)} .bd>.sec`); }
-  check('every app of the dock opens', await p.locator('#os .win').count() === 7);
-  await p.click('#ostart'); await pic('start');
-  for (const id of ['soc', 'plans', 'people', 'devices']) { if (!(await p.isVisible('#osq'))) await p.click('#ostart'); await p.click(`#osres [data-v=${id}]`); await p.waitForSelector(`${win(id)} .bd>.sec`); }
-  check('and every app of Start', await p.locator('#os .win').count() === 11);
-  await p.click('#osbar [data-l=en]'); check('in English', (await p.textContent(`${win('vpn')} h2`)) === 'VPN' && (await p.textContent('#dk-hosts')).includes('Devices')); await p.click('#osbar [data-l=es]');
+  await p.click(`${win('settings')} [data-os=close]`);
+  for (const id of ['team', 'alerts', 'hosts', 'vpn', 'console', 'guide', 'plans', 'people', 'devices']) await app(id);
+  check('every app opens', await p.locator('#os .win').count() === 9);
   check('the console says it is a simulation', (await p.textContent(`${win('console')} h2`)).includes('simulación') && (await p.textContent(`${win('console')} .bd`)).includes('SIMULACIÓN'));
-  await p.click('#ospeek'); check('show the desktop', await p.locator('#os .win:visible').count() === 0);
-  await p.click('#ospeek'); check('and the windows come back', await p.locator('#os .win:visible').count() === 11);
-  await p.reload(); await p.waitForSelector(`${win('devices')} .bd>.sec`); check('the address opens the window again', await p.locator('#os .win').count() === 1);
+  await p.click('#dk-team'); await p.waitForSelector(`${win('team')} #soc`); await p.click(`${win('team')} [data-os=apptab][data-v=ia]`);
+  await p.waitForSelector(`${win('team')} #agModels`); check('Equipo: the posts, and the model and its cost', true); await pic('team');
+  // one language everywhere, kept on the server
+  await inicio(); await p.click('#osfoot [data-os=lang]'); await p.keyboard.press('Escape');
+  check('in English', (await p.textContent(`${win('vpn')} h2`)) === 'VPN' && (await p.textContent(`${win('hosts')} h2`)) === 'Devices' && (await p.textContent('#osfindb')).includes('Search Ontagio') && await p.getAttribute('#ostart', 'aria-label') === 'Start');
+  await until('the server keeps the language', () => p.evaluate(async () => (await (await fetch('/api/state')).json()).desk.lang === 'en'));
+  await inicio(); await p.click('#osfoot [data-os=lang]'); await p.keyboard.press('Escape');
+  await inicio(); await p.click('#osfoot [data-os=peek]'); check('show the desktop', await p.locator('#os .win:visible').count() === 0);
+  await inicio(); await p.click('#osfoot [data-os=peek]'); await p.keyboard.press('Escape'); check('and the windows come back', await p.locator('#os .win:visible').count() === 9);
+  await p.reload(); await p.waitForSelector(`${win('team')} .bd>.sec, ${win('devices')} .bd>.sec`); check('the address opens the window again', await p.locator('#os .win').count() === 1);
+  await p.locator('#os .win [data-os=close]').click();
+  // pins and shortcuts
+  await inicio(); let from = await boxOf(p, '#osres .apg [data-v=vpn]');
+  await drag(p, [from.x + 20, from.y + 20], [700, 870]); await p.waitForSelector('#dk-vpn'); check('dragged to the bar: pinned', await p.locator('#os .win').count() === 0);
+  await inicio(); from = await boxOf(p, '#osres .apg [data-v=guide]'); await drag(p, [from.x + 20, from.y + 20], [1000, 400]); await p.waitForSelector('#ic-guide');
+  b = await boxOf(p, '#ic-guide'); check('dragged to the desktop: a shortcut where it was let go', Math.abs(b.x + 46 - 1000) <= 92 && Math.abs(b.y + 46 - 400) <= 92, JSON.stringify(b));
+  await p.click('#ic-guide', {button: 'right'}); await p.click('.pop [data-os=icrm]'); check('and removed from its menu', await p.locator('#ic-guide').count() === 0);
+  await p.click('#dk-vpn', {button: 'right'}); await p.click('.pop [data-os=unpin]'); check('unpin', await p.locator('#dk-vpn').count() === 0);
+  // panels
+  await p.click('#ostabnew'); await p.waitForSelector('#ostabname'); await p.fill('#ostabname', 'Noche <b>'); await p.keyboard.press('Enter');
+  await until('a new panel with its name, as text', async () => (await tabs()).join() === 'Panel,Noche <b>');
+  check('a new panel is empty', await p.locator('#os .sc').count() === 0);
+  await p.click('#ostabm'); await pic('panel-menu'); await p.click('.pop [data-os=tabren]'); await p.fill('#ostabname', 'x'); await p.keyboard.press('Escape');
+  await until('Esc keeps the old name', async () => (await tabs()).join() === 'Panel,Noche <b>');
+  await p.click('#ostabm'); await p.click('.pop [data-os=tabclose]'); await until('close takes only the tab away', async () => (await tabs()).join() === 'Panel');
+  await p.click('#osfindb'); await p.fill('#osq', 'noche'); await p.click('#osres [data-os=panel]'); await until('the search opens it again', async () => (await tabs()).join() === 'Panel,Noche <b>');
+  await p.click('#ostabm'); await p.click('.pop [data-os=tabdel]'); await until('to the bin', async () => (await tabs()).join() === 'Panel');
+  await p.click('#osundo [data-os=undo]'); await until('and back with undo', async () => (await tabs()).join() === 'Panel,Noche <b>');
+  await p.keyboard.press('Alt+Shift+Digit1'); check('Alt Shift 1 is the first panel', await p.locator('#os .sc').count() === 3);
+  await p.reload(); await p.waitForSelector('#ic-team'); check('the panels are kept on the server', (await tabs()).join() === 'Panel,Noche <b>');
   await p.goto(`http://localhost:${OS}/#pantalla-tickets`); await p.waitForSelector(`${win('tickets')} .kan`); c = await boxOf(p, win('tickets'));
   check('the address of one app alone', near(c.width, 1440) && near(c.height, 828) && await p.locator('#ostart').count() === 0 && !(await p.isVisible(`${win('tickets')} header`))); await pic('alone');
   await p.goto(`http://localhost:${OS}/#tickets`); await p.waitForSelector(`${win('tickets')} .kan`);
@@ -438,30 +470,32 @@ async function desktop(browser) {
     check(`${width}: and resizes`, near(b.width, c.width - 40) && near(b.height, c.height - 40), JSON.stringify([c, b]));
   }
   await p.setViewportSize(wide);
-  await p.click('#osacc'); await p.click('#ospop [data-os=classic]'); await p.waitForSelector('#app:not([hidden])');
+  await p.click('#osacc'); await p.click('.pop [data-os=classic]'); await p.waitForSelector('#app:not([hidden])');
   check('the classic interface is still there', await p.isVisible('.grid-stack') && !(await p.isVisible('#os')));
   await p.click('[data-sec=ajustes]'); await p.click('[data-ui=os]'); await p.waitForSelector('#os:not([hidden])');
-  await p.click('#osacc'); await p.click('#ospop [data-os=logout]'); await p.waitForSelector('#loginForm');
+  await p.click('#osacc'); await p.click('.pop [data-os=logout]'); await p.waitForSelector('#loginForm');
   check('signing out closes everything', await p.locator('#os .win').count() === 0 && !(await p.isVisible('#os')));
   await p.context().close();
   // The page as an analyst gets it, and as it is in real use (not the demo): the same server, one changed answer.
   const as = async change => {
     const q = await open(browser, OS, wide, false, 'os'); await login(q, 'demo@example.com', pw, mails);
     await q.route('**/api/state', async route => { const got = await route.fetch(), body = await got.json(); change(body); await route.fulfill({response: got, json: body}); });
-    await q.goto(`http://localhost:${OS}/#settings`); await q.reload(); await q.waitForSelector('#dk-tickets'); return q;
+    await q.goto(`http://localhost:${OS}/#settings`); await q.reload(); await q.waitForSelector('#ostabs .ptab'); return q;
   };
   let q = await as(s => { s.user.role = 'analyst'; });
-  check('an analyst: no settings or AI keys in the bar, nor by address', await q.locator('#osset, #dk-ai, #os .win').count() === 0);
+  check('an analyst: no settings in the bar, nor by address', await q.locator('#osset, #os .win').count() === 0);
   await q.click('#ostart'); const offered = await q.$$eval('#osres [data-v]', all => all.map(e => e.dataset.v));
-  check('nor in the search', offered.includes('account') && !offered.some(x => ['settings', 'ai', 'plans', 'people'].includes(x)), offered.join());
+  check('nor in Inicio', offered.includes('account') && !offered.some(x => ['settings', 'plans', 'people'].includes(x)), offered.join());
+  await q.fill('#osq', 'ajus'); check('nor in the search', await q.locator('#osres [data-v=settings]').count() === 0); await q.fill('#osq', '');
   await q.click('#osres [data-v=account]'); await q.waitForSelector(`${win('account')} [data-acct=password]`); check('but the own password', true);
-  await q.click('#dk-guide'); await q.waitForSelector(`${win('guide')} .bd>.sec`); check('the guide shows no MCP keys', await q.locator('#mcpKeys, #mcp').count() === 0);
+  await q.click('#ostart'); await q.click('#osres [data-v=team]'); await q.waitForSelector(`${win('team')} #soc`); check('the team, without model or keys', await q.locator(`${win('team')} [data-v=ia], #agModels`).count() === 0);
+  await q.click('#ostart'); await q.click('#osres [data-v=guide]'); await q.waitForSelector(`${win('guide')} .bd>.sec`); check('the guide shows no MCP keys', await q.locator('#mcpKeys, #mcp').count() === 0);
   await q.goto(`http://localhost:${OS}/#pantalla-settings`); await q.waitForTimeout(300); check('nor alone on a screen', await q.locator('#settings').count() === 0);
   await q.context().close();
   q = await as(s => { s.demo = false; });
-  check('in real use there is no console', await q.locator('#dk-console').count() === 0);
+  await q.click('#ostart'); check('in real use there is no console', await q.locator('#osres [data-v=console]').count() === 0); await q.keyboard.press('Escape');
   await q.goto(`http://localhost:${OS}/#console`); await q.waitForTimeout(300); check('nor by its address', await q.locator('#os .win[data-app=console]').count() === 0);
-  await q.click('#dk-tickets'); await q.click(`${win('tickets')} .kc >> nth=0`); check('and no simulated response on a ticket', await q.locator('#dlg [data-rsnew], #dlg [data-rsopen]').count() === 0 && await q.locator('#dlg [data-tact]').count() > 0);
+  await q.click('#ostart'); await q.click('#osres [data-v=tickets]'); await q.click(`${win('tickets')} .kc >> nth=0`); check('and no simulated response on a ticket', await q.locator('#dlg [data-rsnew], #dlg [data-rsopen]').count() === 0 && await q.locator('#dlg [data-tact]').count() > 0);
   await q.context().close();
 }
 const guard = async f => { const b = await chrome(![cases, soc, agents, desktop].includes(f)); browsers.push(b); try { await f(b); } catch (e) { check(f.name, false, e.stack); } await b.close(); };

@@ -56,11 +56,11 @@ body:has(#os:not([hidden])) #toast{bottom:90px}
 #osbar #ostart{display:flex;align-items:center;gap:10px;padding:6px 14px 6px 6px;border-radius:14px;font-weight:600;height:52px;flex:none}
 #osbar #ostart:hover,#osbar #ostart[aria-expanded=true]{background:var(--panel2)}
 #os .logo{width:40px;height:40px;padding:0;border-radius:12px;background:linear-gradient(135deg,var(--teal),var(--cyan));color:#04141a;display:grid;place-items:center;font-weight:700;font-size:18px;flex:none}
-#os .tabs{display:flex;align-items:center;gap:2px;margin-left:6px;padding-left:10px;border-left:1px solid var(--line2);max-width:32vw;overflow-x:auto;scrollbar-width:none}
-#os .tab{display:flex;flex:none;border-radius:10px;color:var(--mut);font-weight:500}
-#osbar .tab>button{height:40px}#osbar .tab>button:first-child{padding:0 12px;max-width:170px}
-#os .tab>button>span{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-#os .tab:hover{background:var(--panel2);color:var(--ink)}#os .tab.on{background:#14322f;color:var(--teal)}#osbar .tab.on>button:first-child{padding-right:4px}
+#os .ptabs{display:flex;align-items:center;gap:2px;margin-left:6px;padding-left:10px;border-left:1px solid var(--line2);max-width:32vw;overflow-x:auto;scrollbar-width:none}
+#os .ptab{display:flex;flex:none;border-radius:10px;color:var(--mut);font-weight:500}
+#osbar .ptab>button{height:40px}#osbar .ptab>button:first-child{padding:0 12px;max-width:170px}
+#os .ptab>button>span{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#os .ptab:hover{background:var(--panel2);color:var(--ink)}#os .ptab.on{background:#14322f;color:var(--teal)}#osbar .ptab.on>button:first-child{padding-right:4px}
 #osbar .tbm{width:28px;display:grid;place-items:center}#os .tbm .i{width:14px;height:14px}
 #os .tabname{width:130px;height:38px;flex:none;padding:0 10px;font:14px 'Space Grotesk',system-ui,sans-serif;color:var(--ink);background:#071015;border:1px solid var(--teal);border-radius:10px;outline:0}
 #osbar .dk{position:relative;width:52px;height:52px;flex:none;border-radius:13px;display:grid;place-items:center}
@@ -105,7 +105,7 @@ body:has(#os:not([hidden])) #toast{bottom:90px}
 #osundo{position:absolute;left:50%;bottom:calc(var(--bar) + 14px);transform:translateX(-50%);z-index:80;display:none;gap:14px;align-items:center;padding:10px 16px;border-radius:12px;background:#e9f1f4;color:#0b1218;box-shadow:0 20px 50px #000a;white-space:nowrap;max-width:calc(100% - 24px)}
 #osundo.on{display:flex}#osundo span{overflow:hidden;text-overflow:ellipsis}#osundo button{border:0;background:none;color:#05705c;font-weight:700}
 /* narrow window */
-@media(max-width:860px){#osbar{gap:4px;padding:0 8px}#osbar>div{gap:2px}#osbar .dk{width:46px}#osbar .dk .tile{width:34px;height:34px}#os #ostart .lg{display:none}#osbar #ostart{padding-right:6px}#os .tabs{margin-left:2px;padding-left:6px;max-width:none;overflow:visible}#osbar .tab>button:first-child{max-width:92px;padding-left:9px}#os .tabname{width:110px}}
+@media(max-width:860px){#osbar{gap:4px;padding:0 8px}#osbar>div{gap:2px}#osbar .dk{width:46px}#osbar .dk .tile{width:34px;height:34px}#os #ostart .lg{display:none}#osbar #ostart{padding-right:6px}#os .ptabs{margin-left:2px;padding-left:6px;max-width:none;overflow:visible}#osbar .ptab>button:first-child{max-width:92px;padding-left:9px}#os .tabname{width:110px}}
 @media(max-width:600px){
   #osbar{grid-template-columns:auto minmax(0,1fr) auto}
   #osbar .c{justify-content:flex-start}#osbar .demo,#osbar .st,#osfind kbd{display:none}

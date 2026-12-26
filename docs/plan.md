@@ -96,3 +96,7 @@ browser checks one at a time (shared lock); no test is skipped or weakened. Migr
 ## Security score
 
 100, minus for each open ticket: low 1, medium 5, high 15, critical 30; minus 10 for each silent agent. Never below 0. No agents: no score.
+
+### SOC OS, the new interface (from 2026-12-26)
+
+Branch `soc-os`; stages, sources and state in [soc-os-plan.md](soc-os-plan.md). Stage 1 (desktop shell, panels kept on the server) is done on the branch; main is unchanged.

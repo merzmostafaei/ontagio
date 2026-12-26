@@ -1,67 +1,72 @@
 # SOC OS: the new interface
 
-Design: `design/soc-os/` (DESIGN.md, prototype, screens). Order: the owner's `PROMPT.md` of 2026-12-26 and the answers after it. Branch: `soc-os`, from `phase-2.1`.
-
-## Decisions of the owner
-
-- The console is a simulation. It and every other simulated response action are shown only in demo mode. Real commands: later, separate work (todo.md).
-- Widgets: only those with real data, and they fill the first desktop. Partly there: server work in the stage of the widget. No source: left out and listed.
-- Every app has its own address from stage 1; opening it alone on another screen with live sync is stage 4.
-- Never invent a number. Push after each stage. Stop after stage 2.
+Design: `design/soc-os/` (version 5: DESIGN.md, PROMPT.md, prototype, screens). It replaces every earlier message about this design.
+One addition of the owner, not in the zip: export of a whole panel (below). Branch: `soc-os`, from `phase-2.1`.
 
 ## How it is built
 
-No framework, no build step. `web/os/desk.js` (desktop, bar, Start, windows), `web/os/widgets.js` (floating widgets and their contents), `web/os/os.css`.
-The pages of the old dashboard are the contents of the windows, unchanged: `app.js` renders them for both. The old dashboard stays: Ajustes, "Interfaz clásica"
-(kept per browser; no new setting on the server, so going back to an earlier release stays possible).
+No framework, no build step. `web/os/base.js` (icons, the list of apps), `web/os/panels.js` (panels and their tabs), `web/os/desk.js`
+(bar, Inicio, search, shortcuts, windows), `web/os/os.css`; on the server `desk.py` (panels, bin, pins, language; migration 0021, parkable).
+The pages of the old dashboard are the contents of the windows: `app.js` renders them for both. The old dashboard stays until stage 6 is
+accepted (account menu, "Interfaz clásica").
 
-Addresses: `/#tickets` opens the desktop with that window; `/#pantalla-tickets` shows that app alone. Both need the session and pass the same role check.
+Addresses: `/#tickets` opens the desktop with that window; `/#pantalla-tickets` shows that app alone. Both need the session and the same role check.
+
+Texts: every text is written as `L('español', 'english')`; `server/tests/test_words.py` fails when one of the two is missing. The language is
+kept per person on the server (`users.lang`, also used by the e-mails). The server answers with codes, the page turns them into words.
 
 ## Apps
 
-| App | Address | Feeds it | Missing | Stage |
+| App | Address | Fed by | Missing | Stage |
 |---|---|---|---|---|
-| Dashboard | dashboard | the widgets | several dashboards, saved per user | 4 |
+| Equipo | team | the SOC page (who does L1 to L3) and the agents page (model and cost) | the rows with cards and dragging (stage 2); several agents and posts (stage 4) | 1, 2 |
 | Alertas | alerts | open tickets of `/api/state` | — | 1 |
-| Tickets | tickets | the tickets page | — | 1 |
-| Incidentes | incidents | the incidents page | — | 1 |
-| Equipos | hosts | the services page | — | 1 |
-| VPN | vpn | the VPN page | — | 1 |
-| Consola (demo only) | console | the response simulation | real commands (later) | 1 |
-| IA | ai | the agents page | — | 1 |
-| Guía | guide | the guide page | — | 1 |
-| SOC | soc | the SOC page | — | 1 |
-| Ajustes, Plan, Personas, Mis dispositivos | settings, plans, people, devices | their pages | — | 1 |
-| Mi cuenta | account | password and second step, for who has no Ajustes | — | 1 |
+| Tickets, Incidentes, Equipos, VPN, Guía | tickets, incidents, hosts, vpn, guide | their pages | — | 1 |
+| Mis cosas | mine | the panels of the person and the bin | section Agentes (stage 4), sharing (stage 5) | 2 |
+| Consola (demo only) | console | the response simulation | real commands: separate later work | 1 |
+| Ajustes, Plan, Personas, Mis dispositivos, Mi cuenta | settings, plans, people, devices, account | their pages | — | 1 |
+| Asistente | — | — | left out until stage 7 | 7 |
 
-An analyst sees no Ajustes, Plan, Personas or IA (keys), no MCP keys and no activity log, not in the menu, in the search or by address.
+An analyst sees no Ajustes, Plan or Personas, no model or keys in Equipo, no MCP keys and no activity log: not in Inicio, in the search or by address.
 
 ## Widgets
 
-| Widget | Source | Stage |
+| Widget | Fed by | Stage |
 |---|---|---|
+| Equipo de agentes | `state.soc`, `state.catalog` | 2 |
+| Trabajo de los agentes | answers of the agents (`state.catalog.runs`); without them the open alerts by severity | 2 |
 | Alertas graves, Tickets, Plazo AEPD, Amenazas / AEPD | tickets and cases | 2 |
-| Mesa SOC, Listas para cerrar | `state.soc` | 2 |
-| Gasto de IA | `state.runner` / `state.catalog` (real runs only) | 2 |
+| Mesa SOC, Listas para cerrar, IA | `state.soc`, `state.catalog` | 2 |
 | Túneles VPN | `state.services` | 2 |
-| Análisis de datos (events per hour), Flujo de logs (recognised fields, never raw lines) | `state.hours`, `state.events` | 2 |
-| Métricas | suspicious events, services, open cases, Ontagio's score by rules | 2 |
-| Árbol de activos | what the agents report: services, ports, disks | 2 |
-| Informe · hallazgos | facts of the most urgent ticket | 2 |
-| Nota | new, kept with the layout of the user | 2 |
+| Métricas, Detección (reglas) | suspicious events, services, open cases, score by rules | 2 |
+| Análisis de datos, Flujo de logs | `state.hours`, `state.events` (recognised fields, never raw lines) | 2 |
+| Árbol de activos, Informe · hallazgos | what the agents report; facts of the most urgent ticket | 2 |
+| Nota | new, kept with the panel | 2 |
 | Red interna | services and event flows of each server | 3 |
 
-## Left out, because there is no real source
+Left out, no real source: "amenazas bloqueadas", AI detection percentages ("Detección IA" is replaced by the rule counts of today), processes, drives,
+CPU peaks and files touched in the findings. Listed in todo.md.
 
-"Amenazas bloqueadas" (Ontagio blocks nothing), "Detección IA" with confidence percentages (there is no detector that gives one), processes, CPU peaks and files
-touched in the findings (the agent does not collect them). Listed in todo.md.
+## Export of a whole panel (addition of the owner, after stage 3)
+
+- "Exportar" in the menu next to a panel's name and in Mis cosas, three choices: **PDF report**, **PNG picture**, **data**: a zip with one CSV per
+  widget and a small file that explains columns, time range and filters.
+- The person picks the time range. Rows cut by a limit are said so. No invented numbers.
+- The data comes from the server with the same role and company checks as the screen, never with keys or passwords. The server makes the CSV and the
+  masking; the PDF and the PNG are drawn from that same answer, so all three agree.
+- "Hide personal data": IP addresses, user names and e-mails are masked in all three formats.
+- CSV cells that begin like a formula (`=`, `+`, `-`, `@`, tab, return) are neutralised. Every export goes into the audit log. Size and rate limited.
+- Tests: roles, separation between companies, masking, large panels, both languages.
+- Scheduled reports by e-mail: only a note in todo.md.
 
 ## Stages
 
 | Stage | Content | State |
 |---|---|---|
-| 1 | Desktop, bottom bar, Start with search, windows, addresses | done |
-| 2 | Floating widgets, saved per user, old layouts converted. **Stop for the owner.** | |
-| 3 | Red interna widget, landing page with the globe | |
-| 4 | Dashboard app, everything on other screens, synced by the server | |
-| 5 | Remove dead code, guides, speed with many alerts, accessibility | |
+| 1 | Desktop, bar, Inicio, search, shortcuts, pins, panel tabs, app windows, account menu, addresses | done |
+| 2 | Floating widgets, Equipo, the two agent widgets, Mis cosas (Paneles, Papelera). **Stop for the owner.** | next |
+| 3 | Server search, Red interna, landing page with the globe. Then the panel export. | |
+| 4 | Agent team on the server. **First a plan, and the owner's yes.** | |
+| 5 | Everything on other screens, sharing a panel | |
+| 6 | Remove dead code, guides, speed, accessibility | |
+| 7 | Floating assistant. **First a plan, and the owner's yes.** | |

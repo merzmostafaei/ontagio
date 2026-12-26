@@ -97,11 +97,11 @@ export function createPanels(kit, redraw) {
 
   function tabs() {
     const now = current();
-    return `<div class="tabs" id="ostabs" role="group" aria-label="${L('Paneles', 'Panels')}">${shown().map(p => {
+    return `<div class="ptabs" id="ostabs" role="group" aria-label="${L('Paneles', 'Panels')}">${shown().map(p => {
       const on = p === now;
       if (editing?.id === p.id) return `<input id="ostabname" class="tabname" maxlength="24" value="${esc(editing.text)}" aria-label="${L('Nombre del panel', 'Panel name')}">`;
       if (tight() && !on) return '';
-      return `<span class="tab ${on ? 'on' : ''}"><button type="button" id="ostab-${p.id}" data-os="tab" data-v="${p.id}" aria-current="${on}"><span>${esc(name(p))}</span></button>${on ? `<button type="button" class="tbm" id="ostabm" data-os="tabmenu" data-v="${p.id}" aria-haspopup="true" aria-label="${esc(L('Opciones del panel', 'Panel options') + ' ' + name(p))}">${icon('chev')}</button>` : ''}</span>`;
+      return `<span class="ptab ${on ? 'on' : ''}"><button type="button" id="ostab-${p.id}" data-os="tab" data-v="${p.id}" aria-current="${on}"><span>${esc(name(p))}</span></button>${on ? `<button type="button" class="tbm" id="ostabm" data-os="tabmenu" data-v="${p.id}" aria-haspopup="true" aria-label="${esc(L('Opciones del panel', 'Panel options') + ' ' + name(p))}">${icon('chev')}</button>` : ''}</span>`;
     }).join('')}${tight() ? '' : `<button type="button" class="tr" id="ostabnew" data-os="tabnew" aria-label="${L('Nuevo panel', 'New panel')}" title="${L('Nuevo panel', 'New panel')}">${icon('plus')}</button>`}</div>`;
   }
   // The menu of a panel: [action, icon, text]
