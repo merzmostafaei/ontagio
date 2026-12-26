@@ -43,7 +43,7 @@ function toast(m) { const t = $('#toast'); t.textContent = m; t.style.opacity = 
 const ROLE = {staff: ['Soporte L1/L2', 'Support L1/L2'], operator: ['Operador', 'Operator'], admin: ['Admin', 'Admin'], customer: ['decide', 'decides'], viewer: ['solo mira', 'only looks']};
 const STATE = {active: ['activa', 'active', 'badge-ok'], invited: ['invitada', 'invited', 'badge-warn'], gone: ['desactivada', 'deactivated', ''], erased: ['borrada', 'erased', '']};
 const PAY = {mismatch: ['El pago no coincide con lo pedido', 'The payment does not match the order'], unknown_checkout: ['Pago sin pedido conocido', 'Payment for an unknown order'], second_payment: ['Segundo pago: hay que devolverlo a mano', 'Second payment: somebody must give it back by hand']};
-const w = (table, k) => table[k] ? esc(L(table[k][0], table[k][1])) : esc(k);
+const w = (table, k) => Object.hasOwn(table, k) ? esc(L(table[k][0], table[k][1])) : esc(k);
 const pill = (table, k) => `<span class="pill2 ${table[k]?.[2] || ''}">● ${w(table, k)}</span>`;
 const date = t => t ? new Date(t * 1000).toLocaleString(lang === 'en' ? 'en-GB' : 'es-ES', {dateStyle: 'short', timeStyle: 'short'}) : '—';
 function ago(t) {

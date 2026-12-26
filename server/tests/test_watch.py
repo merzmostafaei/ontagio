@@ -96,6 +96,20 @@ async def test_a_campaign_every_day_is_not_sudden(w):
     assert [t[0] for t in tickets(w)] == ["mass_sending"] and tickets(w)[0][4]["amount"] == 1250
 
 
+async def test_one_line_for_each_message(w, monkeypatch):
+    c = await w.person()
+    n, key = await service(w, c, ["sms"])
+    real, asked = rules._sum, []
+
+    async def count(con, org, agent, kind, start, end):
+        asked.append((end - start).days)
+        return await real(con, org, agent, kind, start, end)
+    monkeypatch.setattr(rules, "_sum", count)
+    for _ in range(4):
+        await send(c, key, *(own("message.sent") for _ in range(75)))
+    assert [t[0] for t in tickets(w)] == ["mass_sending"] and asked.count(6) == 1           # exactly 300; the week was added up once
+
+
 # --- ticks
 async def test_a_missing_tick_never_hides_something_serious(w):
     c = await w.person()

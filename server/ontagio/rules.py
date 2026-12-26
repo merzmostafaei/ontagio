@@ -66,7 +66,8 @@ async def _optional(con, org_id, agent_id, e, has):
         n = data.get("count", 1)
         if r["count"] > 1:
             n = await _sum(con, org_id, agent_id, kind, ts - timedelta(seconds=WINDOW), ts)
-            if n < r["count"]:
+            step = max(1, r["count"] // 10)
+            if n < r["count"] or r.get("sudden") and n // step == (n - data.get("count", 1)) // step:      # a busy service: not all seven days again for each message
                 continue
             if r.get("sudden"):         # much more than usual: the average of ten minutes in the seven days before
                 usual = await _sum(con, org_id, agent_id, kind, ts - timedelta(days=7), ts - timedelta(seconds=WINDOW)) * WINDOW / (7 * 86400 - WINDOW)

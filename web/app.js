@@ -47,7 +47,7 @@ function toast(m) { const t = $('#toast'); t.textContent = m; t.style.opacity = 
 
 // --- words
 const STEP = {open: ['abierto', 'opened'], save: ['borrador guardado', 'draft saved'], approve: ['aprobado', 'approved'], notified: ['notificado', 'notified'], dismiss: ['no se notifica', 'not notifiable'], reopen: ['reabierto', 'reopened'], imported: ['importado', 'imported']};
-const w = (table, k) => table[k] ? esc(L(table[k][0], table[k][1])) : esc(k);
+const w = (table, k) => Object.hasOwn(table, k) ? esc(L(table[k][0], table[k][1])) : esc(k);
 const pill = (table, k) => `<span class="pill2 ${table[k]?.[2] || ''}">● ${w(table, k)}</span>`;
 const loc = () => lang === 'en' ? 'en-GB' : 'es-ES';
 const date = t => t ? new Date(t * 1000).toLocaleString(loc(), {dateStyle: 'short', timeStyle: 'short'}) : '—';
@@ -143,7 +143,7 @@ function findings(t) {
     (t.data.src_ip ? frow(L('Dirección de origen', 'Source address'), `<span class="mono warn">${esc(t.data.src_ip)}</span>`) : '') +
     (t.data.service ? frow(L('Servicio', 'Service'), esc(t.data.service)) : '') + (t.data.port ? frow(L('Puerto', 'Port'), `<span class="mono">${t.data.port}</span>`) : '') +
     (t.data.process ? frow(L('Proceso', 'Process'), `<span class="mono">${esc(t.data.process)}</span>`) : '') + (t.data.percent ? frow(L('Uso', 'Use'), t.data.percent + '%') : '') +
-    (t.data.type ? frow(L('Tipo de aviso', 'Type of report'), KIND[t.data.type] ? w(KIND, t.data.type) : `<span class="mono">${esc(t.data.type)}</span>`) : '') + (t.data.reason ? frow(L('Motivo', 'Reason'), `<span class="mono">${esc(t.data.reason)}</span>`) : '') +
+    (t.data.type ? frow(L('Tipo de aviso', 'Type of report'), Object.hasOwn(KIND, t.data.type) ? w(KIND, t.data.type) : `<span class="mono">${esc(t.data.type)}</span>`) : '') + (t.data.reason ? frow(L('Motivo', 'Reason'), `<span class="mono">${esc(t.data.reason)}</span>`) : '') +
     (t.data.amount ? frow(L('Cantidad en 10 minutos', 'Number within 10 minutes'), t.data.amount.toLocaleString()) : '') +
     (t.data.failures ? frow(L('Fallos antes de entrar', 'Failures before sign-in'), t.data.failures) : '') +
     frow(L('Eventos', 'Events'), `<span class="mono">${t.count}</span>`) + frow(L('Primero / último', 'First / last'), `${date(t.first_ts)} / ${date(t.last_ts)}`) +
