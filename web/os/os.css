@@ -210,3 +210,4 @@ body:has(#os:not([hidden])) #toast{bottom:90px}body:has(#osundo.on) #toast{botto
 /* the export dialog */
 #osexport fieldset{border:1px solid var(--bd);border-radius:10px;padding:8px 12px;margin:0 0 12px}#osexport fieldset label{display:block;padding:3px 0}
 #osexport select{width:100%}#osexport>.btn{margin-top:4px}
+#osexport .exwarn{margin:6px 0 10px;padding:8px 10px;border:1px solid #7a5228;border-radius:8px;color:#f7a85a;font-size:13px}#osexport .exwarn[hidden]{display:none}

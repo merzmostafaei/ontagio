@@ -86,6 +86,11 @@ person in 10 minutes. Lists of open alerts, the team, the assets and the tunnels
 and the PNG are drawn reports of the same rows, not photographs of the screen; they show the first 40 and 25 rows of a widget and say so. With personal
 data hidden, a note does not leave at all, and server names stay whole. The log keeps the panel's number, format, range, masking and row count.
 
+With data hidden, the dialog, the PDF, the PNG and `AVISO.txt`/`NOTICE.txt` in the zip say that names in free text may remain. A range longer than
+the events are kept is said in the dialog and in the report. The PDF uses DejaVu Sans from our server, with right-to-left order by bidi-js; Chinese,
+Japanese, Korean and other scripts that the font does not have show as "?". CSV cells cannot run as formulas: checked with LibreOffice 26.2, formulas
+on, separators comma, semicolon and tab. Microsoft Excel has not been tried.
+
 ## Stages
 
 | Stage | Content | State |

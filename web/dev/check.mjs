@@ -5,7 +5,7 @@
 // Whatever happens, everything that it starts is stopped and its folder removed; after LIMIT seconds it gives up.
 import {spawn, spawnSync} from 'node:child_process';
 import {createHmac} from 'node:crypto';
-import {appendFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
+import {appendFileSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {fileURLToPath} from 'node:url';
@@ -506,8 +506,25 @@ async function exportCheck(p, pic) {
     const path = join(shots, `os-export.${format}`); await dl.saveAs(path); return {name: dl.suggestedFilename(), data: readFileSync(path)};
   };
   await openIt(); await pic('export'); await p.click('#dlg [data-act=close]');
+  const words = () => spawnSync('pdftotext', [join(shots, 'os-export.pdf'), '-'], {encoding: 'utf8'}).stdout;
   const a = await get('pdf');
-  check('export: a PDF', a.name.endsWith('.pdf') && a.data.subarray(0, 5).toString() === '%PDF-' && a.data.includes('voz-demo') && a.data.includes('DEMO'));
+  check('export: a PDF', a.name.endsWith('.pdf') && a.data.subarray(0, 5).toString() === '%PDF-' && words().includes('voz-demo') && words().includes('DEMO'), words().slice(0, 200));
+  // letters that are not Latin, and the two notices
+  await p.click('#ostart'); await p.click('#osres [data-wid=note]'); await p.keyboard.press('Escape'); await p.waitForSelector(`${W('note')} textarea`);
+  await p.fill(`${W('note')} textarea`, 'Привет, мир. گزارش امنیتی پنل (نسخه 2) برای voz-demo. خطأ في الدخول 192.0.2.7 中');
+  await until('the note is kept', async () => (await stored(p)).panels[0].w.find(x => x.id === 'note')?.text?.includes('Привет'));
+  await openIt(); check('no notice while nothing is chosen', !(await p.isVisible('#exnotice')) && !(await p.isVisible('#exshort')));
+  await p.check('#exhide'); await p.selectOption('#exrange', '90d');
+  check('both notices before the download', (await p.textContent('#exnotice')).includes('texto libre') && await p.isVisible('#exnotice') && (await p.textContent('#exshort')).includes('solo 30 días') && await p.isVisible('#exshort'));
+  await pic('export-notices'); await p.click('#dlg [data-act=close]');
+  await get('pdf');
+  const t = words().normalize('NFKC');
+  check('export: Cyrillic, Arabic and Persian in the PDF', t.includes('Привет, мир') && /[\u0600-\u06ff]{3}/.test(t), t.slice(-300));
+  copyFileSync(join(shots, 'os-export.pdf'), join(shots, 'os-export-letters.pdf'));
+  await get('png'); copyFileSync(join(shots, 'os-export.png'), join(shots, 'os-export-letters.png'));
+  await get('pdf', true);
+  check('export: the notice inside the PDF', words().includes('texto libre') && !words().includes('Привет'));
+  await p.click(`${W('note')} [data-os=wrm]`);
   const b = await get('png');
   check('export: a PNG', b.name.endsWith('.png') && b.data.subarray(1, 4).toString() === 'PNG' && b.data.length > 20000);
   const c = await get('zip', true);

@@ -79,11 +79,18 @@ class Hider:
 
 
 # --- the CSV
+_FORMULA = "=+-@＝＋－＠"          # also the wide forms, which some spreadsheets read the same
+# Where a program that splits at another sign than the comma (a Spanish Excel: at ";") would begin a new cell inside our text.
+_INSIDE = re.compile(r"([;\t\r\n][\s\"']*)(?=[%s])" % re.escape(_FORMULA))
+
+
 def cell(v):
-    """A text that a spreadsheet would read as a formula gets an apostrophe in front of it."""
-    if isinstance(v, str) and v[:1] and (v[0] in "=+-@\t\r\n" or v.lstrip()[:1] in ("=", "+", "-", "@")):
-        return "'" + v
-    return "" if v is None else v
+    """A text that a spreadsheet would read as a formula gets an apostrophe in front of it, at its start and after every place where
+    a spreadsheet might cut it into two cells."""
+    if not isinstance(v, str):
+        return "" if v is None else v
+    v = _INSIDE.sub(r"\1'", v)
+    return "'" + v if v[:1] and (v[0] in "\t\r\n" or v.lstrip()[:1] in tuple(_FORMULA)) else v
 
 
 def as_csv(columns, lines):
@@ -255,9 +262,12 @@ async def gather(ctx, con, user, widgets, since, lang):
     return r.sections, s
 
 
+NOTICE = ("Aviso: puede que queden nombres en texto libre. Revisa el archivo antes de compartirlo.", "Notice: some names in free text may remain. Review the file before sharing it.")
+
+
 def readme(report, files):
     L = (lambda es, en: es) if report["lang"] == "es" else (lambda es, en: en)
-    out = ([L("DEMO: todos los datos son inventados.", "DEMO: all the data is invented."), ""] if report["demo"] else []) + [
+    out = ([L("DEMO: todos los datos son inventados.", "DEMO: all the data is invented."), ""] if report["demo"] else []) + [t for w in (report["notice"], report["short"]) if w for t in (w, "")] + [
         f"Ontagio · {report['title']} · {report['org']}", L(f"Hecho: {report['made']}", f"Made: {report['made']}"),
         L(f"Periodo: de {report['from']} a {report['to']} (horas en UTC)", f"Time range: {report['from']} to {report['to']} (times in UTC)"),
         L("Datos personales: ocultos. Se tapan direcciones, correos, los nombres de usuario que Ontagio conoce y las carpetas de usuario; las notas no salen. Un nombre escrito en otro texto que Ontagio no conoce puede quedar.",
@@ -278,6 +288,8 @@ def pack(report):
     out = io.BytesIO()
     with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:
         z.writestr("LEEME.txt" if report["lang"] == "es" else "README.txt", readme(report, files))
+        if report["notice"]:
+            z.writestr("AVISO.txt" if report["lang"] == "es" else "NOTICE.txt", (report["notice"] + "\r\n").encode())
         for name, s in files:
             z.writestr(name, as_csv(s["columns"], s["rows"]))
     return out.getvalue()
@@ -291,6 +303,19 @@ def hide(report, hider):
             s["rows"] = [[report["hidden"]] for _ in s["rows"]]
         else:
             s["rows"] = [[hider(v) if isinstance(v, str) else v for v in line] for line in s["rows"]]
+
+
+def short(lang, span, kept):
+    """Said when the chosen range is longer than what is kept."""
+    if RANGES[span] <= kept * 86400:
+        return ""
+    days = RANGES[span] // 86400
+    return (f"Los eventos se guardan solo {kept} días: el periodo de {days} días no tiene eventos más antiguos." if lang == "es"
+            else f"Events are kept for only {kept} days: the range of {days} days has no older events.")
+
+
+async def state(ctx, con, user):
+    return {"kept": ctx.retention_days}
 
 
 def setup(app, ctx):
@@ -314,7 +339,8 @@ def setup(app, ctx):
             sections, s = await gather(ctx, con, user, widgets, since, lang)
             known = [x for u in await rows(con, "SELECT name,email FROM users WHERE org_id=%s", (org,)) for x in (u["name"], u["email"]) if x]
         report = {"lang": lang, "title": p["name"] or "Panel", "org": s["org"]["name"], "made": stamp(time.time()), "from": stamp(since), "to": stamp(time.time()), "range": span,
-                  "hide": hidden, "demo": ctx.demo, "kept": ctx.retention_days, "hidden": "(oculto)" if lang == "es" else "(hidden)", "rows_limit": ROWS, "sections": sections}
+                  "hide": hidden, "demo": ctx.demo, "kept": ctx.retention_days, "hidden": "(oculto)" if lang == "es" else "(hidden)", "rows_limit": ROWS, "sections": sections,
+                  "notice": NOTICE[lang != "es"] if hidden else "", "short": short(lang, span, ctx.retention_days)}
         if hidden:
             hide(report, Hider(lang, known, [a["name"] for a in s["agents"]]))
         count = sum(len(x["rows"]) for x in report["sections"])

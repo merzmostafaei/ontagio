@@ -3,3 +3,5 @@ gridstack 10.3.1 (MIT)
 jspdf 4.2.1 (MIT)
 Space Grotesk, JetBrains Mono (OFL 1.1, from fontsource)
 ../world.json: country outlines from Natural Earth 1:110m 5.1.2 (public domain)
+DejaVu Sans 2.37 (Bitstream Vera licence; DejaVu changes public domain), from the Debian package fonts-dejavu-core: the letters of the PDF export
+bidi-js 1.0.3 (MIT), dist/bidi.min.mjs: right-to-left order in the PDF export

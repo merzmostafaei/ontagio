@@ -60,6 +60,8 @@ Each file was compared by SHA-256 with the package published on npm.
 | three | 0.128.0 | yes, `build/three.min.js` | none | 0.188.0 | MIT |
 | gridstack | 10.3.1 | yes, `dist/gridstack-all.js` and `.min.css` | none | 14.1.1 | MIT |
 | jspdf | 4.2.1 | yes, `dist/jspdf.umd.min.js` | none | 4.2.1 | MIT |
+| bidi-js (added 2026-12-26) | 1.0.3 | `dist/bidi.min.mjs` of the npm package, as `bidi.min.js` | not asked | 1.0.3 | MIT |
+| DejaVu Sans (added 2026-12-26) | 2.37 | from the Debian package `fonts-dejavu-core` | not a program | 2.37 | Bitstream Vera, changes public domain |
 | Space Grotesk (fontsource) | same file in 5.2.9 to 5.3.1 | yes | not a program | 5.3.1 | OFL-1.1 |
 | JetBrains Mono (fontsource) | same file in 5.1.1 to 5.3.1 | yes | not a program | 5.3.1 | OFL-1.1 |
 

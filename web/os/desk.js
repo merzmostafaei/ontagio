@@ -28,7 +28,7 @@ export function createDesk(kit) {
   const bodies = kit.bodies;
   const widgets = createWidgets({L, esc, $, panels, bodies, lang: kit.lang, eat, undo: (m, f) => offerUndo(m, f), canOpen: id => shown(app(id))});
   const mine = createMine({L, esc, panels, bodies});
-  const exporter = createExport({L, api: kit.api, dialog: kit.dialog, dlg: kit.dlg, toast: kit.toast, fail: kit.fail, lang: kit.lang});
+  const exporter = createExport({L, api: kit.api, dialog: kit.dialog, dlg: kit.dlg, toast: kit.toast, fail: kit.fail, lang: kit.lang, kept: () => state().export.kept});
 
   function offerUndo(message, fn) {
     clearTimeout(undoTimer); undoFn = fn;

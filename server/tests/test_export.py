@@ -9,7 +9,7 @@ import zipfile
 from pathlib import Path
 
 import pytest
-from test_server import H, PW, env, ev, new_agent, send          # noqa: F401
+from test_server import H, PW, env, ev, new_agent, send, state          # noqa: F401
 
 from ontagio import desk, export
 from ontagio.__main__ import add_user
@@ -130,10 +130,31 @@ def test_a_server_name_stays_whole():
     assert export.Hider("en", ["marta"], ["Marta"])("Marta") == "USER-1"          # a server called exactly like a person is hidden
 
 
-@pytest.mark.parametrize("value", ["=1+1", "+34 600", "-2", "@SUM(A1)", "\t=x", "\r=x", "  =x", "\n=x"])
+@pytest.mark.parametrize("value", ["=1+1", "+34 600", "-2", "@SUM(A1)", "\t=x", "\r=x", "  =x", "\n=x", "＝1+1"])
 def test_no_formula_reaches_a_spreadsheet(value):
     assert export.as_csv(["a"], [[value]]).decode("utf-8-sig").split("\r\n", 1)[1].startswith('"\'')
     assert export.cell(-2) == -2 and export.cell("normal") == "normal"
+
+
+@pytest.mark.parametrize("before,after", [("a;=1", "a;'=1"), ('a; "+2', "a; \"'+2"), ("a\t@x", "a\t'@x"), ("a\n-1", "a\n'-1"), ("a, =1 b-c x=y", "a, =1 b-c x=y"), (";=1;=2", ";'=1;'=2")])
+def test_no_formula_after_a_cut(before, after):
+    assert export.cell(before) == after
+
+
+async def test_the_notices(world):
+    con, client, a, b = world
+    n = await panel(a, ["tk"])
+    for lang, name, said in (("es", "AVISO.txt", "puede que queden nombres en texto libre"), ("en", "NOTICE.txt", "some names in free text may remain")):
+        report = (await take(a, n, hide=True, lang=lang))[1]["report"]
+        z = await files(a, n, hide=True, lang=lang)
+        assert said in report["notice"] and said in z[name] and said in z["LEEME.txt" if lang == "es" else "README.txt"]
+    z = await files(a, n)
+    assert (await take(a, n))[1]["report"]["notice"] == "" and "AVISO.txt" not in z and "texto libre" not in z["LEEME.txt"]
+    for span, said in (("30d", False), ("90d", True)):
+        report = (await take(a, n, range=span))[1]["report"]
+        readme = (await files(a, n, range=span))["LEEME.txt"]
+        assert ("solo 30 días" in report["short"]) is said and ("solo 30 días" in readme) is said
+    assert (await state(a))["export"] == {"kept": 30}
 
 
 async def test_only_the_own_panel_and_company(world, db):
