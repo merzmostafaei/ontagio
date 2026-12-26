@@ -54,6 +54,8 @@ export default kit => {
   const steps = t => { const list = s().handovers[t.number] || []; return list.length ? `<details id="socSteps"><summary>${L('Por quién ha pasado', 'Who had it')} (${list.length})</summary>${list.map(h =>
     `<div class="frow"><span>${kit.date(h.ts)} · ${kit.who(h.by)} · ${h.from_level === h.to_level ? h.to_level : `${h.from_level} → ${h.to_level}`}${h.to ? ' · ' + kit.who(h.to) : ''}</span><span>${reason(h.reason)}</span></div>`).join('')}</details>` : ''; };
 
+  // The cards under the rows of the team, in the new interface.
+  kit.socCards = () => suggested() + (s().works ? mine() : '');
   const done = () => L('Hecho', 'Done');
   return {
     sections: {soc: ['◈', 'SOC', 'SOC', 'Quién trabaja en las alertas', 'Who works on the alerts']},

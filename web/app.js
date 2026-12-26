@@ -9,6 +9,8 @@ import response from './parts/response.js';
 import plans from './parts/plans.js';
 import serviceGuide from './parts/services.js';
 import {createDesk} from './os/desk.js';
+import {createTeam} from './os/team.js';
+import {createBodies} from './os/wbody.js';
 
 const $ = (s, r = document) => r.querySelector(s), $$ = (s, r = document) => [...r.querySelectorAll(s)];
 // Names of hosts, services and people come from outside: everything goes through esc() before it becomes HTML.
@@ -131,7 +133,7 @@ const WIDGETS = {
   map: {title: ['Red / mapa', 'Network / map'], at: [0, 0, 8, 6]},
   stats: {title: ['Métricas', 'Metrics'], at: [8, 0, 4, 3], html: () => {
     const c = openCases().length, n = S.agents.reduce((a, x) => a + services(x).length + 1, 0);
-    return `<div class="grid g2 tight">${stat('Security Score', S.score === null ? '—' : S.score, S.score === null ? L('sin servicios', 'no services') : L('de 100', 'of 100'), S.score === null ? '' : S.score < 60 ? 'warn' : 'ok')}
+    return `<div class="grid g2 tight">${stat(L('Puntuación por reglas', 'Score by rules'), S.score === null ? '—' : S.score, S.score === null ? L('sin servicios', 'no services') : L('de 100', 'of 100'), S.score === null ? '' : S.score < 60 ? 'warn' : 'ok')}
       ${stat(L('Eventos sospechosos', 'Suspicious events'), S.suspicious.toLocaleString(loc()), L('últimas 24 h', 'last 24 h'))}
       ${stat(L('Nodos', 'Nodes'), n, `${new Set(S.agents.map(a => a.platform)).size} ${L('plataformas', 'platforms')}`)}
       ${stat(L('Incidentes', 'Incidents'), c, c ? L('brecha — AEPD', 'breach — AEPD') : L('sin brechas abiertas', 'no open breaches'), c ? 'warn' : '')}</div>`; }},
@@ -340,7 +342,13 @@ function followLang() {
   lang = S.desk.lang; localStorage.setItem('ontagio-lang', lang); document.documentElement.lang = lang;
   if (classic) shell();
 }
-if (!classic) desk = createDesk({L, esc, $, $$, state, lang: () => lang, setLang, allowed, page: pageHtml, opened, ticket: n => ticketDialog(n), rule: r => Object.hasOwn(RULE, r) ? L(RULE[r][0], RULE[r][1]) : r,
+// The new interface: Equipo and the contents of the widgets. The rows of the team replace the table of the SOC page there.
+const team = createTeam({L, esc, $, state, api, toast: m => toast(m), fail: e => fail(e), agents: {of: l => kit.agents.of(l)}, socCards: () => kit.socCards(), refresh: () => refresh(true),
+  undo: (m, f) => desk.undo(m, f), dragging: v => desk.hold(v)});
+const bodies = createBodies({L, esc, state, lang: () => lang, w, RULE, SEV, ago, clockEl, urgent, empty, frow, team, allowed, agents: {of: l => kit.agents.of(l)},
+  classic: k => WIDGETS[k === 'detect' ? 'ai' : k].html()});
+const deskPage = k => k === 'soc' ? `<section class="sec on">${PARTS.map(p => p.top?.(k) || '').join('')}${team.page()}</section>` : pageHtml(k);
+if (!classic) desk = createDesk({bodies, L, esc, $, $$, state, lang: () => lang, setLang, allowed, page: deskPage, opened, ticket: n => ticketDialog(n), rule: r => Object.hasOwn(RULE, r) ? L(RULE[r][0], RULE[r][1]) : r,
   classic: setClassic, logout, api, toast: m => toast(m), fail: e => fail(e), refresh: () => refresh(), who: a => who(a), date: t => date(t), keep: d => { deskSeq++; S.desk = d; }});
 
 // --- dialogs
@@ -425,7 +433,7 @@ document.addEventListener('click', e => {
   else if (q('#logout')) logout();
   else if (b = q('[data-view]')) { mapView = b.dataset.view; renderPanel(); }
   else if (b = q('[data-zoom]')) scene?.zoom(+b.dataset.zoom);
-  else if (b = q('[data-node]')) { const id = b.dataset.node; openNodes.has(id) ? openNodes.delete(id) : openNodes.add(id); renderPanel(); $(`[data-node="${id}"]`)?.focus(); }
+  else if (b = q('[data-node]')) { const id = b.dataset.node; openNodes.has(id) ? openNodes.delete(id) : openNodes.add(id); if (classic) renderPanel(); else render(false); $(`[data-node="${id}"]`)?.focus(); }
   else if (b = q('[data-ex]')) { const i = b.closest('.grid-stack-item'); download(`ontagio-${i.dataset.w}.csv`, csv(rowsOf($('.wbody', i))), 'text/csv'); }
   else if (b = q('[data-mx]')) { b.closest('.widget').classList.toggle('max'); }
   else if (b = q('[data-rm]')) { const i = b.closest('.grid-stack-item'); hidden.push(i.dataset.w); removeWidget(i); save(); renderPanel(true); }

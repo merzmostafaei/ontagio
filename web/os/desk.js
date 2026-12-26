@@ -3,6 +3,8 @@
 // /#pantalla-tickets shows that app alone (for another screen).
 import {APPS, app, icon, tile, clamp, small, norm, follow} from './base.js';
 import {createPanels} from './panels.js';
+import {createWidgets} from './widgets.js';
+import {createMine} from './mine.js';
 
 const MIN_W = 320, MIN_H = 200, CELL = 92, RZ = ['n', 'e', 's', 'w', 'ne', 'nw', 'se', 'sw'].map(d => `<div class="rz" data-r="${d}"></div>`).join('');
 
@@ -10,7 +12,7 @@ export function createDesk(kit) {
   const {L, esc, $, $$, state} = kit;
   const root = $('#os'), desktop = $('#osdesk'), wins = $('#oswins'), bar = $('#osbar'), pop = $('#ospop'), snap = $('#ossnap'), area_ = $('#osarea'), icons = $('#osics'), find = $('#osfind'), hint = $('#oshint'), back = $('#osundo');
   let open = [], menu = null, query = '', z = 1, alone = null, routed = false, offline = false, peeked = [], dragging = false, undoFn = null, undoTimer = 0;
-  const shown = a => a.tabs ? a.tabs.some(t => kit.allowed(t.page)) : kit.allowed(a.page);
+  const shown = a => a.local || (a.tabs ? a.tabs.some(t => kit.allowed(t.page)) : kit.allowed(a.page));
   const name = a => L(...a.name);
   const top = () => open.filter(w => !w.min).sort((a, b) => b.z - a.z)[0];
   const win = id => open.find(w => w.id === id);
@@ -19,6 +21,12 @@ export function createDesk(kit) {
   const panels = createPanels(Object.assign({}, kit, {undo: (m, f) => offerUndo(m, f)}), () => { if (!root.hidden && state()) draw(); });
   const panel = () => panels.current();
   const pins = () => (panels.data()?.pins || []).filter(k => app(k) && shown(app(k)));
+
+  let swallow = false;
+  const eat = () => { swallow = true; setTimeout(() => { swallow = false; }, 0); };          // the click that ends a drag
+  const bodies = kit.bodies;
+  const widgets = createWidgets({L, esc, $, panels, bodies, lang: kit.lang, eat, undo: (m, f) => offerUndo(m, f), canOpen: id => shown(app(id))});
+  const mine = createMine({L, esc, panels, bodies});
 
   function offerUndo(message, fn) {
     clearTimeout(undoTimer); undoFn = fn;
@@ -46,7 +54,7 @@ export function createDesk(kit) {
     w.el = el; wins.appendChild(el);
   }
   // A window keeps its element, so that a refresh does not move its scroll, and one window never redraws another.
-  const pages = a => a.tabs ? a.tabs.filter(t => kit.allowed(t.page)) : [a];
+  const pages = a => a.local ? [] : a.tabs ? a.tabs.filter(t => kit.allowed(t.page)) : [a];
   const pageOf = w => { const list = pages(app(w.id)); return list.find(t => t.page === w.tab)?.page || list[0]?.page; };
   const inside = a => w => a.tabs ? `<div class="seg apptabs">${pages(a).map(t => `<button type="button" data-os="apptab" data-v="${t.page}" class="${t.page === pageOf(w) ? 'on' : ''}" aria-pressed="${t.page === pageOf(w)}">${esc(L(...t.name))}</button>`).join('')}</div>` : '';
   function fill(w, force) {
@@ -56,7 +64,7 @@ export function createDesk(kit) {
     for (const [act, es, en] of [['min', 'Minimizar', 'Minimise'], ['max', w.max ? 'Restaurar' : 'Maximizar', w.max ? 'Restore' : 'Maximise'], ['close', 'Cerrar', 'Close']]) $(`[data-os=${act}]`, w.el).setAttribute('aria-label', L(es, en));
     $('[data-os=max]', w.el).innerHTML = icon(w.max ? 'rest' : 'max');
     if (w.min) return;
-    const html = inside(a)(w) + kit.page(pageOf(w));
+    const html = a.local ? mine.page() : inside(a)(w) + kit.page(pageOf(w));
     if (!force && body.contains(document.activeElement) && document.activeElement.matches('input,textarea,select')) return;      // somebody is typing
     if (html === w.html && !force) return;
     const y = body.scrollTop; body.innerHTML = html; w.html = html; body.scrollTop = y;
@@ -65,7 +73,7 @@ export function createDesk(kit) {
     const was = top();
     w.min = 0; if (was !== w) w.z = ++z;
     place(w);
-    if (was !== w && !silent) kit.opened(pageOf(w));
+    if (was !== w && !silent && pageOf(w)) kit.opened(pageOf(w));
   }
   function show(id, tab) {
     const a = app(id);
@@ -78,7 +86,7 @@ export function createDesk(kit) {
       w = {id, w: width, h: height, x: clamp((W - width) / 2 + n * 28 - 40, 8, Math.max(8, W - width - 8)), y: clamp((H - height) / 2 + n * 22 - 30, 6, Math.max(6, H - height - 6)), z: ++z, alone: alone === id};
       w.tab = tab;
       open.push(w); build(w); place(w);
-      kit.opened(pageOf(w));
+      if (pageOf(w)) kit.opened(pageOf(w));
       w.el.classList.add('pop-in');
     } else { if (tab && tab !== pageOf(w)) { w.tab = tab; kit.opened(tab); } focus(w); }
     fill(w); chrome();
@@ -142,10 +150,13 @@ export function createDesk(kit) {
   // x, y: where it was dropped; without them the first free cell.
   function putIcon(k, x, y) {
     const p = panel(), rest_ = p.ic.filter(i => i.k !== k), {used: _, C, R} = cells(), taken = new Set(rest_.map(i => i.c + ',' + i.r));
+    // Widgets float over the shortcuts, so a cell under a widget is taken only when there is no other.
+    const boxes = [...$$('#osgrid .w')].map(el => [el.offsetLeft, el.offsetTop, el.offsetLeft + el.offsetWidth, el.offsetTop + el.offsetHeight]);
+    const covered = (c, r) => boxes.some(([l, t, rt, b]) => l < (c + 1) * CELL - 8 && c * CELL + 8 < rt && t < (r + 1) * CELL - 8 && r * CELL + 8 < b);
     let best = null;
     for (let c = 0; c < C; c++) for (let r = 0; r < R; r++) {
       if (taken.has(c + ',' + r)) continue;
-      const far = x === undefined ? c * 100 + r : Math.hypot((c + .5) * CELL - x, (r + .5) * CELL - y);
+      const far = (covered(c, r) ? 1e6 : 0) + (x === undefined ? c * 100 + r : Math.hypot((c + .5) * CELL - x, (r + .5) * CELL - y));
       if (!best || far < best.far) best = {c, r, far};
     }
     if (best) panels.save(p.id, {ic: [...rest_, {k, c: best.c, r: best.r}]});
@@ -165,13 +176,16 @@ export function createDesk(kit) {
       group(L('Paneles', 'Panels'), panels.all().filter(p => has(panels.name(p) + ' panel')).map(p => item('panel', p.id, 'mine', esc(panels.name(p)), p.open ? '' : L('Cerrado', 'Closed')))) +
       group(L('Alertas y tickets', 'Alerts and tickets'), s.tickets.filter(t => has(`#${t.number} ${kit.rule(t.rule)} ${t.agent} ${t.data.src_ip || ''} ${t.data.service || ''}`)).map(t => item('ticket', t.number, 'alerts', esc(kit.rule(t.rule)), `#${t.number} · ${esc(t.agent)} · ${t.stage === 'closed' ? L('cerrada', 'closed') : t.stage}`))) +
       group(L('Casos', 'Cases'), kit.allowed('incidentes') ? s.incidents.filter(c => has(`#${c.number} caso case ${c.data.service || ''} ${c.data.src_ip || ''}`)).map(c => item('open', 'incidents', 'incidents', `${L('Caso', 'Case')} #${c.number}`)) : []) +
-      group(L('Equipos', 'Devices'), s.agents.filter(a => has(a.name)).map(a => item('open', 'hosts', 'hosts', `<span class="mono">${esc(a.name)}</span>`))) ||
+      group(L('Equipos', 'Devices'), s.agents.filter(a => has(a.name)).map(a => item('open', 'hosts', 'hosts', `<span class="mono">${esc(a.name)}</span>`))) +
+      group('Widgets', Object.entries(bodies).filter(([k, b]) => widgets.usable(k) && has(`${b.name.join(' ')} ${b.desc.join(' ')} widget`)).map(([k, b]) => item('wadd', k, 'mine', esc(L(...b.name)), widgets.has(k) ? L('Ya está en este panel', 'Already on this panel') : L('Añadir al panel', 'Add to the panel')))) ||
       `<p class="mut">${L('Sin resultados', 'No results')}</p>`;
   }
   function start() {
     if (query.trim()) return `<div class="res">${results()}</div>`;
     return `<section><div class="hd"><h3>${L('Aplicaciones', 'Apps')}</h3><span class="mut">${small() ? L('Toca para abrir', 'Tap to open') : L('Clic para abrir. Arrastra al escritorio o a la barra.', 'Click to open. Drag to the desktop or the bar.')}</span></div>
-      <div class="apg">${APPS.filter(a => shown(a) && !(a.id === 'account' && kit.allowed('ajustes'))).map(a => `<button type="button" data-os="open" data-v="${a.id}" data-app="${a.id}" data-ctx="${a.id}">${tile(a.id, 'big')}<span>${esc(name(a))}</span>${a.note ? `<small>${L(...a.note)}</small>` : ''}</button>`).join('')}</div></section>`;
+      <div class="apg">${APPS.filter(a => shown(a) && !(a.id === 'account' && kit.allowed('ajustes'))).map(a => `<button type="button" data-os="open" data-v="${a.id}" data-app="${a.id}" data-ctx="${a.id}">${tile(a.id, 'big')}<span>${esc(name(a))}</span>${a.note ? `<small>${L(...a.note)}</small>` : ''}</button>`).join('')}</div></section>
+      <section><div class="hd"><h3>Widgets</h3><span class="mut">${small() ? L('Toca para añadir o quitar', 'Tap to add or remove') : L('Tarjetas vivas. Arrastra al panel o haz clic.', 'Live cards. Drag to the panel or click.')}</span></div>
+      <div class="wg">${Object.entries(bodies).filter(([k]) => widgets.usable(k)).map(([k, b]) => `<div role="button" tabindex="0" class="wcard ${widgets.has(k) ? 'on' : ''}" data-os="wtoggle" data-v="${k}" data-wid="${k}" aria-pressed="${widgets.has(k)}" aria-label="${esc(L(...b.name))}"><div class="pv" inert>${k === 'note' ? icon('file') : `<div class="wb">${b.html({})}</div>`}</div><b>${esc(L(...b.name))}</b><small class="mut">${widgets.has(k) ? L('En este panel', 'On this panel') : esc(L(...b.desc))}</small></div>`).join('')}</div></section>`;
   }
   const time = () => new Date().toLocaleString(kit.lang() === 'en' ? 'en-GB' : 'es-ES', {hour: '2-digit', minute: '2-digit', day: 'numeric', month: 'short'});
   const foot = () => `<button type="button" class="tr" data-os="peek" aria-label="${L('Mostrar el escritorio', 'Show the desktop')}" title="${L('Mostrar el escritorio', 'Show the desktop')}">${icon('desktop')}</button>
@@ -189,7 +203,7 @@ export function createDesk(kit) {
       ${menuItem('classic', '', 'desktop', L('Interfaz clásica', 'Classic interface'))}${menuItem('logout', '', 'power', L('Cerrar sesión', 'Sign out'))}</div></div>`;
     if (k === 'log') return `<div class="pop acc wide" role="dialog" aria-label="${L('Registro de actividad', 'Activity log')}"><h3>${L('Registro de actividad', 'Activity log')}</h3><div class="scr">${s.audit.map(a => `<div class="li"><span>${kit.who(a.actor)} <span class="mono">${esc(a.action)}</span> <span class="mono mut">${esc(a.target)}</span></span><span class="mut">${kit.date(a.ts)}</span></div>`).join('')}</div></div>`;
     const at = `left:${clamp(menu.x, 8, innerWidth - 270)}px;${menu.y === undefined ? '' : `bottom:auto;top:${clamp(menu.y, 8, innerHeight - 200)}px`}`;
-    if (k === 'tab') return `<div class="pop ctx" role="dialog" aria-label="${L('Opciones del panel', 'Panel options')}" style="${at}">${panels.menu(menu.id).map(([act, ic, text, v]) => menuItem(act, v ?? menu.id, ic, esc(text))).join('')}</div>`;
+    if (k === 'tab') return `<div class="pop ctx" role="dialog" aria-label="${L('Opciones del panel', 'Panel options')}" style="${at}">${panels.menu(menu.id, menu.mine).map(([act, ic, text, v]) => menuItem(act, v ?? menu.id, ic, esc(text))).join('')}</div>`;
     const a = app(menu.id);
     return `<div class="pop ctx" role="dialog" aria-label="${esc(name(a))}" style="${at}">${menuItem('open', a.id, a.id, L('Abrir', 'Open'))}${pins().includes(a.id) ? menuItem('unpin', a.id, 'x', L('Quitar de la barra', 'Unpin from the bar')) : menuItem('pin', a.id, 'pin', L('Anclar a la barra', 'Pin to the bar'))}${hasIcon(a.id) ? menuItem('icrm', a.id, 'x', L('Quitar del escritorio', 'Remove from the desktop')) : menuItem('icadd', a.id, 'plus', L('Poner en el escritorio', 'Put on the desktop'))}</div>`;
   }
@@ -212,7 +226,9 @@ export function createDesk(kit) {
   }
 
   function draw() {
-    drawBar(); drawIcons(); drawMenu();
+    drawBar(); drawIcons(); widgets.draw(); drawMenu();
+    const w = win('mine');
+    if (w) fill(w);
   }
   function chrome() { draw(); remember(); }
   function render(full) {
@@ -224,6 +240,13 @@ export function createDesk(kit) {
     chrome();
   }
 
+  const closing = new Set();
+  function offerClose(n) {
+    if (closing.has(n)) return;
+    closing.add(n);
+    const send = setTimeout(() => { closing.delete(n); kit.api('tickets/close', {numbers: [n]}).then(() => kit.refresh(), e => { kit.fail(e); kit.refresh(); }); }, 6000);
+    offerUndo(L(`Se cierra la alerta #${n}`, `Alert #${n} is being closed`), () => { clearTimeout(send); closing.delete(n); });
+  }
   const acts = {
     menu: (v, b) => toggle({kind: v}),
     open: v => show(v),
@@ -245,7 +268,15 @@ export function createDesk(kit) {
     tab: v => { menu = null; panels.click(+v); },
     tabmenu: (v, b) => toggle({kind: 'tab', id: +v, x: b.getBoundingClientRect().left}),
     tabnew: () => { menu = null; panels.add(); },
-    tabren: v => { menu = null; drawMenu(); panels.rename(+v); },
+    tabren: v => { const at = menu?.mine ? 'mine' : 'bar'; menu = null; drawMenu(); panels.rename(+v, at); },
+    minemenu: (v, b) => { const r = b.getBoundingClientRect(); toggle({kind: 'tab', id: +v, mine: true, x: r.right - 260, y: r.bottom + 4}); },
+    ...mine.acts,
+    wtoggle: v => { if (widgets.has(v)) widgets.remove(v); else widgets.add(v); },
+    wadd: v => { menu = null; widgets.add(v); },
+    wrm: v => widgets.remove(v),
+    wfull: v => widgets.toggleFull(v),
+    // Closing from a widget: a moment to take it back, then the same request as a click in Equipo. Serious ones are never offered.
+    wclose: v => offerClose(+v),
     tabdup: v => { menu = null; panels.duplicate(+v); },
     tabclose: v => { menu = null; panels.close(+v); },
     tabreset: v => { menu = null; panels.reset(+v); },
@@ -258,8 +289,6 @@ export function createDesk(kit) {
   };
 
   // --- events
-  let swallow = false;
-  const eat = () => { swallow = true; setTimeout(() => { swallow = false; }, 0); };          // the click that ends a drag
   document.addEventListener('click', e => {
     if (root.hidden) return;
     if (swallow) { swallow = false; return; }
@@ -307,6 +336,24 @@ export function createDesk(kit) {
       else { const b = area_.getBoundingClientRect(); putIcon(k, q.clientX - b.left, q.clientY - b.top); }
       if (to === 'desk' && !onDesk && !hasIcon(k)) putIcon(k);
       chrome();
+    });
+    e.preventDefault();
+  });
+  root.addEventListener('pointerdown', e => {
+    const card = e.target.closest('[data-wid]');
+    if (e.button || !card || small()) return;
+    const id = card.dataset.wid, x0 = e.clientX, y0 = e.clientY;
+    let held = null;
+    follow(e, q => {
+      if (!held && Math.hypot(q.clientX - x0, q.clientY - y0) < 6) return;
+      if (!held) { held = widgets.carry(id); $('.pop', pop)?.classList.add('fade'); root.classList.add('dragging'); }
+      const under = document.elementsFromPoint(q.clientX, q.clientY).find(n => !n.closest('.pop') && !n.closest('#osghost') && n.id !== 'osdrop');
+      held.move(q, !!under?.closest('#osdesk') && !under.closest('.win'));
+    }, q => {
+      if (!held) return;
+      eat(); root.classList.remove('dragging');
+      if (q.type === 'pointerup') { const was = menu; menu = null; if (held.drop()) { chrome(); return; } menu = was; } else held.cancel();
+      $('.pop', pop)?.classList.remove('fade'); chrome();
     });
     e.preventDefault();
   });
@@ -397,9 +444,10 @@ export function createDesk(kit) {
   return {
     render,
     open: page => { const a = APPS.find(x => x.page === page || x.tabs?.some(t => t.page === page)); if (a) { show(a.id, page); chrome(); } },
+    undo: offerUndo, hold: v => widgets.hold(v),
     offline: v => { if (offline === v) return; offline = v; if (state()) drawBar(); },
     reset() {
-      open.forEach(w => w.el.remove()); open = []; menu = null; routed = false; alone = null; panels.forget(); noUndo();
+      open.forEach(w => w.el.remove()); open = []; menu = null; routed = false; alone = null; panels.forget(); widgets.reset(); mine.reset(); noUndo();
       for (const el of [bar, pop, icons, find, hint]) { el.innerHTML = ''; el._html = null; el._key = null; }
       root.hidden = true;
     },

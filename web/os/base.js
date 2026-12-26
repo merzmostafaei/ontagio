@@ -27,6 +27,7 @@ export const APPS = [
   {id: 'tickets', page: 'tickets', name: ['Tickets', 'Tickets'], w: 1060, also: 'tareas tablero kanban tasks'},
   {id: 'incidents', page: 'incidentes', name: ['Incidentes', 'Incidents'], also: 'brecha breach aepd dora gdpr rgpd informe report caso case'},
   {id: 'hosts', page: 'agentes', name: ['Equipos', 'Devices'], also: 'servidores server servers maquinas devices servicios services'},
+  {id: 'mine', local: true, name: ['Mis cosas', 'My things'], also: 'paneles panels papelera basura trash bin recycle carpeta folder'},
   {id: 'vpn', page: 'vpn', name: ['VPN', 'VPN'], also: 'tunel tunnel wireguard conexion claves keys'},
   {id: 'guide', page: 'guia', name: ['Guía', 'Guide'], also: 'ayuda help manual mcp empezar'},
   {id: 'console', page: 'respuesta', name: ['Consola', 'Console'], note: ['simulación', 'simulation'], also: 'terminal comandos commands respuesta response'},

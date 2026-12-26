@@ -41,7 +41,7 @@ Most important first. "Untested" means: written, but never run in the real thing
     hides them.
 23. **Left out of the design, no real source:** security score beyond the one by rules, threats blocked, AI detection percentages, processes, drives, CPU peaks and files touched in the findings.
 24. **Left out of the design:** "Bloquear" (a lock screen without the password would protect nothing).
-25. **Untested:** touch dragging on a real phone or tablet, Firefox, Safari, two real monitors.
+25. **Untested:** touch dragging of windows and widgets on a real tablet, a real phone, Firefox, Safari, two real monitors, the widgets with very many alerts.
 26. The classic dashboard and its library (gridstack) stay until stage 6 is accepted.
 27. **Later:** scheduled panel reports by e-mail.
 28. The e-mail alerts have their own language setting (Guide, alerts); a switch of the interface language does not change it.

@@ -78,10 +78,11 @@ export function createPanels(kit, redraw) {
   function prefs(parts) { Object.assign(data, parts); send({action: 'prefs', ...parts}); redraw(); }
 
   // --- renaming, inside the tab
-  function rename(id) {
+  // at: in the tab, or on the card in Mis cosas (a closed panel has no tab).
+  function rename(id, at = 'bar') {
     const p = get(id);
     if (!p) return;
-    editing = {id, text: name(p)};
+    editing = {id, at, text: name(p)};
     redraw();
     const input = $('#ostabname');
     input?.focus(); input?.select();
@@ -99,18 +100,18 @@ export function createPanels(kit, redraw) {
     const now = current();
     return `<div class="ptabs" id="ostabs" role="group" aria-label="${L('Paneles', 'Panels')}">${shown().map(p => {
       const on = p === now;
-      if (editing?.id === p.id) return `<input id="ostabname" class="tabname" maxlength="24" value="${esc(editing.text)}" aria-label="${L('Nombre del panel', 'Panel name')}">`;
+      if (editing?.id === p.id && editing.at === 'bar') return `<input id="ostabname" class="tabname" maxlength="24" value="${esc(editing.text)}" aria-label="${L('Nombre del panel', 'Panel name')}">`;
       if (tight() && !on) return '';
       return `<span class="ptab ${on ? 'on' : ''}"><button type="button" id="ostab-${p.id}" data-os="tab" data-v="${p.id}" aria-current="${on}"><span>${esc(name(p))}</span></button>${on ? `<button type="button" class="tbm" id="ostabm" data-os="tabmenu" data-v="${p.id}" aria-haspopup="true" aria-label="${esc(L('Opciones del panel', 'Panel options') + ' ' + name(p))}">${icon('chev')}</button>` : ''}</span>`;
     }).join('')}${tight() ? '' : `<button type="button" class="tr" id="ostabnew" data-os="tabnew" aria-label="${L('Nuevo panel', 'New panel')}" title="${L('Nuevo panel', 'New panel')}">${icon('plus')}</button>`}</div>`;
   }
   // The menu of a panel: [action, icon, text]
-  function menu(id) {
+  function menu(id, mine) {
     const p = get(id);
     if (!p) return [];
-    const others = tight() ? [...shown().map(q => ['tab', q === current() ? 'check' : 'desktop', name(q), q.id]), ['tabnew', 'plus', L('Nuevo panel', 'New panel')]] : [];
-    return [...others, ['tabren', 'file', L('Cambiar nombre', 'Rename')], ['tabdup', 'copy', L('Duplicar', 'Duplicate')],
-      shown().length > 1 && ['tabclose', 'min', L('Cerrar. No se borra', 'Close. It is not deleted')], p.ready && ['tabreset', 'undo', L('Restaurar panel', 'Restore panel')],
+    const others = tight() && !mine ? [...shown().map(q => ['tab', q === current() ? 'check' : 'desktop', name(q), q.id]), ['tabnew', 'plus', L('Nuevo panel', 'New panel')]] : [];
+    return [...others, mine && ['panel', 'desktop', L('Abrir', 'Open')], ['tabren', 'file', L('Cambiar nombre', 'Rename')], ['tabdup', 'copy', L('Duplicar', 'Duplicate')],
+      p.open && shown().length > 1 && ['tabclose', 'min', L('Cerrar. No se borra', 'Close. It is not deleted')], p.ready && ['tabreset', 'undo', L('Restaurar panel', 'Restore panel')],
       all().length > 1 && ['tabdel', 'bin', L('Mover a la papelera', 'Move to the bin')]].filter(Boolean);
   }
   function click(id) {
@@ -118,8 +119,10 @@ export function createPanels(kit, redraw) {
     lastClick = two ? [0, 0] : [id, Date.now()];
     if (two) rename(id); else choose(id);
   }
+  function restore(id) { if (!full()) send({action: 'restore', id}).then(() => choose(id)); }
+  function purge(id) { send({action: 'purge', id}); }
   function reset_() { data = null; editing = null; pending = 0; chain = Promise.resolve(); chosen = stored(); }
 
-  return {load, send, get, all, shown, current, name, choose, click, add, duplicate, close, remove, reset, save, prefs, rename, renamed, tabs, menu,
+  return {restore, purge, editingAt: at => editing?.at === at ? editing.id : 0, typedText: () => editing?.text || '', load, send, get, all, shown, current, name, choose, click, add, duplicate, close, remove, reset, save, prefs, rename, renamed, tabs, menu,
     typed: text => { if (editing) editing.text = text; }, editing: () => !!editing, data: () => data, forget: reset_};
 }

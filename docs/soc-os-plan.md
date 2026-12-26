@@ -44,6 +44,10 @@ An analyst sees no Ajustes, Plan or Personas, no model or keys in Equipo, no MCP
 | Nota | new, kept with the panel | 2 |
 | Red interna | services and event flows of each server | 3 |
 
+Code: `web/os/widgets.js` (move, resize, snap), `wbody.js` (what is inside), `team.js`, `mine.js`. Positions are fractions of the free area. In a
+narrow window the shortcuts are narrower, and their column is not filled by a dropped widget. "Cerrar" in a widget waits six seconds with an undo
+before it asks the server, which has no "reopen"; it is offered only where the server allows closing without a reason.
+
 Left out, no real source: "amenazas bloqueadas", AI detection percentages ("Detección IA" is replaced by the rule counts of today), processes, drives,
 CPU peaks and files touched in the findings. Listed in todo.md.
 
@@ -64,7 +68,7 @@ CPU peaks and files touched in the findings. Listed in todo.md.
 | Stage | Content | State |
 |---|---|---|
 | 1 | Desktop, bar, Inicio, search, shortcuts, pins, panel tabs, app windows, account menu, addresses | done |
-| 2 | Floating widgets, Equipo, the two agent widgets, Mis cosas (Paneles, Papelera). **Stop for the owner.** | next |
+| 2 | Floating widgets, Equipo, the two agent widgets, Mis cosas (Paneles, Papelera). **Stop for the owner.** | done, waits for the owner |
 | 3 | Server search, Red interna, landing page with the globe. Then the panel export. | |
 | 4 | Agent team on the server. **First a plan, and the owner's yes.** | |
 | 5 | Everything on other screens, sharing a panel | |

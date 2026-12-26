@@ -373,6 +373,111 @@ async function drag(p, from, to) { await p.mouse.move(from[0], from[1]); await p
 const boxOf = (p, sel) => p.locator(sel).boundingBox();
 const near = (a, b) => Math.abs(a - b) <= 2;
 const win = id => `#os .win[data-app=${id}]`;
+const W = id => `#os .w[data-w=${id}]`;
+const stored = p => p.evaluate(async () => (await (await fetch('/api/state')).json()).desk);
+// The floating widgets, the team and Mis cosas, in the demo, at the wide size; then dragging in narrower windows.
+async function widgetsCheck(p, pic, inicio) {
+  await p.click('#ostab-' + (await stored(p)).panels[0].id); await p.waitForSelector(W('squad'));
+  check('the first panel has its widgets', (await p.$$eval('#os .w', all => all.map(e => e.dataset.w).sort())).join() === 'analytics,crit,feed,squad,tk');
+  await pic('widgets');
+  let b = await boxOf(p, W('tk')), c;
+  const grab = async id => { const r = await boxOf(p, `${W(id)} header .grip`); return [r.x + 3, r.y + 6]; };
+  await p.click(`${W('crit')} [data-os=wrm]`); check('remove a widget', await p.locator(W('crit')).count() === 0);
+  await p.click('#osundo [data-os=undo]'); await p.waitForSelector(W('crit')); check('and take it back', true);
+  await p.click(`${W('analytics')} [data-os=wrm]`); await p.click(`${W('feed')} [data-os=wrm]`); await p.click(`${W('crit')} [data-os=wrm]`);
+  b = await boxOf(p, W('tk'));
+  let at = await grab('tk'); await drag(p, at, [at[0] + 420, at[1] - 40]); c = await boxOf(p, W('tk'));
+  check('a widget moves by its title', Math.abs(c.x - b.x - 420) <= 12 && Math.abs(c.y - b.y + 40) <= 12, JSON.stringify([b, c]));
+  // every side and corner, in the middle of free space so that nothing clicks into line
+  for (const [side, fx, fy, dx, dy] of [['e', 1, .5, 40, 0], ['s', .5, 1, 0, -40], ['w', 0, .5, -40, 0], ['n', .5, 0, 0, -30], ['se', 1, 1, -30, -30], ['sw', 0, 1, -30, 30], ['ne', 1, 0, 30, -30], ['nw', 0, 0, 30, 30]]) {
+    b = await boxOf(p, W('tk'));
+    const h = await boxOf(p, `${W('tk')} .rz[data-r=${side}]`), from = [h.x + h.width / 2, h.y + h.height / 2];
+    await drag(p, from, [from[0] + dx, from[1] + dy]); c = await boxOf(p, W('tk'));
+    const ww = side.includes('e') ? b.width + dx : side.includes('w') ? b.width - dx : b.width, hh = side.includes('s') ? b.height + dy : side.includes('n') ? b.height - dy : b.height;
+    check(`widget: resize from ${side}`, Math.abs(c.width - ww) <= 12 && Math.abs(c.height - hh) <= 12, JSON.stringify([side, b, c, ww, hh]));
+  }
+  b = await boxOf(p, W('tk')); at = await grab('tk'); await drag(p, at, [3, 420]); c = await boxOf(p, W('tk'));
+  check('widget: the left side gives half', c.x < 10 && Math.abs(c.width - 710) <= 4, JSON.stringify(c));
+  at = await grab('tk'); await drag(p, at, [700, 420]); c = await boxOf(p, W('tk'));
+  check('widget: dragged away it has its size again', Math.abs(c.width - b.width) <= 4, JSON.stringify([b, c]));
+  await p.click(`${W('tk')} [data-os=wfull]`); c = await boxOf(p, W('tk')); check('widget: expand', c.width > 1400, JSON.stringify(c));
+  await p.click(`${W('tk')} [data-os=wfull]`); c = await boxOf(p, W('tk')); check('widget: and shrink', c.width < 900, JSON.stringify(c));
+  b = c; await p.focus(`${W('tk')} header`); await p.keyboard.press('ArrowLeft'); await p.keyboard.press('Shift+ArrowUp'); c = await boxOf(p, W('tk'));
+  check('widget: the keyboard moves and resizes', near(c.x, b.x - 24) && c.height <= b.height, JSON.stringify([b, c]));
+  await until('the layout is kept on the server', async () => { const w = (await stored(p)).panels[0].w.find(x => x.id === 'tk'); return Math.abs(w.x * 1440 + 5 - c.x) <= 6; });
+  await p.reload(); await p.waitForSelector(W('tk')); b = await boxOf(p, W('tk')); check('and comes back after a reload', near(b.x, c.x) && near(b.width, c.width), JSON.stringify([b, c]));
+  // from Inicio: a click adds, a drag places
+  await inicio(); await pic('start-widgets'); await p.click('#osres [data-wid=note]'); await p.keyboard.press('Escape'); await p.waitForSelector(W('note'));
+  await p.fill(`${W('note')} textarea`, 'llamar a <Ana>'); await until('a note is kept with the panel', async () => (await stored(p)).panels[0].w.find(x => x.id === 'note')?.text === 'llamar a <Ana>');
+  await inicio(); await p.locator('#osres [data-wid=vpn]').scrollIntoViewIfNeeded(); const card = await boxOf(p, '#osres [data-wid=vpn]');
+  await drag(p, [card.x + 40, card.y + 30], [1150, 300]); await p.waitForSelector(W('vpn')); c = await boxOf(p, W('vpn'));
+  check('a widget dragged from Inicio lands under the mouse', c.x <= 1150 && c.x + c.width >= 1150 && c.y <= 320 && c.y + c.height >= 300 && !(await p.isVisible('#osq')), JSON.stringify(c));
+  for (const id of ['stats', 'threat', 'detect', 'aepd', 'queue', 'bulk', 'ai', 'tree', 'find', 'logs']) { await inicio(); await p.click(`#osres [data-wid=${id}]`); await p.keyboard.press('Escape'); await p.waitForSelector(W(id)); }
+  check('every widget can be put on the panel', await p.locator('#os .w').count() === 14 || await p.locator('#os .w').count() === 15, String(await p.locator('#os .w').count()));
+  await pic('all-widgets');
+  await p.click('#osfindb'); await p.fill('#osq', 'plazo'); await p.click('#osres [data-os=wadd]'); check('the search finds widgets', await p.locator(W('aepd')).count() === 1);
+  const id = (await stored(p)).panels[0].id;
+  const reset = async () => { await p.click('#ostabm'); await p.click('.pop [data-os=tabreset]'); await until('the panel as at first', async () => await p.locator('#os .w').count() === 5); };
+  await reset(); check('restore the ready panel', true);
+  // a gap takes the widget that is dropped on it, and the one that is clicked comes to the front
+  const hole = await boxOf(p, W('analytics'));
+  await p.click(`${W('analytics')} [data-os=wrm]`);
+  at = await grab('tk'); await drag(p, at, [hole.x + hole.width / 2, hole.y + hole.height / 2]); c = await boxOf(p, W('tk'));
+  check('dropped on a gap, it fills it', Math.abs(c.x - hole.x) <= 12 && Math.abs(c.width - hole.width) <= 12, JSON.stringify([hole, c]));
+  at = await grab('tk'); await drag(p, at, [at[0] + 500, at[1] - 300]);
+  const depth = id => p.$eval(W(id), e => +e.style.zIndex);
+  check('the one in hand is on top', await depth('tk') > await depth('squad'));
+  const s0 = await boxOf(p, W('squad')); await p.mouse.click(s0.x + 250, s0.y + s0.height - 40);
+  await until('a click brings a widget to the front', async () => await depth('squad') > await depth('tk'));
+  await reset();
+  // the team: test a ready agent, give it a level by dragging, and take it back
+  await p.click(`${W('squad')} header b`); await p.waitForSelector(`${win('team')} .team`);
+  await p.click(`${win('team')} [data-ag=try] >> nth=0`);
+  await until('an agent is tried', async () => (await p.evaluate(async () => (await (await fetch('/api/state')).json()).catalog.installs.some(i => i.tried_at))), 20000);
+  await p.click(`${win('team')} [data-os=max]`);
+  const tried = await p.evaluate(async () => { const s = await (await fetch('/api/state')).json(), i = s.catalog.installs.find(x => x.tried_at); return {id: i.id, level: s.catalog.versions[i.version_id].level}; });
+  const other = tried.level === 'L1' ? 'L2' : 'L1', assigned = async l => (await p.evaluate(async () => (await (await fetch('/api/state')).json()).catalog.assigned))[l] || 0;
+  const move = async (from, to) => { const x = await boxOf(p, from), y = await boxOf(p, to); await drag(p, [x.x + 20, x.y + 15], [y.x + y.width / 2, y.y + 20]); };
+  await p.waitForSelector(`${win('team')} .avail [data-chip="a:${tried.id}"] .pill2`);
+  await move(`${win('team')} .avail [data-chip="a:${tried.id}"]`, `${win('team')} [data-lvl=${other}]`);
+  await until('an agent of another level is refused, with the reason', async () => (await p.textContent('#toast')).includes('otro nivel') && await assigned(other) === 0);
+  await move(`${win('team')} .avail [data-chip="a:${tried.id}"]`, `${win('team')} [data-lvl=${tried.level}]`);
+  await until('dragged onto its level: it works there', async () => await assigned(tried.level) === tried.id);
+  await p.waitForSelector(`${win('team')} [data-lvl=${tried.level}] .decides`); check('and a person still decides', true); await pic('team-agent');
+  await p.click('#osundo [data-os=undo]'); await until('with undo', async () => await assigned(tried.level) === 0);
+  await p.waitForSelector(`${win('team')} [data-lvl=${tried.level}] [data-chip^="p:"]`);
+  await p.selectOption(`${win('team')} [data-team-level=${tried.level}]`, `a:${tried.id}`); await until('the menu does the same without dragging', async () => await assigned(tried.level) === tried.id);
+  await p.waitForSelector(`${win('team')} [data-lvl=${tried.level}] [data-chip="a:${tried.id}"]`);
+  await move(`${win('team')} [data-lvl=${tried.level}] [data-chip="a:${tried.id}"]`, `${win('team')} .avail`); await until('dragged back to the available', async () => await assigned(tried.level) === 0);
+  await p.click(`${win('team')} [data-os=close]`);
+  // Mis cosas
+  await inicio(); await p.click('#osres .apg [data-v=mine]'); await p.waitForSelector(`${win('mine')} .pcard`);
+  check('Mis cosas shows the panels, closed ones too', await p.locator(`${win('mine')} .pcard:not(.new)`).count() === 2); await pic('mine');
+  await p.click(`${win('mine')} [data-os=minemenu] >> nth=1`); await p.click('.pop [data-os=tabren]'); await p.fill(`${win('mine')} #ostabname`, 'Guardia'); await p.keyboard.press('Enter');
+  await until('rename there', async () => (await stored(p)).panels[1].name === 'Guardia');
+  await p.click(`${win('mine')} [data-os=minemenu] >> nth=1`); await p.click('.pop [data-os=tabdel]'); await p.click(`${win('mine')} [data-v=bin]`); await p.waitForSelector(`${win('mine')} .binrow`);
+  await p.click(`${win('mine')} [data-os=restore]`); await until('delete and restore', async () => (await stored(p)).panels.length === 2 && !(await stored(p)).bin.length);
+  await p.click(`${win('mine')} [data-v=panels]`); await p.click(`${win('mine')} [data-os=minemenu] >> nth=1`); await p.click('.pop [data-os=tabdel]'); await p.click(`${win('mine')} [data-v=bin]`);
+  await p.click(`${win('mine')} [data-os=purge] >> nth=0`); check('deleting for good asks once more', (await stored(p)).bin.length === 1);
+  await p.click(`${win('mine')} [data-os=purge] >> nth=0`); await until('and then it is gone', async () => !(await stored(p)).bin.length);
+  await p.click(`${win('mine')} [data-os=close]`);
+  // the same hands in narrower windows
+  await p.click('#ostab-' + id);
+  for (const width of [1100, 760]) {
+    await p.setViewportSize({width, height: 800}); await p.waitForTimeout(200);
+    await reset(); for (const k of ['squad', 'feed', 'analytics', 'crit']) await p.click(`${W(k)} [data-os=wrm]`);
+    b = await boxOf(p, W('tk')); let h = await boxOf(p, `${W('tk')} header .grip`); await drag(p, [h.x + 3, h.y + 6], [h.x - 57, h.y - 54]); c = await boxOf(p, W('tk'));
+    check(`${width}: a widget still moves`, Math.abs(c.x - b.x + 60) <= 12 && Math.abs(c.y - b.y + 60) <= 12, JSON.stringify([b, c]));
+    h = await boxOf(p, `${W('tk')} .rz[data-r=se]`); await drag(p, [h.x + 12, h.y + 12], [h.x + 52, h.y + 32]); b = await boxOf(p, W('tk'));
+    check(`${width}: and resizes`, Math.abs(b.width - c.width - 40) <= 12 && Math.abs(b.height - c.height - 20) <= 12, JSON.stringify([c, b]));
+    await reset(); await pic(`widgets-${width}`);
+  }
+  await p.setViewportSize({width: 390, height: 800}); await p.waitForTimeout(200);
+  const boxes = await p.$$eval('#os .w', all => all.map(e => { const r = e.getBoundingClientRect(); return [r.x, r.width, r.y, r.bottom]; }));
+  check('on a phone: one column', boxes.length === 5 && boxes.every(r => r[0] >= 0 && r[1] > 340 && r[1] <= 390) && boxes.every((r, i) => !i || r[2] >= boxes[i - 1][3]), JSON.stringify(boxes));
+  await pic('widgets-390');
+  await p.setViewportSize(wide); await p.waitForTimeout(200);
+}
 async function desktop(browser) {
   const {pw, mails} = await demoServer(OS);
   const p = await open(browser, OS, wide, false, 'os'), pic = n => p.screenshot({path: join(shots, `os-${n}.png`)});
@@ -422,8 +527,8 @@ async function desktop(browser) {
   await p.fill('#fDpo', 'dpo@example.com'); await p.click(`${win('settings')} #settings button`);
   await until('a form inside a window saves', async () => (await p.textContent('#toast')).includes('Guardado'));
   await p.click(`${win('settings')} [data-os=close]`);
-  for (const id of ['team', 'alerts', 'hosts', 'vpn', 'console', 'guide', 'plans', 'people', 'devices']) await app(id);
-  check('every app opens', await p.locator('#os .win').count() === 9);
+  for (const id of ['team', 'alerts', 'hosts', 'mine', 'vpn', 'console', 'guide', 'plans', 'people', 'devices']) { await inicio(); await p.click(`#osres .apg [data-v=${id}]`); await p.waitForSelector(`${win(id)} .bd .sec, ${win(id)} .bd .team`); }
+  check('every app opens', await p.locator('#os .win').count() === 10);
   check('the console says it is a simulation', (await p.textContent(`${win('console')} h2`)).includes('simulación') && (await p.textContent(`${win('console')} .bd`)).includes('SIMULACIÓN'));
   await p.click('#dk-team'); await p.waitForSelector(`${win('team')} #soc`); await p.click(`${win('team')} [data-os=apptab][data-v=ia]`);
   await p.waitForSelector(`${win('team')} #agModels`); check('Equipo: the posts, and the model and its cost', true); await pic('team');
@@ -433,14 +538,14 @@ async function desktop(browser) {
   await until('the server keeps the language', () => p.evaluate(async () => (await (await fetch('/api/state')).json()).desk.lang === 'en'));
   await inicio(); await p.click('#osfoot [data-os=lang]'); await p.keyboard.press('Escape');
   await inicio(); await p.click('#osfoot [data-os=peek]'); check('show the desktop', await p.locator('#os .win:visible').count() === 0);
-  await inicio(); await p.click('#osfoot [data-os=peek]'); await p.keyboard.press('Escape'); check('and the windows come back', await p.locator('#os .win:visible').count() === 9);
+  await inicio(); await p.click('#osfoot [data-os=peek]'); await p.keyboard.press('Escape'); check('and the windows come back', await p.locator('#os .win:visible').count() === 10);
   await p.reload(); await p.waitForSelector(`${win('team')} .bd>.sec, ${win('devices')} .bd>.sec`); check('the address opens the window again', await p.locator('#os .win').count() === 1);
   await p.locator('#os .win [data-os=close]').click();
   // pins and shortcuts
   await inicio(); let from = await boxOf(p, '#osres .apg [data-v=vpn]');
   await drag(p, [from.x + 20, from.y + 20], [700, 870]); await p.waitForSelector('#dk-vpn'); check('dragged to the bar: pinned', await p.locator('#os .win').count() === 0);
-  await inicio(); from = await boxOf(p, '#osres .apg [data-v=guide]'); await drag(p, [from.x + 20, from.y + 20], [1000, 400]); await p.waitForSelector('#ic-guide');
-  b = await boxOf(p, '#ic-guide'); check('dragged to the desktop: a shortcut where it was let go', Math.abs(b.x + 46 - 1000) <= 92 && Math.abs(b.y + 46 - 400) <= 92, JSON.stringify(b));
+  await inicio(); from = await boxOf(p, '#osres .apg [data-v=guide]'); await drag(p, [from.x + 20, from.y + 20], [50, 500]); await p.waitForSelector('#ic-guide');
+  b = await boxOf(p, '#ic-guide'); check('dragged to the desktop: a shortcut where it was let go', Math.abs(b.x + 46 - 50) <= 92 && Math.abs(b.y + 46 - 500) <= 92, JSON.stringify(b));
   await p.click('#ic-guide', {button: 'right'}); await p.click('.pop [data-os=icrm]'); check('and removed from its menu', await p.locator('#ic-guide').count() === 0);
   await p.click('#dk-vpn', {button: 'right'}); await p.click('.pop [data-os=unpin]'); check('unpin', await p.locator('#dk-vpn').count() === 0);
   // panels
@@ -455,6 +560,7 @@ async function desktop(browser) {
   await p.click('#osundo [data-os=undo]'); await until('and back with undo', async () => (await tabs()).join() === 'Panel,Noche <b>');
   await p.keyboard.press('Alt+Shift+Digit1'); check('Alt Shift 1 is the first panel', await p.locator('#os .sc').count() === 3);
   await p.reload(); await p.waitForSelector('#ic-team'); check('the panels are kept on the server', (await tabs()).join() === 'Panel,Noche <b>');
+  await widgetsCheck(p, pic, inicio);
   await p.goto(`http://localhost:${OS}/#pantalla-tickets`); await p.waitForSelector(`${win('tickets')} .kan`); c = await boxOf(p, win('tickets'));
   check('the address of one app alone', near(c.width, 1440) && near(c.height, 828) && await p.locator('#ostart').count() === 0 && !(await p.isVisible(`${win('tickets')} header`))); await pic('alone');
   await p.goto(`http://localhost:${OS}/#tickets`); await p.waitForSelector(`${win('tickets')} .kan`);
@@ -485,6 +591,7 @@ async function desktop(browser) {
   let q = await as(s => { s.user.role = 'analyst'; });
   check('an analyst: no settings in the bar, nor by address', await q.locator('#osset, #os .win').count() === 0);
   await q.click('#ostart'); const offered = await q.$$eval('#osres [data-v]', all => all.map(e => e.dataset.v));
+  check('an analyst gets no AI or cost widget', offered.includes('tk') && !offered.includes('ai') && await q.locator('#os .w[data-w=ai]').count() === 0, offered.join());
   check('nor in Inicio', offered.includes('account') && !offered.some(x => ['settings', 'plans', 'people'].includes(x)), offered.join());
   await q.fill('#osq', 'ajus'); check('nor in the search', await q.locator('#osres [data-v=settings]').count() === 0); await q.fill('#osq', '');
   await q.click('#osres [data-v=account]'); await q.waitForSelector(`${win('account')} [data-acct=password]`); check('but the own password', true);
