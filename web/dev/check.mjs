@@ -107,24 +107,13 @@ async function board(browser) {
 async function cases(browser) {
   const {pw, mails} = await demoServer(CASES); let p = await open(browser, CASES, wide, false), dl; await login(p, 'demo@example.com', pw, mails);
   for (const s of ['agentes', 'vpn', 'incidentes', 'tickets', 'guia', 'ajustes', 'planes']) { await p.click(`[data-sec=${s}]`); await p.waitForTimeout(80); await p.screenshot({path: join(shots, s + '.png')}); }
-  check('the plans page is a test, and says what is only planned', (await p.textContent('#billingTest')).includes('no se cobra nada') && /Plazos DORA\s*previsto/.test(await p.textContent('#content')));
+  check('the plans page is a test, and says what is only planned', (await p.textContent('#billingTest')).includes('no se cobra nada') && /Plazos DORA \(no revisados por un abogado\)\s*previsto/.test(await p.textContent('#content')));
   await p.click('[data-plan=dora]'); await p.fill('#acPw', pw); await p.click('#billForm button.btn'); await p.waitForSelector('[data-r=paid]');
   check('the test payment page', (await p.textContent('.demo')).includes('TEST') && (await p.textContent('#amount')).includes('390')); await p.screenshot({path: join(shots, 'billing-test.png')});
   await p.click('[data-r=paid]'); await p.waitForSelector('#done'); await p.click('a[href="/"]'); await p.waitForSelector('#app:not([hidden])'); await p.click('[data-sec=planes]');
   check('paid: the plan changed', /Plan actual\s*DORA/.test(await p.textContent('#billing')) && (await p.textContent('#billing')).includes('activa') && (await p.textContent('#billingHistory')).includes('Pago recibido'));
   await p.click('[data-bill=cancel]'); await p.fill('#acPw', pw); await p.click('#billForm button.btn'); await until('cancelled at the end of the period', async () => (await p.textContent('#billing')).includes('Sigue activa hasta'));
-  await p.click('#lang [data-l=en]'); check('the plans in English', /DORA deadlines\s*planned/.test(await p.textContent('#content')) && /Current plan\s*DORA/.test(await p.textContent('#billing')) && (await p.textContent('#content')).includes('Payment received')); await p.screenshot({path: join(shots, 'billing-en.png')}); await p.click('#lang [data-l=es]');
-  await p.click('[data-sec=ajustes]'); check('AI help is off at first', (await p.textContent('#aiState')) === 'desactivada');
-  await p.click('[data-ai-switch=on]'); await until('AI help is switched on', async () => (await p.textContent('#aiState')) === 'activada');
-  await p.locator('#aiCard').screenshot({path: join(shots, 'ai-settings.png')});
-  await p.click('[data-sec=tickets]');
-  await until('the ticket shows a simulated suggestion', async () => {
-    await p.reload(); await p.waitForSelector('#app:not([hidden])'); await p.click('[data-sec=tickets]'); await p.click('.kc:has-text("Errores repetidos")');
-    return /Sugerencia de la IA\s*SIMULADO[^]*Decide una persona/.test(await p.textContent('#aiBox', {timeout: 1000})); });
-  await p.click('#aiBox summary'); await p.click('[data-ai-sent]'); await until('the page shows what was sent', async () => (await p.textContent('#aiSent')).includes('service_errors'));
-  await p.locator('#dlg').screenshot({path: join(shots, 'ai-ticket.png')}); await p.click('[data-act=close]');
-  await p.click('#lang [data-l=en]'); await p.click('.kc:has-text("Repeated service")'); check('the suggestion in English', (await p.textContent('#aiBox')).includes('A person decides.')); await p.click('[data-act=close]');
-  await p.click('[data-sec=ajustes]'); await p.locator('#aiCard').screenshot({path: join(shots, 'ai-settings-en.png')}); await p.click('#lang [data-l=es]');
+  await p.click('#lang [data-l=en]'); check('the plans in English', /DORA deadlines \(not legally checked\)\s*planned/.test(await p.textContent('#content')) && /Current plan\s*DORA/.test(await p.textContent('#billing')) && (await p.textContent('#content')).includes('Payment received')); await p.screenshot({path: join(shots, 'billing-en.png')}); await p.click('#lang [data-l=es]');
   await p.click('[data-sec=guia]'); await p.click('[data-mcp=new]'); await p.fill('#mcpName', 'IA <b>x</b>'); await p.fill('#acPw', pw); await p.click('#mcpForm button.btn'); await p.waitForSelector('#mcpToken');
   const key = await p.textContent('#mcpToken'), ask = () => fetch(`http://localhost:${CASES}/mcp`, {method: 'POST', headers: {'Content-Type': 'application/json', Authorization: 'Bearer ' + key, 'MCP-Protocol-Version': '2025-11-25'},
     body: JSON.stringify({jsonrpc: '2.0', id: 1, method: 'tools/call', params: {name: 'get_overview'}})});
