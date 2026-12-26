@@ -61,6 +61,10 @@ the legal questions, and the origin of `web/world.json`. Rule of the owner: a fi
 Done: the kit for one laptop ([laptop.md](laptop.md)), the own repository [ontagio-agent](../agent), the guided setup with tunnels, the internal account of the owner,
 and the checklist with its alerts ([watch.md](watch.md)). What is missing or untested: [todo.md](todo.md).
 
+### Next: phase 2 (a plan, waits for approval)
+
+Who does L1, L2 and L3: a person or an AI agent; connections to models; a catalog of agents. Steps, conflicts, risks and questions: [phase2.md](phase2.md). Phase 3 is noted at its end.
+
 ### Done: corrections from the last reviews of S2 and S11 (S12c)
 
 They touch `db.py`, `app.py`, `signin.py` and `people.py`, which S10 is editing, so they wait. Proofs: the reviewer's `test_round3.py`.
