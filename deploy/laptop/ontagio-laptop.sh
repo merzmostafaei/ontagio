@@ -54,9 +54,19 @@ case "${1:-}" in
         say "it runs: $CONSOLE" ;;
     staff)
         case "${2:-}" in
-            on) systemctl enable -q --now ontagio-staff
-                wait_healthy "$STAFF_HEALTH" || die "it does not answer. See: journalctl -u ontagio-staff -n 50"
-                say "it runs: http://localhost:8091   Without an account yet: sudo ontagio add-staff (role: admin)" ;;
+            on)
+                since=$(date '+%Y-%m-%d %H:%M:%S')
+                systemctl enable -q --now ontagio-staff
+                for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15; do
+                    ! healthy "$STAFF_HEALTH" || break
+                    if journalctl -u ontagio-staff --since "$since" --no-pager 2> /dev/null | grep -q "Nobody of the staff yet"; then
+                        systemctl disable -q --now ontagio-staff
+                        die "first make an account with the role admin: sudo ontagio add-staff   Then run this again."
+                    fi
+                    sleep 2
+                done
+                healthy "$STAFF_HEALTH" || die "it does not answer. See: journalctl -u ontagio-staff -n 50"
+                say "it runs, only on this computer: http://localhost:8091" ;;
             off) systemctl disable -q --now ontagio-staff; say "it is off" ;;
             *) die "usage: ontagio-laptop staff on | off" ;;
         esac ;;

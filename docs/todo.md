@@ -4,7 +4,7 @@ Most important first. "Untested" means: written, but never run in the real thing
 
 ## Before real customers
 
-1. **Untested: the kit on a real laptop.** Install, update, backup and restore ran in an Ubuntu 24.04 container. Closing the lid, real sleep, a real reboot and weeks of running did not.
+1. **Untested: the kit on a real laptop.** Install, update, backup and restore ran in an Ubuntu 24.04 container; also phase-1 to phase 2, back to phase-1 and forward again, without losing data. Closing the lid, real sleep, a real reboot and weeks of running did not.
 2. **Untested: a real server on the internet.** Tunnels ran between containers, also behind a simulated router. Provider firewalls, real NAT and networks that block UDP did not.
 3. **Untested: Wazuh.** Its files were only checked. Never started: the central part on the laptop, the agent beside ours, "a system file changed", "possible malicious program".
 4. **Untested: Windows installer.** Only its syntax was read. Tasks, permissions, WireGuard and the event log were never run.

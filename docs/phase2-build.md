@@ -4,7 +4,7 @@ For whoever continues. The order and the decisions: [phase2.md](phase2.md).
 
 ## State (2026-12-26)
 
-All steps are written on branch `phase2` and tested with stand-ins. What nobody has tried with the real thing: [todo.md](todo.md), 10. The text below is the design; where the program differs, the program is right.
+All steps are written on branch `phase2` and tested with stand-ins. Update, going back to `phase-1` and forward again ran in an Ubuntu 24.04 container: tickets, cases, agents and runs were all there. What nobody has tried with the real thing: [todo.md](todo.md), 10. The text below is the design; where the program differs, the program is right.
 
 ## Step 0: going back without losing data
 
