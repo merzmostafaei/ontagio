@@ -156,6 +156,21 @@ def test_the_release_holds_the_agent_and_no_secrets(tmp_path):
     assert not [n for n in names if n.endswith((".key", ".age", ".dump", ".log", ".env", ".zip")) or "local.json" in n or n.startswith((".git/", "server/data", "design"))]
 
 
+@pytest.mark.parametrize("system, version, ok", [("ubuntu", "24.04", 1), ("ubuntu", "26.04", 1), ("ubuntu", "22.04", 0), ("parrot", "7.5", 1), ("parrot", "7", 1), ("parrot", "6.4", 0),
+                                                 ("parrot", "", 0), ("parrot", "x", 0), ("debian", "13", 0), ("", "", 0)])
+def test_systems_of_the_installer(system, version, ok):
+    assert (shell(f'supported "{system}" "{version}"').returncode == 0) == bool(ok)
+
+
+def test_docker_packages_have_the_names_of_the_system():
+    assert shell("docker_packages ubuntu").stdout.split() == ["docker.io", "docker-compose-v2"]
+    assert shell("docker_packages parrot").stdout.split() == ["docker.io", "docker-cli", "apparmor", "docker-compose"]
+
+
+def shell(line):
+    return subprocess.run(["sh", "-euc", f'HERE="{KIT}"; . "$HERE/../server/lib.sh"; . "$HERE/common.sh"; {line}'], capture_output=True, text=True)
+
+
 def test_scripts_and_units():
     for f in [*KIT.glob("*.sh"), REPO / "deploy/make-release.sh"]:
         assert subprocess.run(["sh", "-n", f]).returncode == 0

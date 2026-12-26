@@ -15,6 +15,20 @@ ask() {
     return 1
 }
 
+# supported ID VERSION_ID, both from /etc/os-release. Parrot 7 is Debian 13 underneath.
+supported() {
+    case "$1" in ubuntu) least=24 ;; parrot) least=7 ;; *) return 1 ;; esac
+    major=${2%%.*}
+    case "$major" in ''|*[!0-9]*) return 1 ;; esac
+    [ "$major" -ge "$least" ]
+}
+
+# docker_packages ID: Docker for the Wazuh manager; the last one is "docker compose". Ubuntu's docker.io brings the command "docker" along.
+# In Debian and Parrot it is a package of its own, and without apparmor Docker starts no container where the kernel uses AppArmor.
+docker_packages() {
+    case "$1" in parrot) echo "docker.io docker-cli apparmor docker-compose" ;; *) echo "docker.io docker-compose-v2" ;; esac
+}
+
 install_laptop_units() {
     for unit in "$OPT"/current/deploy/laptop/systemd/*; do install -m 644 "$unit" "$UNITS/"; done
     mkdir -p "$UNITS/ontagio.service.d"

@@ -1,6 +1,6 @@
 #!/bin/sh
 # sudo ./deploy/laptop/install.sh [--without-wazuh] [--yes]
-# Installs Ontagio on an Ubuntu laptop that is used only for Ontagio. It checks the hardware first and asks before each change. It can be
+# Installs Ontagio on a computer with Ubuntu or Parrot OS that is used only for Ontagio. It checks the hardware first and asks before each change. It can be
 # run again at any time: it keeps data, keys and settings, and only repairs or adds what is missing. For a newer version: update.sh.
 set -eu
 HERE=$(dirname "$(readlink -f "$0")")
@@ -18,7 +18,7 @@ ARM64=50d1fbf5d9bb63c0eb283ec6061ae3bbe22ad37ec18115687303355514730874
 # --- 1. the computer. Nothing is changed here.
 [ "$(id -u)" -eq 0 ] || die "run it with sudo"
 . /etc/os-release
-[ "${ID:-}" = ubuntu ] && [ "${VERSION_ID%%.*}" -ge 24 ] || die "this needs Ubuntu 24.04 or newer. Here: ${PRETTY_NAME:-unknown}"
+supported "${ID:-}" "${VERSION_ID:-}" || die "this needs Ubuntu 24.04 or Parrot OS 7, or newer. Here: ${PRETTY_NAME:-unknown}"
 [ -d /run/systemd/system ] || die "systemd is not running here"
 MACHINE=$(uname -m)
 case "$MACHINE" in x86_64) ARCH=amd64 SUM=$AMD64 ;; aarch64) ARCH=arm64 SUM=$ARM64 ;; *) die "this processor ($MACHINE) is not supported" ;; esac
@@ -45,21 +45,26 @@ echo
 echo "  Ontagio will use this computer only for itself. It asks before each step. A step that is done already is not asked again."
 echo
 PACKAGES="postgresql python3-venv curl nftables wireguard-tools age"
-[ -z "$WAZUH" ] || PACKAGES="$PACKAGES docker.io docker-compose-v2"
+if [ -n "$WAZUH" ]; then           # a Docker that is here already stays, also if it did not come from the system's packages
+    docker=$(docker_packages "$ID")
+    { command -v docker && command -v dockerd; } > /dev/null || PACKAGES="$PACKAGES ${docker% *}"
+    docker compose version > /dev/null 2>&1 || PACKAGES="$PACKAGES ${docker##* }"
+fi
 MISSING=
 for p in $PACKAGES; do
-    [ "$(dpkg-query -W -f '${Status}' "$p" 2> /dev/null)" = "install ok installed" ] || { [ "$p" = docker.io ] && command -v docker > /dev/null; } || MISSING="$MISSING $p"
+    [ "$(dpkg-query -W -f '${Status}' "$p" 2> /dev/null)" = "install ok installed" ] || MISSING="$MISSING $p"
 done
 if [ -n "$MISSING" ]; then
-    ask "Install these packages of Ubuntu:$MISSING?" || die "stopped. Nothing was changed."
+    ask "Install these packages of $NAME:$MISSING?" || die "stopped. Nothing was changed."
     # Ontagio runs its own database. Without this, the package would also start an unused one.
     if [ ! -e /etc/postgresql-common/createcluster.conf ]; then
         mkdir -p /etc/postgresql-common
         echo "create_main_cluster = false" > /etc/postgresql-common/createcluster.conf
     fi
     DEBIAN_FRONTEND=noninteractive apt-get update -qq
+    # --no-remove: if a package would push out one that you have, it stops and changes nothing
     # shellcheck disable=SC2086
-    DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=l apt-get install -y -qq --no-install-recommends $MISSING > /dev/null || die "the packages could not be installed"
+    DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=l apt-get install -y -qq --no-remove --no-install-recommends $MISSING > /dev/null || die "the packages could not be installed"
 fi
 
 # --- 3. the program
