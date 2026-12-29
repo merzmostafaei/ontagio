@@ -1,6 +1,6 @@
-# Stage 4: the owner's answers (2026-12-27). Saved, not yet done
+# Stage 4: the owner's answers (2026-12-27). Worked into the plan on 2026-12-29
 
-Saved word for word because the usage limit was nearly reached. Next: do what this says, then stop. No stage 4 code.
+Kept word for word. The plan that follows them: [stage4-plan.md](stage4-plan.md). No stage 4 code before the yes.
 
 ---
 
