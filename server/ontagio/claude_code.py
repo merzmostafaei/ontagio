@@ -48,8 +48,9 @@ class Helpers:
         return self.lines.setdefault((org, n), Line())
 
     def on(self, org, n):
-        """Is a helper there now?"""
-        return (org, n) in self.lines and time.monotonic() - self.lines[org, n].seen < ALIVE
+        """Is a helper there now? While it works on a question it does not call; ask() ends that after its time."""
+        line = self.lines.get((org, n))
+        return bool(line and (line.given or time.monotonic() - line.seen < ALIVE))
 
     def forget(self, org, n):
         """Its key ended: whoever still waits gets nothing more."""
@@ -114,10 +115,15 @@ def setup(app, ctx):
         job = await helpers.next(*me)
         if not job:
             return answer({})
-        line = helpers.line(*me)
         if await owner(request) != me:          # the key ended while it waited here
-            line.jobs.appendleft(job)
+            if not job["done"].done():
+                job["done"].set_exception(Failed("helper_off"))
             return answer({"error": "unauthorized"}, status=401)
+        line = helpers.line(*me)
+        if request.transport is None:           # that helper is gone; the next one gets the question
+            line.jobs.appendleft(job)
+            line.bell.set()
+            return answer({})
         line.given[job["id"]] = job
         return answer({"id": job["id"], "seconds": int(job["until"] - time.monotonic() - MARGIN), "question": job["text"]})
 

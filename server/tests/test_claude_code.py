@@ -204,6 +204,38 @@ async def test_an_answer_that_comes_too_late(w):         # noqa: F811
     assert h[1].line(1, 1).given == {} and not h[1].line(1, 1).jobs
 
 
+async def test_a_busy_helper_is_there(w, me, monkeypatch):         # noqa: F811
+    """While it works on one question it does not call; that must not look like a stopped helper."""
+    h = w.ctx.runner.models.helpers
+    asked = asyncio.create_task(h.ask(1, 1, "{}", 20))
+    await asyncio.sleep(0)
+    r = await w.c.post("/helper/next", json={}, headers={"Authorization": f"Bearer {me.key}"})
+    job = await r.json()
+    h.line(1, 1).seen -= 1000
+    assert h.on(1, 1)
+    r = await w.c.post("/helper/answer", json={"id": job["id"], "said": "{}", "tokens_in": 1, "tokens_out": 2}, headers={"Authorization": f"Bearer {me.key}"})
+    assert r.status == 200 and await asked == ("{}", 1, 2)
+    h.line(1, 1).seen -= 1000
+    assert not h.on(1, 1)
+
+
+async def test_a_question_is_not_lost_with_a_helper_that_left(w, me):         # noqa: F811
+    h = w.ctx.runner.models.helpers
+    head = {"Authorization": f"Bearer {me.key}"}
+    gone = asyncio.create_task(w.c.post("/helper/next", json={}, headers=head))
+    await until(lambda: h.on(1, 1))
+    gone.cancel()
+    await asyncio.sleep(.3)
+    asked = asyncio.create_task(h.ask(1, 1, "{}", 20))
+    await asyncio.sleep(.3)
+    job = await (await w.c.post("/helper/next", json={}, headers=head)).json()
+    assert job["question"] == "{}"
+    # a new key while the question is out: whoever waits hears it at once
+    assert (await w.do("ai/connections/1", action="helper"))[0] == 200
+    with pytest.raises(models.Failed, match="helper_off"):
+        await asyncio.wait_for(asked, 2)
+
+
 async def test_the_helper_itself(tmp_path):
     x = Person(tmp_path, 1)
     code, out = await x.do("setup", typed="sk-ant-" "oat01-my-login\n")
