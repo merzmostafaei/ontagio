@@ -108,6 +108,19 @@ sudo ./deploy/laptop/update.sh
 
 مدل روی خود لپ‌تاپ (مثلاً Ollama روی پورت ۱۱۴۳۴): اول `sudo ontagio allow-model on` را بزنید و `127.0.0.1:11434` را بنویسید؛ بعد در صفحه آدرس `http://127.0.0.1:11434/v1` را وارد کنید.
 
+**با Claude Code خودتان (بدون کلید API):** در برنامهٔ **Equipo** ← «Modelo y gasto» ← «Claude Code, con tu propia sesión». اونتاجیو یک کلید برای برنامهٔ کمکی نشان می‌دهد. بعد با کاربر عادی خودتان، **بدون sudo**:
+
+</div>
+
+```sh
+python3 -B /opt/ontagio/current/helper/ontagio_claude.py setup
+python3 -B /opt/ontagio/current/helper/ontagio_claude.py run
+```
+
+<div dir="rtl">
+
+لاگین Claude فقط داخل خود Claude Code می‌ماند. اونتاجیو آن را نمی‌خواهد، نمی‌بیند و ذخیره نمی‌کند. اگر برنامهٔ کمکی روشن نباشد، هشدارها مستقیم به خود شما می‌رسند. این بخش هنوز فقط با یک برنامهٔ ساختگی امتحان شده است، نه با Claude واقعی.
+
 **بررسی عامل‌های کاتالوگ:** یک بار `sudo ontagio add-staff` را بزنید (نقش: `admin`؛ ایمیلی غیر از ایمیل حساب خودتان) و کد راه‌اندازی را نگه دارید. بعد `sudo ontagio-laptop staff on` و در مرورگر همین لپ‌تاپ `http://localhost:8091`. برای خاموش کردن: `sudo ontagio-laptop staff off`.
 
 ## ۷. پشتیبان

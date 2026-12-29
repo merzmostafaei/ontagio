@@ -87,7 +87,7 @@ class Company:
         n = (await self.do("ai/installs", c, version=self.ours(level), connection=1))[1]["id"]
         assert (await self.do(f"ai/installs/{n}", c, action="try"))[0] == 200
         await self.rest()
-        assert await self.do(f"soc/levels/{level}", c, agent=n) == (200, {})
+        assert await self.do(f"soc/levels/{level}", c, agent=n) == (200, {}), self.con.execute("SELECT sample,state,error FROM agent_runs").fetchall()
         await self.rest()
         self.api.got.clear()
         return n

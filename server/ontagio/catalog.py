@@ -181,8 +181,11 @@ async def change(con, r, me, n, b):
         await free_level(con, org, n, me["id"])         # it must be tried again as it is now
         await con.execute(f"UPDATE agent_installs SET {change_},state='active',why='' WHERE org_id=%s AND id=%s", ((value, me["id"], org, n) if action == "update" else (value, org, n)))
     elif action == "try":
-        if not await r.install(con, org, n):
+        ready = await r.install(con, org, n)
+        if not ready:
             raise Refused("agent_stopped")
+        if ready["c"]["kind"] == "claude_code" and not r.models.helpers.on(org, ready["c"]["id"]):
+            raise Refused("helper_off")
         if await one(con, "SELECT 1 FROM agent_runs WHERE org_id=%s AND install_id=%s AND ticket_id IS NULL AND asked_at>now()-interval '20 seconds'", (org, n)):
             raise Refused("wait_a_little")
     elif action == "settings":
@@ -310,7 +313,7 @@ async def state(ctx, con, user):
         tries.setdefault(r.pop("install_id"), []).append(r)
     for v in keep - {None} - set(by):
         by[v] = await one(con, f"SELECT {VERSION},false AS mine FROM agent_versions v JOIN agent_definitions d ON d.id=v.definition_id WHERE v.id=%s", (v,))
-    return {"mine": user["role"] == "customer", "demo": ctx.demo, "connections": await models.view(con, org), "installs": installs,
+    return {"mine": user["role"] == "customer", "demo": ctx.demo, "connections": [c | ({"helper_on": ctx.runner.models.helpers.on(org, c["id"])} if c["kind"] == "claude_code" else {}) for c in await models.view(con, org)], "installs": installs,
             "versions": {n: {k: x for k, x in v.items() if k != "content"} | ({"about": {k: v["content"][k] for k in ("instructions", "tools", "model")}} if v["content"] else {}) for n, v in by.items() if v},
             "catalog": [v["id"] for v in versions if newest.get((v["definition_id"], v["level"])) == v["id"]], "submitted": [v["id"] for v in versions if v["mine"]],
             "assigned": {r["level"]: r["install_id"] for r in await rows(con, "SELECT level,install_id FROM soc_levels WHERE org_id=%s AND install_id IS NOT NULL", (org,))},

@@ -28,3 +28,17 @@ A test listed here is not to be trusted blindly, and not to be ignored: if it fa
 - **Seen:** 2026-12-26, once, in a full run of `./run.sh test`. The file passed alone right after (14 of 14).
 - **Error:** `AssertionError`: `assert most == {"ontagio_app": 3, "ontagio_login": 1}`, with `{'ontagio_app': 2} != {'ontagio_app': 3}`.
 - **Cause:** probably timing: the test looks for two seconds for all requests to stand in line, and on a loaded laptop one had not arrived. Not proven.
+
+## 4. Server tests: a busy company, on a loaded laptop
+
+- **Name:** `server/tests/test_staff.py::test_a_busy_company_blocks_nobody_else`.
+- **Seen:** 2026-12-29, once, in a full run of `./run.sh test`. It passed alone right after.
+- **Error:** the answer took 4.3 s; the test allows less than 4 s.
+- **Cause:** probably the load of the laptop. Not proven.
+
+## 5. Server tests: programs that did not start in time, on a loaded laptop
+
+- **Name:** four tests of `server/tests/test_commands.py`: `test_demo_ends_cleanly`, `test_two_programs_one_database`, `test_as_a_service_it_leaves_the_database_alone`, `test_the_staff_demo`.
+- **Seen:** 2026-12-29, once, in a full run while browser checks and other tests ran beside it. `test_backup.py` was also cut off after 170 s in that run. Both files passed right after.
+- **Error:** `AssertionError: did not ...` (the program was not up in time).
+- **Cause:** probably the load. Not proven.

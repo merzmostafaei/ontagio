@@ -47,6 +47,8 @@ OTHERWISE = {
     "/api/people": "sign-in role: confirmed(), then _may() after the company's lock", f"/api/people/{N}/deactivate": "sign-in role: confirmed(), then _may() after the company's lock",
     "/api/billing/checkout": "sign-in role: door.still() locks the active person", "/api/billing/cancel": "sign-in role: door.still() locks the active person",
     "/api/billing/test/{ref}": "sign-in role: locked_user()", "/billing/webhook": "the payment provider, no person: only a signed message counts",
+    "/helper/next": "a program of this computer with its own key; it gives a question away and changes nothing: test_claude_code.py",
+    "/helper/answer": "the same; the answer goes through runner.finish() like any other",
     "/ingest": "an agent, no person: ingest.take() refuses a revoked one",
     f"/api/services/{N}/code": "uses db.acting(), only with the tunnel: test_services.py", f"/api/services/{N}/address": "uses db.acting(), only with the tunnel: test_services.py",
     "/enroll": "a one-time token, no person: enroll() asks for an active company", "/ingest/wazuh": "a program of this computer with its own key",

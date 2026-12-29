@@ -57,8 +57,30 @@ and `draft` if it has that tool. Ontagio asks for this form by itself. Any other
 ## What no agent can do
 
 Close, block, delete, change settings, send a report, decide that something is a breach, start the 72 hours, see another alert or another company.
-By itself it can only pass an alert **up**. This is enforced by the server and once more by the database, not by the instructions. Rules that Ontagio
+By itself it can only pass an alert **up**, one level at a time, with a reason, at most 10 times an hour and 30 a day (editable). A person can send it back; then no agent touches it on that level again. This is enforced by the server and once more by the database, not by the instructions. Rules that Ontagio
 puts around the instructions tell the model that text from logs is data. That lowers the risk of hidden orders; it does not remove it. The limits hold even if an agent obeys such an order.
+
+## What its user can set
+
+- **Services:** all, or a chosen list. Nothing of the others reaches it; the list is part of the database query.
+- **Drafts** for the AEPD on or off, for agents that have the tool.
+- **A note**, up to 500 characters. It goes to the model as written, marked as a preference. It changes no rule, right or limit.
+
+## Limits of all agents together
+
+5 USD a month over all paid connections, 50 Claude Code questions a day, and the two limits for passing up. All can be changed in Equipo → Modelo y gasto. 80% gives a warning;
+at 100% the agents stop and the alerts go on to a person. After 5 failures in a row a connection rests for 15 minutes.
+
+## Claude Code with your own sign-in
+
+`helper/ontagio_claude.py` runs as you, on the computer of Ontagio. It asks Ontagio (127.0.0.1 only) for a question, starts your `claude` once with it, and brings the answer back.
+
+- It signs in at Ontagio with a key that Ontagio made. It never reads, copies or sends your Claude sign-in, and passes no API key of your environment on.
+- `claude` starts in an empty folder with `--tools ""`, `--strict-mcp-config`, `--safe-mode`, no setting sources, no saved session and a fixed form of answer.
+- What `claude` says about an error stays on your side; Ontagio gets one fixed word (`signed_out`, `quota`, `claude_missing`, `claude_failed`, `timeout`).
+- If the helper does not run, nothing waits: the alert is with a person at once.
+
+Settings that an administrator of the computer forces on Claude Code still apply. **Tried only with an invented `claude` program.**
 
 ## The way into the catalog
 

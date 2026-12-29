@@ -316,6 +316,8 @@ class Runner:
         cost, tokens = models.money(c, tokens_in, MAX_ANSWER_TOKENS), tokens_in + MAX_ANSWER_TOKENS
         if why := await self.full(con, org, c, cost, tokens):
             return why
+        if c["kind"] == "claude_code" and not self.models.helpers.on(org, c["id"]):
+            return "helper_off"
         if ticket and await models.resting(con, org, c["id"]):         # a person may still try it on the samples
             return "resting"
         if (await one(con, "SELECT count(*) AS n FROM agent_runs WHERE org_id=%s AND asked_at>%s", (org, ago(3600))))["n"] >= self.per_hour:
@@ -495,7 +497,7 @@ class Runner:
     async def closed(self, org):
         """A company that ended: the keys of its models are deleted."""
         async with self.db.tenant(org) as con:
-            for c in await rows(con, "UPDATE model_connections SET removed_at=now(),key='',has_key=false WHERE org_id=%s AND removed_at IS NULL RETURNING id", (org,)):
+            for c in await rows(con, "UPDATE model_connections SET removed_at=now(),key='',has_key=false,helper='' WHERE org_id=%s AND removed_at IS NULL RETURNING id", (org,)):
                 await audit(con, org, "rules", "ai.connection_remove", f"connection:{c['id']}")
 
     async def forget(self, org):

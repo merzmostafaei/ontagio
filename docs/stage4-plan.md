@@ -1,7 +1,9 @@
 # Stage 4: the agent team. Second plan, approved 2026-12-29
 
 Written 2026-12-29. It replaces the plan of 2026-12-26 and works in the owner's [answers](stage4-answers.md) and the new [direction](direction.md): local only.
-No code of stage 4 is written. "Today" means built and tested with a fake model; **no real model has ever been connected**. "New" means what stage 4 would add.
+"Today" and "new" below mean: before and after stage 4, seen from the day of the plan. **No real model has ever been connected.**
+
+**State, 2026-12-29:** steps 1 to 6 are built on `soc-os`, with fake models only. Step 7 is left out. Step 8, merging and installing wait for the owner.
 
 ## In short
 

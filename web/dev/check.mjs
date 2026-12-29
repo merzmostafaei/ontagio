@@ -751,10 +751,21 @@ async function team(browser) {
   }
   await p.context().close();
   // near and at the limits: the same server, one changed answer
-  const r = await as(s => { const c = s.catalog; c.limits = {...c.limits, money: 5e6, month_money: 5e6, questions: 41, warn: {month: 100, day: 80}}; c.connections[0].resting = new Date(Date.now() + 6e5).toISOString(); s.tickets.forEach(t => { t.severity = 'low'; }); });
+  const r = await as(s => { const c = s.catalog; c.limits = {...c.limits, money: 5e6, month_money: 5e6, questions: 41, warn: {month: 100, day: 80}}; c.connections[0].resting = 1798560000; s.tickets.forEach(t => { t.severity = 'low'; }); });
   check('the bell tells about the agents', await r.isVisible('#osal .aidot') && (await r.getAttribute('#osal', 'aria-label')).includes('agentes de IA'));
   await r.click('#osal'); await r.waitForSelector(`${win('alerts')} [data-agent-limits]`); const note = await r.textContent('[data-agent-limits]');
-  check('80%, 100% and the rest are said, and that the alerts go on', /cantidad del mes[^]*siguen igual[^]*80 %[^]*41 \/ 50[^]*5 fallos seguidos/.test(note), note); await r.screenshot({path: join(shots, 'team-warnings.png')}); await r.context().close();
+  check('80%, 100% and the rest are said, and that the alerts go on', /cantidad del mes[^]*siguen igual[^]*80 %[^]*41 \/ 50[^]*5 fallos seguidos/.test(note) && note.includes(`hasta las ${new Date(1798560000e3).toLocaleTimeString('es-ES', {hour: '2-digit', minute: '2-digit'})}`), note); await r.screenshot({path: join(shots, 'team-warnings.png')}); await r.context().close();
+  // Claude Code with the person's own sign-in: the page as in real use, with an invented answer of the server
+  const k = await as(s => { s.demo = s.catalog.demo = false; Object.assign(s.catalog.connections[0], {kind: 'claude_code', name: 'Mi Claude', model: 'claude-haiku-5-5', consent_to: 'Claude Code', helper_on: false}); });
+  let sent = null; await k.route('**/api/ai/connections', async route => { sent = route.request().postDataJSON(); await route.fulfill({json: {id: 9, note: '', helper: 'ontagio-helper.1.9.<i>x</i>', program: '/opt/ontagio/current/helper/ontagio_claude.py'}}); });
+  await k.goto(`http://localhost:${TEAM}/#team`); await k.waitForSelector(`${win('team')} [data-os=apptab][data-v=ia]`); await k.click(`${win('team')} [data-os=apptab][data-v=ia]`);
+  check('a stopped helper is said, with questions instead of money', /Claude Code → Anthropic[^]*ayudante parado[^]*hoy 0 \/ 50/.test(await k.textContent('#agModels')));
+  await k.click('[data-ag=connect][data-n=claude_code]'); const words = await k.textContent('#dlg');
+  check('Claude Code: where the sign-in stays, what is sent, no choice of the EU, and no field for a key', /no la pide, no la ve y no la guarda[^]*Anthropic[^]*UE/.test(words) && await k.locator('#agKey').count() === 0); await k.locator('#dlg').screenshot({path: join(shots, 'team-claude-code.png')});
+  await k.fill('#acPw', pw); await k.click('#agConnect button.btn'); check('without the yes nothing is sent', sent === null);
+  await k.check('#agYes'); await k.click('#agConnect button.btn'); await k.waitForSelector('#agHelperKey');
+  check('the key of the helper, once, as text', sent.kind === 'claude_code' && sent.key === '' && sent.consent === 'Claude Code' && (await k.textContent('#agHelperKey')) === 'ontagio-helper.1.9.<i>x</i>' && (await k.textContent('#agHelperCmd')).endsWith('ontagio_claude.py setup')); await k.locator('#dlg').screenshot({path: join(shots, 'team-helper.png')});
+  await k.context().close();
   const a = await as(s => { s.user.role = 'analyst'; s.catalog.limits.warn = {month: 100, day: 100}; });
   await a.click('#ostart'); check('an analyst sees no agents, costs or warnings of them', await a.locator('#osagents, #osal .aidot').count() === 0); await a.context().close();
 }

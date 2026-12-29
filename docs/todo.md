@@ -14,6 +14,7 @@ Most important first. "Untested" means: written, but never run in the real thing
 8. **Nobody is told when the laptop itself is off.** Nothing outside watches it.
 9. **E-mails stay on the laptop** (Mailpit). A real mail account is needed to reach a person who is not at the laptop.
 10. **Untested: a real AI.** The agents ran only against an invented server on the same computer. Never tried: Claude's API with a real key, any local model (Ollama, LM Studio, vLLM), a connected Claude over MCP, the real GitHub API.
+    Also never tried: the real `claude` program with the helper. Its options were read in its help and documentation, not run; whether 60 seconds are enough on a slow laptop is unknown.
     How good the answers are is therefore unknown, also against logs that give orders to a real model. What the program and the database allow was tested.
 11. **Payments are a simulation.** No provider is connected.
 12. **Legal texts** (privacy notice, contract as a processor, the AEPD form) need a lawyer.
@@ -45,4 +46,5 @@ Most important first. "Untested" means: written, but never run in the real thing
 26. The classic dashboard and its library (gridstack) stay until stage 6 is accepted.
 27. **Later:** scheduled panel reports by e-mail.
 28. The e-mail alerts have their own language setting (Guide, alerts); a switch of the interface language does not change it.
-29. A few errors of the server that no page knows show their code after "It could not be done".
+29. The list of `reason` words (37) was written by hand. Words that a real service uses may be missing; they show as `other` with a count on the page of the service.
+30. A few errors of the server that no page knows show their code after "It could not be done".

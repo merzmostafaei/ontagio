@@ -455,6 +455,12 @@ history keeps it with name and time. The clock and the reminders keep following 
 | P.12 | What was sent is deleted after 30 days. With a breach case the list of stand-ins stays with the case; the text goes | Decided by the owner | `KEEP_TEXT`, `forget()` |
 | P.13 | "Tried" means: every sample got an answer in the right form. Whether the answers are good is shown beside what was expected, and the person decides | An automatic mark would promise too much | `try_it()`, `ours/samples.json` |
 | P.14 | DORA: notes in a table of their own, no deadlines, marked "not legally checked" | Decided by the owner; no lawyer has looked at it | `case_dora`, `agents.js` |
+| P.15 | `type` and `reason` go to a model only if they are in the fixed list; else `other`. The person sees the original, marked as not verified; `other` is counted per service for 30 days | A log must not be able to choose words for the model | `web/watch.json`, `for_model()` |
+| P.16 | An alert sent back by a person is never touched by an agent again on that level | Otherwise the two could pass it to and fro | `soc.hand_over()` |
+| P.17 | Above the limit for passing up, the alert stays open where it is, marked "the agent wanted to pass this up" | Nothing is lost or hidden | `Runner.may_pass()` |
+| P.18 | The rest after 5 failures does not stop a try by hand | A person wants to see at once whether it works again | `models.resting()` |
+| P.19 | A person's Claude Code is asked by a helper that runs as that person; Ontagio itself never starts `claude` | Ontagio runs as a system user and must not reach a home folder or a login | `helper/ontagio_claude.py`, `claude_code.py` |
+| P.20 | The helper leaves `ANTHROPIC_API_KEY` and login tokens of the environment out | Otherwise a question could be paid by a key without the person noticing | `PASS_ON` |
 
 Known limits: the count of tokens before a question is the number of its bytes, so a small limit stops earlier than it would have to. A model may still be fooled by the choice of event types and numbers that
 an attacker causes; it can then only suggest something wrong. The same person can hold two staff accounts, which "two people" cannot see.

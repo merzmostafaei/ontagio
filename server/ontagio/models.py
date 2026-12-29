@@ -38,6 +38,8 @@ class Models:
     def __init__(self, ctx):
         c = ctx.cfg["runner"]
         self.db, self.keys, self.demo, self.claude = ctx.db, ctx.keys, ctx.demo, c["anthropic_url"].rstrip("/")
+        from .claude_code import Helpers            # it needs this module first
+        self.helpers = Helpers()
         self.networks, self.tries = (ctx.services.network,), auth.Throttle(limit=10, window=600)
         self.from_settings = {outgoing.parts(self.claude)[1:]} if not self.claude.startswith("https://api.anthropic.com") else set()
 
@@ -80,6 +82,8 @@ class Models:
 
     def text(self, c, system, user, schema, most):
         """The body of the question, exactly as it is sent and kept."""
+        if c["kind"] == "claude_code":         # helper/ontagio_claude.py puts it into the options of the program
+            return json.dumps({"model": c["model"], "system": system, "user": user, "schema": schema})
         if c["kind"] != "openai":            # the demo shows the form of Claude
             return json.dumps({"model": c["model"], "max_tokens": most, "system": system, "messages": [{"role": "user", "content": user}],
                                "output_config": {"effort": "low", "format": {"type": "json_schema", "schema": schema}}})
@@ -89,6 +93,8 @@ class Models:
 
     async def ask(self, c, key, exact, text, seconds):
         """(the text of the answer, tokens in or None, tokens out or None), or Failed. Nothing from the other side goes to the log."""
+        if c["kind"] == "claude_code":
+            return await self.helpers.ask(c["org_id"], c["id"], text, seconds)
         url = self.claude + "/v1/messages" if c["kind"] == "anthropic" else c["url"] + "/chat/completions"
         try:
             status, raw = await outgoing.ask("POST", url, headers=self.headers(c, key), body=text.encode(), seconds=seconds, **self.where(c, exact))
@@ -126,7 +132,7 @@ async def add(m, door, me, b, ip):
     org, kind = me["org_id"], b.get("kind")
     c = {"kind": kind, "name": ingest._text(b.get("name", ""), 60).strip(), "model": str(b.get("model", "")).strip(), "private_network": b.get("private_network") is True}
     key, limit = b.get("key", ""), b.get("limit")
-    if kind not in ("anthropic", "openai"):
+    if kind not in ("anthropic", "openai", "claude_code"):
         raise Refused("bad_kind")
     if m.demo:
         raise Refused("only_demo")
@@ -134,7 +140,14 @@ async def add(m, door, me, b, ip):
         raise Refused("name_needed")
     if not isinstance(key, str) or len(key) > 500 or not key.isascii() or any(not 33 <= ord(x) <= 126 for x in key) or kind == "anthropic" and not key:
         raise Refused("bad_key")
-    if kind == "anthropic":
+    if kind == "claude_code":           # the person's own program; the limit is a number of questions a day (runner.RULES)
+        if c["model"] not in CLAUDE:
+            raise Refused("model_unknown")
+        if key:                         # nothing of a Claude login is ever taken here
+            raise Refused("account_key")
+        c |= {"url": "", "input_price": None, "output_price": None, "private_network": False}
+        limit = MAX_TOKENS_MONTH
+    elif kind == "anthropic":
         if c["model"] not in CLAUDE:
             raise Refused("model_unknown")
         # A sign-in of a Claude account must never be used here, also not by mistake.
@@ -151,12 +164,15 @@ async def add(m, door, me, b, ip):
         c |= {"input_price": prices[0], "output_price": prices[1]}
     if not whole(limit, MAX_MONEY if c["input_price"] is not None else MAX_TOKENS_MONTH) or not limit:
         raise Refused("limit_needed")
-    try:
-        scheme, host, port = outgoing.parts(c["url"])
-    except outgoing.Blocked as exc:
-        raise Refused(exc.code) from None
-    host = f"[{host}]" if ":" in host else host
-    to = host if (scheme, port) in (("https", 443), ("http", 80)) else f"{host}:{port}"
+    if kind == "claude_code":
+        to = "Claude Code"
+    else:
+        try:
+            scheme, host, port = outgoing.parts(c["url"])
+        except outgoing.Blocked as exc:
+            raise Refused(exc.code) from None
+        host = f"[{host}]" if ":" in host else host
+        to = host if (scheme, port) in (("https", 443), ("http", 80)) else f"{host}:{port}"
     if b.get("consent") != to:              # the page showed where the data goes, and the person said yes to exactly that
         raise Refused("consent_needed")
     await people.confirmed(door, me, b, ip, org)
@@ -165,7 +181,7 @@ async def add(m, door, me, b, ip):
     m.tries.attempt(org)
     async with m.db.tenant(org) as con:
         exact = await m.exact(con, org)
-    note = await m.test(c, key, exact)
+    note = await m.test(c, key, exact) if kind != "claude_code" else ""
     async with m.db.acting(me) as con:
         if (await one(con, "SELECT count(*) AS n FROM model_connections WHERE org_id=%s AND removed_at IS NULL", (org,)))["n"] >= MOST:
             raise Refused("too_many_connections")
@@ -176,15 +192,28 @@ async def add(m, door, me, b, ip):
         if key:
             await con.execute("UPDATE model_connections SET key=%s,has_key=true WHERE org_id=%s AND id=%s", (m.keys.seal(key, f"model:{org}:{n}"), org, n))
         await audit(con, org, me["id"], "ai.connection_add", f"connection:{n}", kind=kind, model=c["model"], consent_to=to, private_network=c["private_network"], limit=limit)
-    return {"id": n, "note": note}
+        more = await helper_key(con, org, n) if kind == "claude_code" else {}
+    return {"id": n, "note": note} | more
 
 
-async def change(con, me, n, b):
+async def helper_key(con, org, n):
+    """A new key for the helper on the person's side. It is shown once; the one before ends."""
+    from .claude_code import new_key, program
+    key, kept = new_key(org, n)
+    await con.execute("UPDATE model_connections SET helper=%s WHERE org_id=%s AND id=%s", (kept, org, n))
+    return {"helper": key, "program": program()}
+
+
+async def change(m, con, me, n, b):
     org = me["org_id"]
-    c = await one(con, "SELECT input_price FROM model_connections WHERE org_id=%s AND id=%s AND removed_at IS NULL", (org, n))
+    c = await one(con, "SELECT kind,input_price FROM model_connections WHERE org_id=%s AND id=%s AND removed_at IS NULL", (org, n))
     if not c:
         raise LookupError
-    if b.get("action") == "limit":
+    if b.get("action") == "helper" and c["kind"] == "claude_code":
+        m.helpers.forget(org, n)
+        await audit(con, org, me["id"], "ai.helper_key", f"connection:{n}")
+        return await helper_key(con, org, n)
+    if b.get("action") == "limit" and c["kind"] != "claude_code":
         limit, column = b.get("limit"), "month_money" if c["input_price"] is not None else "month_tokens"
         if not whole(limit, MAX_MONEY if column == "month_money" else MAX_TOKENS_MONTH) or not limit:
             raise Refused("limit_needed")
@@ -194,7 +223,8 @@ async def change(con, me, n, b):
         # The agents that used it stop: soc_levels first, because the database refuses a level with such an agent.
         await con.execute("UPDATE soc_levels SET install_id=NULL,changed_by=%s,changed_at=now() WHERE org_id=%s AND install_id IN (SELECT id FROM agent_installs WHERE org_id=%s AND connection_id=%s)", (me["id"], org, org, n))
         await con.execute("UPDATE agent_installs SET state='paused',why='connection' WHERE org_id=%s AND connection_id=%s AND state='active'", (org, n))
-        await con.execute("UPDATE model_connections SET removed_at=now(),key='',has_key=false WHERE org_id=%s AND id=%s", (org, n))
+        await con.execute("UPDATE model_connections SET removed_at=now(),key='',has_key=false,helper='' WHERE org_id=%s AND id=%s", (org, n))
+        m.helpers.forget(org, n)
         await audit(con, org, me["id"], "ai.connection_remove", f"connection:{n}")
     else:
         raise Refused("unknown_action")
@@ -251,7 +281,7 @@ def routes(app, ctx, m):
     async def edit(request):
         b, me = await body_of(request), request[USER]
         async with ctx.db.acting(me) as con:
-            return answer(await change(con, me, int(request.match_info["n"]), b))
+            return answer(await change(m, con, me, int(request.match_info["n"]), b))
 
     app.router.add_post("/api/ai/connections", new)
     app.router.add_post("/api/ai/connections/{n:[0-9]{1,9}}", edit)

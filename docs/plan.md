@@ -100,3 +100,4 @@ browser checks one at a time (shared lock); no test is skipped or weakened. Migr
 ### SOC OS, the new interface (from 2026-12-26)
 
 Branch `soc-os`; stages, sources and state in [soc-os-plan.md](soc-os-plan.md). Stages 1 (desktop shell, panels kept on the server), 2 (floating widgets, Equipo, Mis cosas) and 3 (search, Red interna, first page, panel export) are done on the branch and wait for the owner; main is unchanged.
+Stage 4 (agent team): steps 1 to 6 of [stage4-plan.md](stage4-plan.md) are built with fake models.

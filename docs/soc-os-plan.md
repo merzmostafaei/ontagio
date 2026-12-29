@@ -19,10 +19,10 @@ kept per person on the server (`users.lang`, also used by the e-mails). The serv
 
 | App | Address | Fed by | Missing | Stage |
 |---|---|---|---|---|
-| Equipo | team | the SOC page (who does L1 to L3) and the agents page (model and cost) | the rows with cards and dragging (stage 2); several agents and posts (stage 4) | 1, 2 |
+| Equipo | team | the SOC page (who does L1 to L3) and the agents page (model and cost) | the rows with cards and dragging (stage 2); job, services, note and limits (stage 4). Several agents and posts: postponed | 1, 2 |
 | Alertas | alerts | open tickets of `/api/state` | — | 1 |
 | Tickets, Incidentes, Equipos, VPN, Guía | tickets, incidents, hosts, vpn, guide | their pages | — | 1 |
-| Mis cosas | mine | the panels of the person and the bin | section Agentes (stage 4), sharing (stage 5) | 2 |
+| Mis cosas | mine | the panels of the person and the bin | section Agentes (stage 4, done), sharing (stage 5) | 2 |
 | Consola (demo only) | console | the response simulation | real commands: separate later work | 1 |
 | Ajustes, Plan, Personas, Mis dispositivos, Mi cuenta | settings, plans, people, devices, account | their pages | — | 1 |
 | Asistente | — | — | left out until stage 7 | 7 |
@@ -98,7 +98,7 @@ on, separators comma, semicolon and tab. Microsoft Excel has not been tried.
 | 1 | Desktop, bar, Inicio, search, shortcuts, pins, panel tabs, app windows, account menu, addresses | done |
 | 2 | Floating widgets, Equipo, the two agent widgets, Mis cosas (Paneles, Papelera). **Stop for the owner.** | done, waits for the owner |
 | 3 | Server search, Red interna, landing page with the globe. Then the panel export. | done, waits for the owner |
-| 4 | Agent team on the server. **First a plan, and the owner's yes.** | second plan (2026-12-29), [stage4-plan.md](stage4-plan.md), after the new [direction](direction.md); waits for the owner |
+| 4 | Agent team on the server. **First a plan, and the owner's yes.** | steps 1 to 6 of [stage4-plan.md](stage4-plan.md) done with fake models; a real model waits for the owner |
 | 5 | Everything on other screens, sharing a panel | |
 | 6 | Remove dead code, guides, speed, accessibility | |
 | 7 | Floating assistant. **First a plan, and the owner's yes.** | |
