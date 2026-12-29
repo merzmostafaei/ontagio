@@ -241,6 +241,12 @@ def setup(app, ctx):
             raise LookupError
         return answer(x)
 
+    async def limits(request):
+        b, me = await body_of(request), request[USER]
+        async with ctx.db.acting(me) as con:
+            return answer(await runner.set_rules(con, me, b))
+
+    app.router.add_post("/api/ai/limits", limits)
     app.router.add_post("/api/ai/installs", add)
     app.router.add_post("/api/ai/installs/{n:[0-9]{1,9}}", edit)
     app.router.add_post("/api/ai/catalog", offer)
@@ -249,6 +255,11 @@ def setup(app, ctx):
 
 
 VERSION = "v.id,v.definition_id,d.repo,v.commit,v.name,v.creator,v.version,v.level,v.state,v.note,v.submitted_at,v.reviewed_at,v.content"
+
+
+async def limits_of(con, org):
+    n = await one(con, "SELECT count(*) FILTER (WHERE ts>now()-interval '1 hour') AS passed_hour,count(*) AS passed_day FROM handovers WHERE org_id=%s AND actor='ai' AND to_level<>from_level AND ts>now()-interval '1 day'", (org,))
+    return {k: v for k, v in (await runner.rules_of(con, org)).items() if k != "changed_at"} | n
 
 
 async def state(ctx, con, user):
@@ -286,5 +297,5 @@ async def state(ctx, con, user):
             "versions": {n: {k: x for k, x in v.items() if k != "content"} | ({"about": {k: v["content"][k] for k in ("instructions", "tools", "model")}} if v["content"] else {}) for n, v in by.items() if v},
             "catalog": [v["id"] for v in versions if newest.get((v["definition_id"], v["level"])) == v["id"]], "submitted": [v["id"] for v in versions if v["mine"]],
             "assigned": {r["level"]: r["install_id"] for r in await rows(con, "SELECT level,install_id FROM soc_levels WHERE org_id=%s AND install_id IS NOT NULL", (org,))},
-            "cost": cost, "runs": runs, "tries": tries, "samples": [{k: s[k] for k in ("id", "levels", "title", "expect")} for s in runner.SAMPLES],
+            "limits": await limits_of(con, org), "cost": cost, "runs": runs, "tries": tries, "samples": [{k: s[k] for k in ("id", "levels", "title", "expect")} for s in runner.SAMPLES],
             "claude": [{"model": m, "input": p[0], "output": p[1]} for m, p in models.CLAUDE.items()], "price_checked": models.PRICE_CHECKED}

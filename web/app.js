@@ -53,7 +53,7 @@ const ERR = {
   bad_aware_at: ['Indica una hora válida, no futura', 'Enter a valid time, not in the future'], reason_needed: ['Escribe el motivo (mínimo 10 letras)', 'Write the reason (10 letters or more)'],
   busy: ['Ahora hay mucho trabajo y no se ha hecho nada. Prueba en unos segundos. Si escribiste un código, puede que ya no valga: usa el siguiente.', 'It is busy right now and nothing was done. Try again in a few seconds. If you typed a code, it may be used up: take the next one.'],
   not_allowed: ['Tu cuenta no tiene permiso para esto', 'Your account may not do this'],
-  why_needed: ['Escribe por qué', 'Write why'], not_a_worker: ['Esa persona no puede trabajar en alertas', 'That person cannot work on alerts'], already_l3: ['Ya está en L3', 'It is already at L3'],
+  why_needed: ['Escribe por qué', 'Write why'], not_a_worker: ['Esa persona no puede trabajar en alertas', 'That person cannot work on alerts'], already_l3: ['Ya está en L3', 'It is already at L3'], not_passed: ['Esta alerta no se puede devolver', 'This alert cannot be sent back'], bad_limit: ['Ese límite no vale', 'That limit is not valid'],
   not_suggested: ['Algo ha cambiado en una de estas alertas. No se ha cerrado ninguna: míralas otra vez.', 'Something changed in one of these alerts. None was closed: look at them again.'],
   name_needed: ['Falta el nombre', 'The name is missing'], name_long: ['El nombre es demasiado largo (24 como máximo)', 'The name is too long (24 at most)'],
   last_panel: ['El último panel no se puede borrar', 'The last panel cannot be deleted'], last_open_panel: ['Siempre hay un panel abierto', 'One panel is always open'],

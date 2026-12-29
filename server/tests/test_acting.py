@@ -30,6 +30,7 @@ CHANGES = {
     "/api/tickets/close": ("tickets/close", {"numbers": [4]}),
     f"/api/incidents/{N}/dora": ("incidents/1/dora", {"fields": {"cause": "x"}}),
     f"/api/ai/connections/{N}": ("ai/connections/1", {"action": "limit", "limit": 5}),
+    "/api/ai/limits": ("ai/limits", {"passes_hour": 3}),
     "/api/ai/installs": ("ai/installs", {"version": 2, "connection": 1}),
     f"/api/ai/installs/{N}": ("ai/installs/1", {"action": "pause"}),
 }

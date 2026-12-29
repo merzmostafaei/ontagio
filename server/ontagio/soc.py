@@ -5,7 +5,7 @@ who is still there (soc_person() in 0018). Nothing here closes an alert without 
 from . import ingest
 from .db import WORK, audit, lock_org, one, rows
 from .errors import Refused
-from .rules import QUIET, close, mark
+from .rules import QUIET, STAGE, close, mark
 from .web_tools import USER, answer, body_of
 
 DEFAULTS = {}
@@ -33,21 +33,30 @@ async def worker(con, org, user_id):
     return user_id
 
 
-async def hand_over(con, org, ticket, who, to_level, to_user, reason, person_only=True):
+async def hand_over(con, org, ticket, who, to_level, to_user, reason, person_only=True, run=None):
     """The caller holds lock_org. who: the number of a person, or the name of a program. to_user None: the person of that level.
-    person_only: no agent works on it while it stays on this level."""
+    person_only: no agent works on it while it stays on this level. run: of an agent that passes it up: its number, agent, model and what it said."""
     person = who if isinstance(who, int) else None
     if to_level != ticket["stage"]:
         await con.execute("UPDATE tickets SET stage=%s WHERE org_id=%s AND id=%s", (to_level, org, ticket["id"]))
     await con.execute("INSERT INTO ticket_work(org_id,ticket_id,level,user_id,reason,person_only) VALUES(%s,%s,%s,%s,%s,%s) ON CONFLICT (org_id,ticket_id) DO UPDATE "
                       "SET level=EXCLUDED.level,user_id=EXCLUDED.user_id,reason=EXCLUDED.reason,person_only=EXCLUDED.person_only,since=now()", (org, ticket["id"], to_level, to_user, reason, person_only))
-    await con.execute("INSERT INTO handovers(org_id,ticket_id,actor,by_user,from_level,to_level,to_user,reason) VALUES(%s,%s,%s,%s,%s,%s,%s,%s)",
-                      (org, ticket["id"], "user" if person else who, person, ticket["stage"], to_level, to_user, reason))
+    await con.execute("INSERT INTO handovers(org_id,ticket_id,actor,by_user,from_level,to_level,to_user,reason,run_id,agent,model,said) VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)",
+                      (org, ticket["id"], "user" if person else who, person, ticket["stage"], to_level, to_user, reason, *(run or (None, "", "", ""))))
     mark(con)
 
 
+# From which level an open alert was passed up to where it is now.
+CAME = "(SELECT h.from_level FROM handovers h WHERE h.org_id=t.org_id AND h.ticket_id=t.id AND h.to_level=t.stage AND h.from_level<t.stage ORDER BY h.id DESC LIMIT 1)"
+
+
+def way_back(t):
+    """The level to which a person may send this alert back, or None: only where it came from, and never below the level of its severity."""
+    return t["came"] if t["came"] and not t["verdict"] and STAGE[t["severity"]] <= t["came"] else None
+
+
 async def ticket_action(con, user, t, body):
-    """'pass' (to the next level) and 'assign' (to somebody on the same level); the rest is in cases.py."""
+    """'pass' (to the next level), 'back' (to where it came from) and 'assign' (to somebody on the same level); the rest is in cases.py."""
     org, n = user["org_id"], t["number"]
     if body["action"] == "pass":
         if t["stage"] == "L3":
@@ -55,6 +64,12 @@ async def ticket_action(con, user, t, body):
         to = LEVELS[LEVELS.index(t["stage"]) + 1]
         await hand_over(con, org, t, user["id"], to, None, reason_of(body, needed=True), person_only=False)
         await audit(con, org, user["id"], "ticket.escalate", f"ticket:{n}", stage=to)
+    elif body["action"] == "back":
+        to = way_back(await one(con, f"SELECT t.*,{CAME} AS came FROM tickets t WHERE t.org_id=%s AND t.id=%s", (org, t["id"])))
+        if not to:
+            raise Refused("not_passed")
+        await hand_over(con, org, t, user["id"], to, None, reason_of(body, needed=True))          # person_only: no agent touches it again there
+        await audit(con, org, user["id"], "ticket.back", f"ticket:{n}", stage=to)
     else:
         person = await worker(con, org, body.get("user"))
         await hand_over(con, org, t, user["id"], t["stage"], person, reason_of(body))
@@ -99,15 +114,15 @@ async def state(ctx, con, user):
     people = {p["id"]: p for p in await rows(con, f"SELECT id,name,email,role FROM users WHERE org_id=%s AND {WORKERS} ORDER BY id", (org,))}
     levels = {r["level"]: r | {"open": 0} for r in await rows(con, "SELECT l AS level,soc_person(%s,l) AS person FROM unnest(%s::text[]) l", (org, list(LEVELS)))}
     tickets, suggested = {}, {}
-    for t in await rows(con, f"SELECT t.number,t.stage,w.user_id,w.reason,{SUGGESTED} AS suggested FROM tickets t LEFT JOIN ticket_work w ON w.org_id=t.org_id AND w.ticket_id=t.id "
+    for t in await rows(con, f"SELECT t.number,t.stage,t.severity,t.verdict,{CAME} AS came,w.user_id,w.reason,{SUGGESTED} AS suggested FROM tickets t LEFT JOIN ticket_work w ON w.org_id=t.org_id AND w.ticket_id=t.id "
                         "AND w.level=t.stage WHERE t.org_id=%(org)s AND t.stage<>'closed'", {"quiet": QUIET, "org": org}):
         levels[t["stage"]]["open"] += 1
         taken = t["user_id"] in people
-        tickets[t["number"]] = {"person": t["user_id"] if taken else levels[t["stage"]]["person"], "taken": taken, "reason": t["reason"] or ""}
+        tickets[t["number"]] = {"person": t["user_id"] if taken else levels[t["stage"]]["person"], "taken": taken, "reason": t["reason"] or "", "back": way_back(t)}
         if t["suggested"]:
             suggested[t["number"]] = t["suggested"]
     history = {}
-    for h in await rows(con, "SELECT * FROM (SELECT t.number,h.id,h.ts,h.actor,h.by_user,h.from_level,h.to_level,h.to_user,h.reason FROM handovers h JOIN tickets t ON t.org_id=h.org_id AND t.id=h.ticket_id "
+    for h in await rows(con, "SELECT * FROM (SELECT t.number,h.id,h.ts,h.actor,h.by_user,h.from_level,h.to_level,h.to_user,h.reason,h.run_id,h.agent,h.model,h.said FROM handovers h JOIN tickets t ON t.org_id=h.org_id AND t.id=h.ticket_id "
                         "WHERE h.org_id=%s ORDER BY h.id DESC LIMIT 500) x ORDER BY id", (org,)):
         history.setdefault(h.pop("number"), []).append(h)
     names = {r["id"]: r["email"] for r in await rows(con, "SELECT id,email FROM users WHERE org_id=%s", (org,))} if history else {}

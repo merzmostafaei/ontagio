@@ -48,11 +48,11 @@ export default kit => {
     const next = {L1: 'L2', L2: 'L3'}[t.stage], hint = s().suggested[t.number];
     return `<div class="note" id="socBox" style="margin-top:14px">${frow(L('La lleva', 'Handled by'), label(person(work.person)))}${work.reason ? `<p class="cap" style="margin:6px 0">${reason(work.reason)}</p>` : ''}
       ${!s().works ? '' : `${hint ? `<div class="row" style="margin:8px 0"><span style="flex:1">${L(...WHY[hint])}.</span><button type="button" class="btn sm" data-soc-confirm="${t.number}">${L('Confirmar y cerrar', 'Confirm and close')}</button></div>` : ''}
-      <details><summary>${L('Pasar a otra persona o nivel', 'Pass to another person or level')}</summary><form id="socPass" data-n="${t.number}"><div class="field"><label for="socWho">${L('A quién', 'To whom')}</label><select id="socWho">${next ? `<option value="next">${L(`Al nivel siguiente, ${next}`, `To the next level, ${next}`)}</option>` : ''}${options(next ? 0 : work.person)}</select></div>
+      <details><summary>${L('Pasar a otra persona o nivel', 'Pass to another person or level')}</summary><form id="socPass" data-n="${t.number}"><div class="field"><label for="socWho">${L('A quién', 'To whom')}</label><select id="socWho">${next ? `<option value="next">${L(`Al nivel siguiente, ${next}`, `To the next level, ${next}`)}</option>` : ''}${work.back ? `<option value="back">${L(`Devolver a ${work.back} (allí ya no la toca ningún agente)`, `Send back to ${work.back} (no agent touches it there again)`)}</option>` : ''}${options(next || work.back ? 0 : work.person)}</select></div>
         <div class="field"><label for="socWhy">${L('Por qué', 'Why')}</label><textarea id="socWhy" maxlength="500"></textarea></div><button class="btn ghost sm">${L('Pasar', 'Pass')}</button></form></details>`}${steps(t)}</div>`;
   }
   const steps = t => { const list = s().handovers[t.number] || []; return list.length ? `<details id="socSteps"><summary>${L('Por quién ha pasado', 'Who had it')} (${list.length})</summary>${list.map(h =>
-    `<div class="frow"><span>${kit.date(h.ts)} · ${kit.who(h.by)} · ${h.from_level === h.to_level ? h.to_level : `${h.from_level} → ${h.to_level}`}${h.to ? ' · ' + kit.who(h.to) : ''}</span><span>${reason(h.reason)}</span></div>`).join('')}</details>` : ''; };
+    `<div class="frow"><span>${kit.date(h.ts)} · ${kit.who(h.by)} · ${h.from_level === h.to_level ? h.to_level : `${h.from_level} → ${h.to_level}`}${h.to ? ' · ' + kit.who(h.to) : ''}</span><span>${reason(h.reason)}</span></div>${h.said ? `<p class="cap" style="margin:0 0 6px">✦ ${esc(h.agent)} · ${esc(h.model)} · #${h.run_id}: ${kit.agents.real(h.said, t.number, h.run_id)}</p>` : ''}`).join('')}</details>` : ''; };
 
   // The cards under the rows of the team, in the new interface.
   kit.socCards = () => suggested() + (s().works ? mine() : '');
@@ -79,7 +79,7 @@ export default kit => {
       }
       if (f.id !== 'socPass') return false;
       const to = $('#socWho').value, reason = $('#socWhy').value;
-      after(api('tickets/' + f.dataset.n, to === 'next' ? {action: 'pass', reason} : {action: 'assign', user: +to, reason}).then(kit.closeDialog), done());
+      after(api('tickets/' + f.dataset.n, to === 'next' || to === 'back' ? {action: to === 'next' ? 'pass' : 'back', reason} : {action: 'assign', user: +to, reason}).then(kit.closeDialog), done());
       return true;
     },
   };

@@ -12,6 +12,7 @@ export default kit => {
   // Why an alert is with a person. The codes come from runner.py.
   const WHY = {
     done: ['El agente la ha mirado; decide tú', 'The agent looked at it; you decide'], unsure: ['El agente no está seguro', 'The agent is not sure'], passed: ['El agente la pasó de nivel', 'The agent passed it up'],
+    wanted_up: ['El agente quería pasarla de nivel, pero se llegó al límite', 'The agent wanted to pass this up, but the limit is reached'],
     timeout: ['El agente tardó demasiado', 'The agent took too long'], limit: ['Se llegó al límite de gasto del mes', 'The cost limit of the month is reached'], busy: ['Demasiadas consultas en una hora', 'Too many questions in one hour'],
     stopped: ['El agente se paró', 'The agent was stopped'], disabled: ['Ontagio desactivó el agente', 'Ontagio disabled the agent'], bad_answer: ['El agente respondió sin la forma acordada', 'The agent did not answer in the agreed form'],
     too_big: ['Demasiados datos para este modelo', 'Too much data for this model'], too_long: ['La respuesta era demasiado larga', 'The answer was too long'], error: ['El agente falló', 'The agent failed'], broken: ['Se cortó la conexión con el modelo', 'The connection to the model broke'],
@@ -173,7 +174,7 @@ export default kit => {
     // For the SOC page.
     of: l => ({choices: s().installs.filter(i => v(i.version_id).level === l && i.tried_at && i.state === 'active' && stateOf(i) !== 'disabled'), chosen: s().assigned[l], name: i => esc(v(i.version_id).name), state: i => pill(STATE, stateOf(i)), install: inst,
       cost: s().cost[l] ? (s().cost[l].money ? usd(s().cost[l].money) : tokens(s().cost[l].tokens)) : '—'}),
-    why: code => why(code),
+    why: code => why(code), real: (text, n, id) => real(text, (s().runs[n] || []).find(r => r.id === id)?.names),
     onClick(e, q) { const b = q('[data-ag]'); if (!b) return false; b.disabled = true; Promise.resolve(ACT[b.dataset.ag](b.dataset.n, b)).finally(() => { b.disabled = false; }); return true; },
     onChange(el) { if (!el.closest?.('#agConnect')) return false; consent(); return true; },
     onSubmit(f) { if (!FORM[f.id]) return false; const b = $('button:not([type=button])', f); b.disabled = true; Promise.resolve(FORM[f.id](f)).finally(() => { b.disabled = false; }); return true; },

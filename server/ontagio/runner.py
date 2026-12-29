@@ -17,6 +17,7 @@ from psycopg.types.json import Jsonb
 
 from . import agents_format, cases, models, soc, watch
 from .db import ago, audit, lock_org, now, one, rows
+from .errors import Refused
 from .rules import SEVERITIES
 
 log = logging.getLogger("ontagio")
@@ -172,6 +173,8 @@ def read_answer(said, content, events):
             if not isinstance(a["draft"], dict) or set(a["draft"]) != set(DRAFT):
                 raise ValueError
             out["draft"] = {k: v for k in DRAFT if (v := _plain(a["draft"][k], 0, 2000))}
+        if len(re.findall(r"[^\W\d_]", out["reason"].replace("[...]", ""))) < 3:
+            raise ValueError            # no reason, no answer
         return out
     except (KeyError, TypeError, ValueError, RecursionError):
         raise models.Failed("bad_answer") from None
@@ -184,6 +187,26 @@ def sample_given(s):
             "events": [{"ts": t0 + timedelta(minutes=e["minute"]), "kind": e["kind"], "service": e.get("service", ""), "src_ip": e.get("from", ""), "suspicious": e.get("suspicious", False), "data": e.get("data", {})} for e in s["events"]],
             "service": {"system": "linux", "has": s["has"], "wazuh": False},
             "related": [x | {"first_ts": t0 + timedelta(minutes=x["minute"]), "open": True, "same": x["same"]} for x in s.get("related", [])]}
+
+
+# What all agents of a company together may do, and the highest value a person can set. 0023 has the same defaults.
+RULES = {"passes_hour": (10, 0, 1000), "passes_day": (30, 0, 10_000), "month_money": (5_000_000, 1, models.MAX_MONEY), "questions_day": (50, 0, 10_000)}
+
+
+async def rules_of(con, org):
+    r = await one(con, "SELECT passes_hour,passes_day,month_money,questions_day,changed_at FROM ai_rules WHERE org_id=%s", (org,))
+    return r or {k: v[0] for k, v in RULES.items()} | {"changed_at": None}
+
+
+async def set_rules(con, me, b):
+    new = {k: b[k] for k in RULES if k in b}
+    if not new or any(isinstance(v, bool) or not isinstance(v, int) or not RULES[k][1] <= v <= RULES[k][2] for k, v in new.items()):
+        raise Refused("bad_limit")
+    r = await rules_of(con, me["org_id"]) | new
+    await con.execute("INSERT INTO ai_rules(org_id,passes_hour,passes_day,month_money,questions_day,changed_by) VALUES(%s,%s,%s,%s,%s,%s) ON CONFLICT (org_id) DO UPDATE SET passes_hour=EXCLUDED.passes_hour,"
+                      "passes_day=EXCLUDED.passes_day,month_money=EXCLUDED.month_money,questions_day=EXCLUDED.questions_day,changed_by=EXCLUDED.changed_by,changed_at=now()", (me["org_id"], *(r[k] for k in RULES), me["id"]))
+    await audit(con, me["org_id"], me["id"], "ai.limits", "agents", **new)
+    return {}
 
 
 class Runner:
@@ -312,6 +335,12 @@ class Runner:
     async def to_person(self, con, org, t, why):
         await soc.hand_over(con, org, t, "ai", t["stage"], None, "agent:" + why)
 
+    async def may_pass(self, con, org):
+        """The caller holds the company's lock, so two agents cannot take the last place both."""
+        limit = await rules_of(con, org)
+        n = await one(con, "SELECT count(*) FILTER (WHERE ts>%s) AS hour,count(*) AS day FROM handovers WHERE org_id=%s AND actor='ai' AND to_level<>from_level AND ts>%s", (ago(3600), org, ago(86400)))
+        return n["hour"] < limit["passes_hour"] and n["day"] < limit["passes_day"]
+
     async def work(self, org, job):
         """Asks and finishes. Whatever happens on the way, finish() is reached."""
         given, code, tokens = None, "", (None, None)
@@ -370,8 +399,11 @@ class Runner:
             if t["stage"] != i["level"] or t["verdict"] or await one(con, "SELECT 1 FROM ticket_work WHERE org_id=%s AND ticket_id=%s AND level=%s AND person_only", (org, t["id"], t["stage"])):
                 return given                    # a person was faster; the suggestion can still be read
             if given and given["result"] == "pass_up" and given["confidence"] != "low" and t["stage"] in NEXT:
-                await soc.hand_over(con, org, t, "ai", NEXT[t["stage"]], None, "agent:passed", person_only=False)
-                await audit(con, org, "ai", "ticket.escalate", f"ticket:{t['number']}", stage=NEXT[t["stage"]], run=job["id"])
+                if await self.may_pass(con, org):
+                    await soc.hand_over(con, org, t, "ai", NEXT[t["stage"]], None, "agent:passed", person_only=False, run=(job["id"], i["name"], c["model"], given["reason"]))
+                    await audit(con, org, "ai", "ticket.escalate", f"ticket:{t['number']}", stage=NEXT[t["stage"]], run=job["id"], agent=i["name"], model=c["model"], reason=given["reason"][:1000])
+                else:
+                    await self.to_person(con, org, t, "wanted_up")          # it stays open where it is
             else:
                 await self.to_person(con, org, t, code if not given else "unsure" if given["result"] == "unsure" or given["confidence"] == "low" else "done")
             if given and given.get("draft"):
