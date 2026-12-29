@@ -357,7 +357,7 @@ def test_the_proxy_knows_every_entrance():
     assert {"/", "/ingest", "/mcp", "/healthz", "/static"} <= served
     for path in served:
         known = path in passed or f"{path}/*" in passed or any(p.endswith("/*") and path.startswith(p[:-1]) for p in passed)
-        assert known != path.startswith(("/demo/", "/ingest/wazuh")), path             # the last is only for a program of the same computer
+        assert known != path.startswith(("/demo/", "/ingest/wazuh", "/helper/")), path          # the last two are only for programs of the same computer
 
 
 # --- the Python packages
