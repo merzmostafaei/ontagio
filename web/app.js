@@ -359,13 +359,13 @@ function followLang() {
   if (classic) shell();
 }
 // The new interface: Equipo and the contents of the widgets. The rows of the team replace the table of the SOC page there.
-const team = createTeam({L, esc, $, state, api, toast: m => toast(m), fail: e => fail(e), agents: {of: l => kit.agents.of(l)}, socCards: () => kit.socCards(), refresh: () => refresh(true),
+const team = createTeam({L, esc, $, state, api, toast: m => toast(m), fail: e => fail(e), agents: kit.agents, socCards: () => kit.socCards(), refresh: () => refresh(true),
   undo: (m, f) => desk.undo(m, f), dragging: v => desk.hold(v)});
 const bodies = createBodies({L, esc, state, lang: () => lang, w, RULE, SEV, ago, clockEl, urgent, empty, frow, team, allowed, agents: {of: l => kit.agents.of(l)},
   classic: k => WIDGETS[k === 'detect' ? 'ai' : k].html()});
 const deskPage = k => k === 'soc' ? `<section class="sec on">${PARTS.map(p => p.top?.(k) || '').join('')}${team.page()}</section>` : pageHtml(k);
 if (!classic) desk = createDesk({bodies, L, esc, $, $$, state, lang: () => lang, setLang, allowed, page: deskPage, opened, ticket: n => openTicket(n), breach: n => caseDialog(n), rule: r => Object.hasOwn(RULE, r) ? L(RULE[r][0], RULE[r][1]) : r,
-  classic: setClassic, logout, api, dialog: (t, h) => dialog(t, h), dlg: $('#dlg'), toast: m => toast(m), fail: e => fail(e), refresh: () => refresh(), who: a => who(a), date: t => date(t), keep: d => { deskSeq++; S.desk = d; }});
+  classic: setClassic, logout, api, dialog: (t, h) => dialog(t, h), dlg: $('#dlg'), agents: kit.agents, toast: m => toast(m), fail: e => fail(e), refresh: () => refresh(), who: a => who(a), date: t => date(t), keep: d => { deskSeq++; S.desk = d; }});
 
 // --- dialogs
 const dlg = $('#dlg');

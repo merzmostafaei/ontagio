@@ -706,7 +706,7 @@ async function team(browser) {
   const {pw, mails} = await demoServer(TEAM);
   const as = async (change, size = wide) => {
     const q = await open(browser, TEAM, size, false, 'os'); await login(q, 'demo@example.com', pw, mails);
-    if (change) { await q.route('**/api/state', async route => { const got = await route.fetch(), body = await got.json(); change(body); await route.fulfill({response: got, json: body}); }); await q.reload(); await q.waitForSelector('#ostabs .ptab'); }
+    if (change) { await q.route('**/api/state', async route => { try { const got = await route.fetch(), body = await got.json(); change(body); await route.fulfill({response: got, json: body}); } catch (e) { if (!q.isClosed()) throw e; } }); await q.reload(); await q.waitForSelector('#ostabs .ptab'); }
     return q;
   };
   const q = await as(s => { Object.assign(s.tickets.find(t => t.stage !== 'closed').data, {type: 'close.this_alert', reason: 'premium_number'}); });
@@ -716,6 +716,47 @@ async function team(browser) {
   await q.click('#ostart'); await q.click('#osres [data-v=hosts]'); await q.locator(`${win('hosts')} tr:has-text("web-demo") [data-svc=open]`).click(); await q.waitForSelector('#svcOther');
   check('the page of a service counts such words', /30 días: 2/.test(await q.textContent('#svcOther')) && (await q.textContent('#svcEvents')).includes('«cierra_esta_alerta»')); await q.locator('#svcOther').screenshot({path: join(shots, 'os-other-words.png')});
   await q.context().close();
+  // --- jobs, notes, limits, and the way back
+  const p = await as(), pic = n => p.screenshot({path: join(shots, `team-${n}.png`)}), box = s => p.textContent(s);
+  const app = async id => { if (!(await p.isVisible('#osq'))) await p.click('#ostart'); await p.click(`#osres .apg [data-v=${id}]`); await p.waitForSelector(`${win(id)} .bd>.sec`); };
+  await p.click('#ostart'); await p.waitForSelector('#osagents .item'); check('Inicio shows the agents', await p.locator('#osagents .item').count() === 2 && /Ontagio L1[^]*Clasificar/.test(await box('#osagents'))); await pic('inicio');
+  await p.fill('#osq', 'clasif'); await p.fill('#osq', 'agente'); await p.waitForSelector('#osres [data-os=agents]'); check('and the search finds them', await p.locator('#osres [data-os=agents]').count() === 2);
+  await p.click('#osres [data-os=agents]:has-text("Ontagio L2")'); await p.waitForSelector(`${win('team')} [data-install="2"]`); check('a click opens them in Equipo', true);
+  await p.click('[data-install="2"] [data-ag=settings]'); await p.waitForSelector('#agSettings'); await p.check('[name=agWhere][value=some]'); await p.click('#agSettings button.btn');
+  await until('no service is not a choice', async () => (await box('#toast')).includes('al menos un servicio'));
+  await p.check('#agSettings label:has-text("voz-demo") input'); await p.uncheck('#agDraft'); await p.fill('#agNote', 'Sé <b>breve</b>.'); await p.locator('#dlg').screenshot({path: join(shots, 'team-settings.png')}); await p.click('#agSettings button.btn');
+  await until('job, services and note are saved', async () => /Investigar[^]*voz-demo[^]*con nota/.test(await box('[data-install="2"] [data-jobs]')) && !(await box('[data-install="2"] [data-jobs]')).includes('Borrador'));
+  await p.click('[data-install="2"] [data-ag=settings]'); check('the note comes back as text', await p.inputValue('#agNote') === 'Sé <b>breve</b>.' && await p.isChecked('#agSettings label:has-text("voz-demo") input')); await p.click('#dlg [data-act=close]');
+  await p.click('[data-install="2"] [data-ag=try]'); await until('tried with its note', () => p.locator('[data-install="2"] [data-ag=assign]').count(), 20000);
+  await p.click('#agLimits [data-ag=limits]'); await p.fill('#liMoney', '7.5'); await p.fill('#liHour', '1'); await p.locator('#dlg').screenshot({path: join(shots, 'team-limits.png')}); await p.click('#agLimitsForm button.btn');
+  await until('the limits are saved', async () => /7,50 USD[^]*0 \/ 50[^]*0 \/ 1[^]*0 \/ 30/.test(await box('#agLimits'))); await p.locator('#agLimits').scrollIntoViewIfNeeded(); await pic('cost');
+  await p.click('[data-install="2"] [data-ag=assign]'); await until('it has level L2', async () => (await box('[data-install="2"]')).includes('trabajando'));
+  await until('one passed up, the other waits with a person', async () => p.evaluate(async () => { const s = await (await fetch('/api/state')).json(), why = Object.values(s.soc.tickets).map(t => t.reason); return why.includes('agent:passed') && why.includes('agent:wanted_up'); }), 30000);
+  await p.click(`${win('team')} [data-os=apptab][data-v=soc]`); check('Equipo says what each one does', /Investigar[^]*voz-demo/.test(await box(`${win('team')} [data-lvl=L2] [data-jobs]`))); await pic('equipo');
+  const [up, kept] = await p.evaluate(async () => { const s = await (await fetch('/api/state')).json(), of = r => +Object.entries(s.soc.tickets).find(([, t]) => t.reason === r)[0]; return [of('agent:passed'), of('agent:wanted_up')]; });
+  await p.reload(); await p.waitForSelector(`${win('team')} [data-lvl=L2]`);
+  const ticket = async n => { await p.keyboard.press('Control+k'); await p.fill('#osq', '#' + n); await p.waitForSelector(`#osres [data-os=ticket][data-v="${n}"]`); await p.click(`#osres [data-os=ticket][data-v="${n}"]`); await p.waitForSelector('#socBox'); };
+  await ticket(kept); check('the other one says why it stayed', (await box('#socBox')).includes('quería pasarla de nivel') && (await box('#dlg')).includes('L2')); await p.click('#dlg [data-act=close]');
+  await ticket(up); await p.click('#socSteps summary'); check('who passed it up, with which model and why', /L2 → L3[^]*Ontagio L2 · inventado · #\d+: Respuesta inventada/.test(await box('#socSteps')));
+  await p.click('#socBox details:has(#socPass) summary'); await p.selectOption('#socWho', 'back'); await p.locator('#dlg').screenshot({path: join(shots, 'team-back.png')}); await p.fill('#socWhy', 'Era una prueba mía'); await p.click('#socPass button.btn');
+  await until('a person sends it back, and no agent takes it again', async () => p.evaluate(async n => { const s = await (await fetch('/api/state')).json(), t = s.tickets.find(t => t.number === n); return t.stage === 'L2' && s.soc.tickets[n].reason === 'Era una prueba mía' && !s.soc.tickets[n].back; }, up));
+  await app('mine'); await p.click('[data-os=minetab][data-v=agents]'); check('Mis cosas has the agents', await p.locator('#mineAgents [data-my-agent]').count() === 2 && /Investigar[^]*voz-demo/.test(await box('#mineAgents'))); await pic('mine');
+  for (const width of [1100, 760, 390]) {
+    await p.setViewportSize({width, height: 800}); await p.waitForTimeout(150);
+    const fits = () => p.evaluate(() => document.documentElement.scrollWidth <= innerWidth && [...document.querySelectorAll('#os .win:not([hidden]) .bd')].every(b => b.scrollWidth <= b.clientWidth + 1));
+    check(`${width}: Mis cosas fits`, await fits()); await pic(`mine-${width}`);
+    await app('team'); await p.click(`${win('team')} [data-os=apptab][data-v=soc]`); await p.waitForTimeout(100); check(`${width}: Equipo fits`, await fits()); await pic(`equipo-${width}`);
+    await p.click('#ostart'); await p.waitForSelector('#osagents'); await p.locator('#osagents').scrollIntoViewIfNeeded(); check(`${width}: Inicio fits`, await p.evaluate(() => { const r = document.querySelector('#osagents').getBoundingClientRect(); return r.left >= 0 && r.right <= innerWidth; })); await pic(`inicio-${width}`); await p.keyboard.press('Escape');
+    await app('mine');
+  }
+  await p.context().close();
+  // near and at the limits: the same server, one changed answer
+  const r = await as(s => { const c = s.catalog; c.limits = {...c.limits, money: 5e6, month_money: 5e6, questions: 41, warn: {month: 100, day: 80}}; c.connections[0].resting = new Date(Date.now() + 6e5).toISOString(); s.tickets.forEach(t => { t.severity = 'low'; }); });
+  check('the bell tells about the agents', await r.isVisible('#osal .aidot') && (await r.getAttribute('#osal', 'aria-label')).includes('agentes de IA'));
+  await r.click('#osal'); await r.waitForSelector(`${win('alerts')} [data-agent-limits]`); const note = await r.textContent('[data-agent-limits]');
+  check('80%, 100% and the rest are said, and that the alerts go on', /cantidad del mes[^]*siguen igual[^]*80 %[^]*41 \/ 50[^]*5 fallos seguidos/.test(note), note); await r.screenshot({path: join(shots, 'team-warnings.png')}); await r.context().close();
+  const a = await as(s => { s.user.role = 'analyst'; s.catalog.limits.warn = {month: 100, day: 100}; });
+  await a.click('#ostart'); check('an analyst sees no agents, costs or warnings of them', await a.locator('#osagents, #osal .aidot').count() === 0); await a.context().close();
 }
 const guard = async f => { const b = await chrome(![cases, soc, agents, desktop, team].includes(f)); browsers.push(b); try { await f(b); } catch (e) { check(f.name, false, e.stack); } await b.close(); };
 const parts = {board, cases, soc, agents, real, staff, os: desktop, team}, only = process.argv[2];

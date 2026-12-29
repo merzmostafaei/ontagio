@@ -21,13 +21,14 @@ export function createDesk(kit) {
   const serious = () => openAlerts().filter(t => ['high', 'critical'].includes(t.severity));
   const panels = createPanels(Object.assign({}, kit, {undo: (m, f) => offerUndo(m, f)}), () => { if (!root.hidden && state()) draw(); });
   const panel = () => panels.current();
+  const robots = () => kit.allowed('ia') ? kit.agents.all() : [];
   const pins = () => (panels.data()?.pins || []).filter(k => app(k) && shown(app(k)));
 
   let swallow = false;
   const eat = () => { swallow = true; setTimeout(() => { swallow = false; }, 0); };          // the click that ends a drag
   const bodies = kit.bodies;
   const widgets = createWidgets({L, esc, $, panels, bodies, lang: kit.lang, eat, undo: (m, f) => offerUndo(m, f), canOpen: id => shown(app(id))});
-  const mine = createMine({L, esc, panels, bodies});
+  const mine = createMine({L, esc, panels, bodies, agents: kit.agents, allowed: kit.allowed});
   const exporter = createExport({L, api: kit.api, dialog: kit.dialog, dlg: kit.dlg, toast: kit.toast, fail: kit.fail, lang: kit.lang, kept: () => state().export.kept});
 
   function offerUndo(message, fn) {
@@ -122,12 +123,12 @@ export function createDesk(kit) {
   }
   function drawBar() {
     if (panels.editing() && $('#ostabname')) return;          // the field is not replaced under the fingers
-    const s = state(), t = top(), n = serious().length, all = openAlerts().length;
+    const s = state(), t = top(), n = serious().length, all = openAlerts().length, ai = kit.allowed('ia') && kit.agents.warnings();
     const list = alone ? [alone] : [...pins(), ...open.map(w => w.id).filter(k => !pins().includes(k) && k !== 'settings')];
     set(bar, `<div class="l">${alone ? `<span class="logo">O</span><b class="scn">${esc(name(app(alone)))}</b>` : `<button type="button" id="ostart" data-os="menu" data-v="start" aria-expanded="${menu?.kind === 'start'}" aria-label="${L('Inicio', 'Start')}"><span class="logo">O</span><span class="lg">${L('Inicio', 'Start')}</span></button>${panels.tabs()}`}</div>
       <div class="c">${list.map(app).filter(a => a && shown(a)).map(a => `<button type="button" class="dk ${win(a.id) ? 'on' : ''} ${t?.id === a.id ? 'top' : ''}" id="dk-${a.id}" data-os="dock" data-v="${a.id}" data-app="${a.id}" data-ctx="${a.id}" title="${esc(name(a))}" aria-label="${esc(name(a))}">${tile(a.id)}${a.id === 'alerts' && all ? `<b class="bdg ${n ? '' : 'calm'}">${all}</b>` : ''}</button>`).join('')}</div>
       <div class="r">${s.demo ? '<span class="demo" id="osdemo">DEMO</span>' : ''}${offline ? `<span class="off" role="status">${L('Sin conexión', 'No connection')}</span>` : ''}
-        <button type="button" class="tr al ${n ? '' : 'none'}" id="osal" data-os="open" data-v="alerts" aria-label="${n} ${L('alertas graves', 'serious alerts')}" title="${L('Alertas graves', 'Serious alerts')}">${icon(n ? 'alerts' : 'check')}${n ? `<b>${n}</b>` : ''}</button>
+        <button type="button" class="tr al ${n ? '' : ai ? 'ai' : 'none'}" id="osal" data-os="open" data-v="alerts" aria-label="${n} ${L('alertas graves', 'serious alerts')}${ai ? `. ${L('Aviso sobre los agentes de IA', 'A notice about the AI agents')}` : ''}" title="${L('Alertas graves', 'Serious alerts')}${ai ? ` · ${L('aviso sobre los agentes de IA', 'a notice about the AI agents')}` : ''}">${icon(n || ai ? 'alerts' : 'check')}${n ? `<b>${n}</b>` : ''}${ai ? '<i class="aidot" aria-hidden="true">!</i>' : ''}</button>
         ${kit.allowed('ajustes') && !alone ? `<button type="button" class="tr st" id="osset" data-os="open" data-v="settings" aria-label="${L('Ajustes', 'Settings')}" title="${L('Ajustes', 'Settings')}">${icon('settings')}</button>` : ''}
         <button type="button" class="tr" id="osacc" data-os="menu" data-v="account" aria-expanded="${menu?.kind === 'account'}" aria-label="${L('Mi cuenta', 'My account')}" title="${L('Mi cuenta', 'My account')}"><span class="av">${esc(s.org.name.slice(0, 1).toUpperCase())}</span></button></div>`);
     set(find, alone ? '' : `<button type="button" id="osfindb" data-os="menu" data-v="find">${icon('search')}<span>${L('Buscar en Ontagio', 'Search Ontagio')}</span><kbd>Ctrl K</kbd></button>`);
@@ -192,6 +193,7 @@ export function createDesk(kit) {
       group(L('Esperan tu decisión', 'Waiting for you'), serious().map(t => item('ticket', t.number, 'alerts', esc(kit.rule(t.rule)), `#${t.number} · ${esc(t.agent)}`)));
     const ready = found && found.q === query.trim(), d = ready && !found.error ? found : null;
     const local = group(L('Aplicaciones', 'Apps'), APPS.filter(a => shown(a) && has(`${a.name.join(' ')} ${a.also}`)).map(a => item('open', a.id, a.id, esc(name(a))))) +
+      group(L('Agentes', 'Agents'), robots().filter(i => has(`${kit.agents.title(i)} agente agent ia ai ${kit.agents.level(i)}`)).map(i => item('agents', i.id, 'team', esc(kit.agents.title(i)), `${kit.agents.level(i)} · ${kit.agents.jobs(i)}`))) +
       group(L('Paneles', 'Panels'), panels.all().filter(p => has(panels.name(p) + ' panel')).map(p => item('panel', p.id, 'mine', esc(panels.name(p)), p.open ? '' : L('Cerrado', 'Closed')))) +
       group('Widgets', Object.entries(bodies).filter(([k, b]) => widgets.usable(k) && has(`${b.name.join(' ')} ${b.desc.join(' ')} widget`)).map(([k, b]) => item('wadd', k, 'mine', esc(L(...b.name)), widgets.has(k) ? L('Ya está en este panel', 'Already on this panel') : L('Añadir al panel', 'Add to the panel'))));
     const data = d ? group(L('Alertas y tickets', 'Alerts and tickets'), d.tickets.map(t => item('ticket', t.number, 'alerts', esc(kit.rule(t.rule)), `#${t.number} · ${esc(t.agent)} · ${t.stage === 'closed' ? L('cerrada', 'closed') : t.stage}`))) +
@@ -207,6 +209,7 @@ export function createDesk(kit) {
     if (query.trim()) return `<div class="res">${results()}</div>`;
     return `<section><div class="hd"><h3>${L('Aplicaciones', 'Apps')}</h3><span class="mut">${small() ? L('Toca para abrir', 'Tap to open') : L('Clic para abrir. Arrastra al escritorio o a la barra.', 'Click to open. Drag to the desktop or the bar.')}</span></div>
       <div class="apg">${APPS.filter(a => shown(a) && !(a.id === 'account' && kit.allowed('ajustes'))).map(a => `<button type="button" data-os="open" data-v="${a.id}" data-app="${a.id}" data-ctx="${a.id}">${tile(a.id, 'big')}<span>${esc(name(a))}</span>${a.note ? `<small>${L(...a.note)}</small>` : ''}</button>`).join('')}</div></section>
+      ${robots().length ? `<section id="osagents"><div class="hd"><h3>${L('Agentes', 'Agents')}</h3><span class="mut">${L('Quién ayuda ahora', 'Who helps now')}</span></div><div class="agrow">${robots().map(i => `<button type="button" class="item" data-os="agents" data-v="${i.id}">${tile('team', 'sm')}<span>${esc(kit.agents.title(i))}<small>${kit.agents.level(i)} · ${kit.agents.jobs(i)}</small></span>${kit.agents.tile(i)}</button>`).join('')}</div></section>` : ''}
       <section><div class="hd"><h3>Widgets</h3><span class="mut">${small() ? L('Toca para añadir o quitar', 'Tap to add or remove') : L('Tarjetas vivas. Arrastra al panel o haz clic.', 'Live cards. Drag to the panel or click.')}</span></div>
       <div class="wg">${Object.entries(bodies).filter(([k]) => widgets.usable(k)).map(([k, b]) => `<div role="button" tabindex="0" class="wcard ${widgets.has(k) ? 'on' : ''}" data-os="wtoggle" data-v="${k}" data-wid="${k}" aria-pressed="${widgets.has(k)}" aria-label="${esc(L(...b.name))}"><div class="pv" inert>${k === 'note' ? icon('file') : b.preview || `<div class="wb">${b.html({})}</div>`}</div><b>${esc(L(...b.name))}</b><small class="mut">${widgets.has(k) ? L('En este panel', 'On this panel') : esc(L(...b.desc))}</small></div>`).join('')}</div></section>`;
   }
@@ -273,6 +276,7 @@ export function createDesk(kit) {
   const acts = {
     menu: (v, b) => toggle({kind: v}),
     open: v => show(v),
+    agents: v => { show('team', 'ia'); if (v) $(`[data-install="${v}"]`)?.scrollIntoView({block: 'nearest'}); },
     ticket: v => { menu = null; kit.ticket(+v); },
     breach: v => { menu = null; kit.breach(+v); },
     panel: v => { menu = null; panels.choose(+v); },

@@ -15,14 +15,14 @@ export function createTeam(c) {
   const chip = (key, from, face, name, sub, cls = '') => `<span class="chip ${cls}" data-chip="${key}" data-from="${from}" ${may() ? 'tabindex="0"' : ''}>${face}<span><b>${esc(name)}</b><small>${sub}</small></span></span>`;
   const human = p => `<span class="face hu" aria-hidden="true">${esc((p?.name || '?').slice(0, 1).toUpperCase())}</span>`, robot = () => `<span class="face" aria-hidden="true">${icon('ai')}</span>`;
   const personChip = (p, from, sub) => chip('p:' + p?.id, from, human(p), personName(p), sub);
-  function owner(l) {
+  function owner(l, compact) {
     const a = agents.of(l.level), p = person(l.person);
     if (!a.chosen) return personChip(p, l.level, L('Persona', 'Person'));
     const i = install(a.chosen);
-    return chip('a:' + i.id, l.level, robot(), agentName(i), a.state(i)) + `<span class="decides">${L('Decide', 'Decides')}: <b>${esc(personName(p))}</b></span>`;
+    return chip('a:' + i.id, l.level, robot(), agentName(i), a.state(i)) + (compact ? '' : `<span class="decides" data-jobs>${agents.jobs(i)} · ${agents.where(i)}</span>${may() ? `<button type="button" class="btn ghost sm" data-ag="settings" data-n="${i.id}">${L('Trabajo y nota', 'Job and note')}</button>` : ''}`) + `<span class="decides">${L('Decide', 'Decides')}: <b>${esc(personName(p))}</b></span>`;
   }
   const rows = compact => soc().levels.map(l => `<div class="lvl" data-lvl="${l.level}"><div class="lvh"><span class="lid">${l.level}</span>${compact ? '' : `<span class="mut">${L(...LEVELS[l.level])}</span>`}<span class="mut n">${l.open} ${l.open === 1 ? L('abierta', 'open') : L('abiertas', 'open')}</span></div>
-      <div class="lvm">${owner(l)}</div>${compact || !may() ? '' : `<label class="lvs"><span class="mut">${L('Cambiar', 'Change')}</span><select data-team-level="${l.level}" aria-label="${L('Quién hace', 'Who does')} ${l.level}">${options(l)}</select></label>`}</div>`).join('');
+      <div class="lvm">${owner(l, compact)}</div>${compact || !may() ? '' : `<label class="lvs"><span class="mut">${L('Cambiar', 'Change')}</span><select data-team-level="${l.level}" aria-label="${L('Quién hace', 'Who does')} ${l.level}">${options(l)}</select></label>`}</div>`).join('');
   function options(l) {
     const a = agents.of(l.level);
     return soc().people.map(p => `<option value="p:${p.id}" ${!a.chosen && p.id === l.person ? 'selected' : ''}>${esc(p.name)} · ${esc(p.email)}</option>`).join('') +

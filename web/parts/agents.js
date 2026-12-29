@@ -7,7 +7,8 @@ export default kit => {
   const SEV = {low: ['baja', 'low'], medium: ['media', 'medium'], high: ['alta', 'high'], critical: ['crítica', 'critical']};
   const TOOL = {alert: ['La alerta', 'The alert'], events: ['Sus eventos', 'Its events'], service: ['Qué tiene el servicio', 'What the service has'], related: ['Otras alertas del mismo servicio (7 días)', 'Other alerts of the same service (7 days)'], draft: ['Puede preparar textos para un informe', 'May prepare texts for a report']};
   const SIZE = {small: ['pequeño', 'small'], medium: ['mediano', 'medium'], large: ['grande', 'large']};
-  const STATE = {active: ['listo', 'ready', 'badge-ok'], untried: ['sin probar', 'not tried yet', 'badge-warn'], working: ['trabajando', 'working', 'badge-ok'], paused: ['en pausa', 'paused', 'badge-warn'], disabled: ['desactivado por Ontagio', 'disabled by Ontagio', 'badge-warn'], failing: ['falla', 'failing', 'badge-warn'], full: ['límite de gasto', 'cost limit', 'badge-warn']};
+  const STATE = {active: ['listo', 'ready', 'badge-ok'], untried: ['sin probar', 'not tried yet', 'badge-warn'], working: ['trabajando', 'working', 'badge-ok'], paused: ['en pausa', 'paused', 'badge-warn'], disabled: ['desactivado por Ontagio', 'disabled by Ontagio', 'badge-warn'], failing: ['falla', 'failing', 'badge-warn'], full: ['límite alcanzado', 'limit reached', 'badge-warn'], resting: ['descansa', 'resting', 'badge-warn']};
+  const JOB = {sort: ['Clasificar', 'Sort'], investigate: ['Investigar', 'Investigate'], draft: ['Borrador AEPD', 'AEPD draft']};
   const REVIEW = {submitted: ['recibido', 'submitted', ''], checking: ['comprobando', 'checking', ''], waiting: ['esperando revisión', 'waiting for review', 'badge-warn'], approved: ['aprobado', 'approved', 'badge-ok'], rejected: ['rechazado', 'rejected', ''], disabled: ['desactivado', 'disabled', 'badge-warn']};
   // Why an alert is with a person. The codes come from runner.py.
   const WHY = {
@@ -32,6 +33,7 @@ export default kit => {
     not_approved: ['Esta versión no está aprobada', 'This version is not approved'], no_connection_chosen: ['Elige antes un modelo', 'Choose a model first'], too_many_agents: ['Ya hay 20 agentes', 'There are 20 agents already'], already_installed: ['Ya lo tienes', 'You have it already'],
     agent_disabled: ['Ontagio desactivó este agente', 'Ontagio disabled this agent'], agent_stopped: ['El agente no está activo', 'The agent is not active'], not_an_update: ['No es una versión más nueva', 'It is not a newer version'], wait_a_little: ['Ya se está probando. Espera un poco.', 'It is being tried already. Wait a little.'],
     wrong_level: ['Este agente es de otro nivel', 'This agent is for another level'], not_tried: ['Pruébalo antes', 'Try it first'], reason_needed: ['Explícalo con al menos 10 letras', 'Explain it with at least 10 letters'],
+    services_needed: ['Marca al menos un servicio', 'Tick at least one service'], bad_note: ['Esa nota no vale: 500 letras como mucho, y sin marcas ocultas', 'That note is not valid: at most 500 characters, and no hidden marks'], bad_limit: ['Ese límite no vale', 'That limit is not valid'],
     bad_link: ['Escribe el enlace así: https://github.com/persona/repositorio', 'Write the link like https://github.com/owner/repository'], repo_not_found: ['No existe, no es público, o le falta el archivo ontagio-agent.json', 'It does not exist, is not public, or has no file ontagio-agent.json'],
     github_down: ['GitHub no responde ahora', 'GitHub does not answer now'], already_submitted: ['Esa versión ya se ha enviado', 'That version was submitted already'],
   };
@@ -41,9 +43,31 @@ export default kit => {
   const tokens = n => `${(n || 0).toLocaleString(kit.lang() === 'en' ? 'en-GB' : 'es-ES')} tokens`;
   const used = c => c.month_money !== null ? `${usd(c.money)} / ${usd(c.month_money)}` : `${tokens(c.tokens)} / ${tokens(c.month_tokens)}`;
   const full = c => c && (c.month_money !== null ? c.money >= c.month_money : c.tokens >= c.month_tokens);
+  // The limits that hold for all agents together, and what is near or reached.
+  const lim = () => s().limits, claudeCode = c => c?.kind === 'claude_code';
+  const stopped = c => full(c) || c && (claudeCode(c) ? lim().warn.day === 100 : c.input_price && lim().warn.month === 100);
+  const hour = t => new Date(t).toLocaleTimeString(kit.lang() === 'en' ? 'en-GB' : 'es-ES', {hour: '2-digit', minute: '2-digit'});
+  function warnings() {
+    if (!s().installs.length || state().user.role === 'analyst') return [];
+    const x = lim(), go_on = L('Las alertas, las reglas, los correos y el plazo de 72 h siguen igual.', 'Alerts, rules, e-mails and the 72 h go on as always.'), out = [];
+    if (x.warn.month === 100) out.push(`<b>${L('Los agentes de pago están parados: se llegó a la cantidad del mes', 'Paid agents have stopped: the monthly amount is reached')}</b> (${usd(x.month_money)}). ${go_on} ${L('Vuelven el mes que viene, o si subes la cantidad.', 'They come back next month, or if you raise the amount.')}`);
+    if (x.warn.month === 80) out.push(`<b>${L('Los agentes han gastado más del 80 % de la cantidad del mes', 'The agents have used more than 80% of the monthly amount')}</b>: ${usd(x.money)} / ${usd(x.month_money)}.`);
+    if (x.warn.day === 100) out.push(`<b>${L('Claude Code está parado por hoy: se usaron las consultas del día', 'Claude Code has stopped for today: the questions of the day are used up')}</b> (${x.questions_day}). ${go_on} ${L('Vuelve a las 00:00 UTC, o si subes el número.', 'It comes back at 00:00 UTC, or if you raise the number.')}`);
+    if (x.warn.day === 80) out.push(`<b>${L('Claude Code ha usado más del 80 % de las consultas de hoy', 'Claude Code has used more than 80% of the questions for today')}</b>: ${x.questions} / ${x.questions_day}.`);
+    for (const c of s().connections.filter(c => c.resting)) out.push(`<b>${esc(c.name)}</b>: ${L(`5 fallos seguidos. No se le pregunta nada hasta las ${hour(c.resting)}; las alertas las tiene una persona.`, `5 failures in a row. Nothing is asked until ${hour(c.resting)}; a person has the alerts.`)}`);
+    return out;
+  }
+  const limits = () => { const x = lim(), row = (a, b) => frow(a, `<span class="mono">${b}</span>`); return `<div class="card" id="agLimits" style="margin-top:14px"><h3>${L('Límites de todos los agentes juntos', 'Limits for all agents together')}</h3>
+    ${row(L('Gasto este mes, todas las conexiones de pago', 'Spent this month, all paid connections'), `${usd(x.money)} / ${usd(x.month_money)}`)}${row(L('Consultas de hoy con Claude Code', 'Questions today with Claude Code'), `${x.questions} / ${x.questions_day}`)}
+    ${row(L('Alertas pasadas de nivel, última hora', 'Alerts passed up, last hour'), `${x.passed_hour} / ${x.passes_hour}`)}${row(L('Alertas pasadas de nivel, últimas 24 h', 'Alerts passed up, last 24 h'), `${x.passed_day} / ${x.passes_day}`)}
+    <p class="cap">${L('Al llegar a un límite paran los agentes, nunca las alertas: siguen abiertas en su nivel y las tiene una persona.', 'At a limit the agents stop, never the alerts: they stay open on their level and a person has them.')}</p>${s().mine ? B('limits', 0, L('Cambiar', 'Change')) : ''}</div>`; };
+  // What an agent does for this company, in words.
+  const drafts = i => v(i.version_id).about?.tools.includes('draft');
+  const jobs = i => [v(i.version_id).level === 'L1' ? 'sort' : 'investigate', ...(drafts(i) && i.draft ? ['draft'] : [])].map(j => L(...JOB[j])).join(' · ');
+  const where = i => { if (!i.services) return L('todos los servicios', 'all services'); const names = i.services.map(n => state().agents.find(a => a.id === n)?.name).filter(Boolean); return names.length ? names.map(esc).join(', ') : L('ningún servicio activo', 'no active service'); };
   const level = l => `<span class="pill2 badge-ok">${l}</span>`;
   const atWork = i => Object.values(s().assigned).includes(i.id);
-  const stateOf = i => i.why === 'disabled' || v(i.version_id).state === 'disabled' ? 'disabled' : i.state === 'paused' ? 'paused' : full(conn(i.connection_id)) ? 'full' : i.failing ? 'failing' : atWork(i) ? 'working' : i.tried_at ? 'active' : 'untried';
+  const stateOf = i => i.why === 'disabled' || v(i.version_id).state === 'disabled' ? 'disabled' : i.state === 'paused' ? 'paused' : stopped(conn(i.connection_id)) ? 'full' : conn(i.connection_id)?.resting ? 'resting' : i.failing ? 'failing' : atWork(i) ? 'working' : i.tried_at ? 'active' : 'untried';
   // A stand-in becomes the real name again, only here on the page.
   const real = (text, names) => esc(text).replace(/\b(?:ADDRESS|SERVICE|PROGRAM|DISK)-\d{1,3}\b/g, m => names?.[m] ? `<b title="${m}">${esc(names[m])}</b>` : m);
   const B = (act, n, text, cls = 'ghost', more = '') => `<button type="button" class="btn ${cls} sm" data-ag="${act}" data-n="${n}" ${more}>${text}</button>`;
@@ -69,10 +93,11 @@ export default kit => {
     const x = v(i.version_id), c = conn(i.connection_id), st = stateOf(i), mine = s().mine;
     return `<div class="card" data-install="${i.id}" style="margin-top:12px"><div class="row" style="justify-content:space-between;flex-wrap:wrap"><h3 style="margin:0">${esc(x.name)} ${level(x.level)}</h3>${pill(STATE, st)}</div>
       <p class="cap">${L('De', 'By')} ${esc(x.creator)} · v${esc(x.version)} · ${L('modelo', 'model')}: ${c ? `${esc(c.name)} (${esc(c.model)})` : `<b class="warn">${L('ninguno', 'none')}</b>`}</p>
+      <p class="cap" data-jobs>${L('Trabajo', 'Job')}: <b>${jobs(i)}</b> · ${where(i)}${i.note ? ` · ${L('con nota', 'with a note')}` : ''}</p>
       ${st === 'disabled' ? `<div class="note amber">${L('Ontagio desactivó este agente. Sus alertas las tiene una persona.', 'Ontagio disabled this agent. A person has its alerts.')} <b>${esc(x.note)}</b></div>` : ''}${st === 'failing' ? `<div class="note amber">${why(i.failing)}. ${L('Las alertas llegan a una persona.', 'The alerts reach a person.')}</div>` : ''}
       ${i.update && st !== 'disabled' ? `<div class="note" style="margin:8px 0">${L(`Hay una versión nueva, v${esc(v(i.update).version)}. No cambia nada hasta que la aceptes.`, `There is a new version, v${esc(v(i.update).version)}. Nothing changes until you accept it.`)} ${mine ? B('about', i.update, L('Ver y aceptar', 'See and accept'), '', `data-install="${i.id}"`) : ''}</div>` : ''}
       ${mine ? `<div class="row" style="flex-wrap:wrap;margin-top:8px">${i.state === 'active' && st !== 'disabled' && c ? B('try', i.id, L('Probar', 'Try it'), i.tried_at ? 'ghost' : '') : ''}${i.tried_at && st !== 'disabled' && i.state === 'active' && !atWork(i) ? B('assign', i.id, L(`Darle el nivel ${x.level}`, `Give it level ${x.level}`), '') : ''}
-        ${i.state === 'active' ? B('pause', i.id, L('Pausar', 'Pause')) : st === 'disabled' ? '' : B('resume', i.id, L('Seguir', 'Resume'))}${B('model', i.id, L('Cambiar modelo', 'Change model'))}${B('about', i.version_id, L('Detalles', 'Details'))}${B('report', i.id, L('Avisar de un problema', 'Report a problem'))}${B('remove', i.id, L('Quitar', 'Remove'))}</div>` : ''}${samples(i)}</div>`;
+        ${i.state === 'active' ? B('pause', i.id, L('Pausar', 'Pause')) : st === 'disabled' ? '' : B('resume', i.id, L('Seguir', 'Resume'))}${st === 'disabled' ? '' : B('settings', i.id, L('Trabajo y nota', 'Job and note'))}${B('model', i.id, L('Cambiar modelo', 'Change model'))}${B('about', i.version_id, L('Detalles', 'Details'))}${B('report', i.id, L('Avisar de un problema', 'Report a problem'))}${B('remove', i.id, L('Quitar', 'Remove'))}</div>` : ''}${samples(i)}</div>`;
   }
   const connections = () => `<div class="card scroll" id="agModels" style="margin-top:14px"><h3>${L('Modelos de IA conectados', 'Connected AI models')}</h3>
     ${s().connections.length ? `<table><thead><tr><th>${L('Nombre', 'Name')}</th><th>${L('Modelo', 'Model')}</th><th>${L('A dónde van los datos', 'Where the data goes')}</th><th>${L('Gastado este mes / límite', 'Used this month / limit')}</th><th></th></tr></thead><tbody>${s().connections.map(c =>
@@ -86,7 +111,7 @@ export default kit => {
       ${F('agLink', L('Enlace de GitHub', 'GitHub link'), 'url', 'maxlength="300" placeholder="https://github.com/…"')}<button class="btn sm">${L('Enviar a revisión', 'Send for review')}</button></form></details>` : ''}
     ${s().submitted.length ? `<h3 style="margin-top:14px">${L('Enviados por tu empresa', 'Submitted by your company')}</h3>${s().submitted.map(n => v(n)).map(x => `<div class="frow"><span class="mono">${esc(x.repo)} <span class="faint">${esc(x.commit.slice(0, 10))}</span> ${x.version ? 'v' + esc(x.version) : ''}</span><span>${pill(REVIEW, x.state)}</span></div>${x.note ? `<p class="cap warn">${esc(x.note)}</p>` : ''}`).join('')}` : ''}</div>`; };
   const page = () => `<div class="note">${L('Un agente mira una alerta y propone qué hacer. <b>No puede cerrar, bloquear, cambiar ni enviar nada</b>, y si falla o duda la alerta llega a una persona. Todo funciona también sin agentes.', 'An agent looks at one alert and suggests what to do. <b>It cannot close, block, change or send anything</b>, and if it fails or is unsure the alert reaches a person. Everything works without agents too.')}</div>
-    ${s().installs.map(card).join('') || `<div class="card" style="margin-top:12px">${empty(s().connections.length ? L('Aún no tienes agentes. Elige uno del catálogo.', 'You have no agents yet. Choose one from the catalog.') : L('Primero conecta un modelo y después elige un agente del catálogo.', 'First connect a model, then choose an agent from the catalog.'))}</div>`}${connections()}${catalog()}`;
+    ${s().installs.map(card).join('') || `<div class="card" style="margin-top:12px">${empty(s().connections.length ? L('Aún no tienes agentes. Elige uno del catálogo.', 'You have no agents yet. Choose one from the catalog.') : L('Primero conecta un modelo y después elige un agente del catálogo.', 'First connect a model, then choose an agent from the catalog.'))}</div>`}${limits()}${connections()}${catalog()}`;
 
   // --- windows
   function about(n, install) {
@@ -119,6 +144,19 @@ export default kit => {
       ${PW()}${state().user.totp ? CODE() : ''}<button class="btn sm">${L('Probar la conexión y guardar', 'Test the connection and save')}</button><p class="cap">${L('La prueba solo pregunta si existe el modelo; no cuesta nada.', 'The test only asks whether the model exists; it costs nothing.')}</p></form>`);
     consent();
   }
+  function settings(i) {
+    const list = state().agents;
+    dialog(`${esc(v(i.version_id).name)}: ${L('trabajo y nota', 'job and note')}`, `<form id="agSettings" data-n="${i.id}"><p><b>${jobs(i)}</b></p>
+      <fieldset style="border:0;padding:0;margin:0 0 12px"><legend class="cap">${L('Para qué servicios trabaja. De los demás no le llega nada.', 'For which services it works. Nothing about the others reaches it.')}</legend>
+        <label style="display:flex;gap:8px;margin:6px 0"><input type="radio" name="agWhere" value="all" ${i.services ? '' : 'checked'}> ${L('Todos, también los que añadas después', 'All, also those you add later')}</label>
+        <label style="display:flex;gap:8px;margin:6px 0"><input type="radio" name="agWhere" value="some" ${i.services ? 'checked' : ''} ${list.length ? '' : 'disabled'}> ${L('Solo estos:', 'Only these:')}</label>
+        <div style="padding-left:24px">${list.map(a => `<label style="display:flex;gap:8px;margin:4px 0"><input type="checkbox" data-service="${a.id}" ${i.services?.includes(a.id) ? 'checked' : ''}> ${esc(a.name)}</label>`).join('') || `<span class="cap">${L('Aún no hay servicios.', 'No services yet.')}</span>`}</div></fieldset>
+      ${drafts(i) ? `<label style="display:flex;gap:8px;margin:0 0 12px"><input type="checkbox" id="agDraft" ${i.draft ? 'checked' : ''}> ${L('Preparar también textos para el informe a la AEPD. Tú decides cuáles usas.', 'Also prepare texts for the AEPD report. You decide which ones you use.')}</label>` : ''}
+      <div class="field"><label for="agNote">${L('Nota para el agente (opcional, 500 letras)', 'Note to the agent (optional, 500 characters)')}</label><textarea id="agNote" maxlength="500" rows="3">${esc(i.note)}</textarea><p class="cap">${L('Es una preferencia: no cambia sus reglas, permisos ni límites. Se envía al modelo tal como la escribes, así que no pongas nombres ni datos personales.', 'It is a preference: it changes no rules, rights or limits. It goes to the model as you write it, so put no names or personal data in it.')}</p></div>
+      <button class="btn sm">${L('Guardar', 'Save')}</button></form>`);
+  }
+  const limitsDialog = () => { const x = lim(), f = (id, label, value, step, max) => F(id, label, 'number', `min="${step < 1 ? step : 0}" max="${max}" step="${step}" value="${value}" required`); dialog(L('Límites de todos los agentes', 'Limits for all agents'), `<form id="agLimitsForm">${f('liMoney', L('USD al mes, todas las conexiones de pago juntas', 'USD a month, all paid connections together'), x.month_money / 1e6, .01, 10000)}${f('liDay', L('Consultas al día con Claude Code', 'Questions a day with Claude Code'), x.questions_day, 1, 10000)}
+    ${f('liHour', L('Alertas que pueden pasar de nivel en una hora', 'Alerts they may pass up in one hour'), x.passes_hour, 1, 1000)}${f('liDaily', L('Y en 24 horas', 'And in 24 hours'), x.passes_day, 1, 10000)}<p class="cap">${L('Al 80 % Ontagio avisa. Al 100 % paran los agentes; las alertas nunca.', 'At 80% Ontagio tells you. At 100% the agents stop; the alerts never do.')}</p><button class="btn sm">${L('Guardar', 'Save')}</button></form>`); };
   const limitDialog = c => dialog(L('Límite al mes', 'Monthly limit'), `<form id="agLimitForm" data-n="${c.id}">${F('agNew', c.month_money !== null ? 'USD' : 'tokens', 'number', `min="0" step="${c.month_money !== null ? '0.01' : '1'}" value="${c.month_money !== null ? c.month_money / 1e6 : c.month_tokens}"`)}<button class="btn sm">${L('Guardar', 'Save')}</button></form>`);
   const sent = n => api('ai/runs/' + n).then(r => dialog(L('Qué se envió exactamente', 'What exactly was sent'), `<p class="cap">${L('Se borra a los 30 días. A la derecha, quién es cada sustituto; esa lista no salió de Ontagio.', 'Deleted after 30 days. On the right, who each stand-in is; that list never left Ontagio.')}</p>${Object.entries(r.names).map(([k, x]) => frow(`<span class="mono">${esc(k)}</span>`, esc(x))).join('')}<pre class="code" id="agSent" style="white-space:pre-wrap;margin-top:8px">${esc(r.sent ? JSON.stringify(JSON.parse(r.sent), null, 2) : L('ya borrado', 'already deleted'))}</pre>`)).catch(failed);
 
@@ -134,7 +172,7 @@ export default kit => {
         ${Object.keys(DORA).map(k => `<div class="field"><label for="d_${k}">${w(DORA, k)}</label><textarea id="d_${k}" maxlength="4000" ${live && mine ? '' : 'readonly'}>${esc(c.dora?.fields[k] || '')}</textarea></div>`).join('')}${live && mine ? `<button class="btn sm">${L('Guardar notas', 'Save notes')}</button>` : ''}${c.dora ? `<p class="cap">${kit.who(c.dora.by)} · ${date(c.dora.ts)}</p>` : ''}</form></details>`;
   }
 
-  const notice = () => { const off = s().installs.filter(i => stateOf(i) === 'disabled'); return off.length ? `<div class="note amber" data-agent-notice style="margin-bottom:12px">${off.map(i => `<b>${esc(v(i.version_id).name)}</b>: ${L('Ontagio desactivó este agente. Sus alertas las tiene una persona.', 'Ontagio disabled this agent. A person has its alerts.')} ${esc(v(i.version_id).note)}`).join('<br>')}</div>` : ''; };
+  const notice = () => { const off = s().installs.filter(i => stateOf(i) === 'disabled'); const near = warnings(); return (near.length ? `<div class="note amber" data-agent-limits style="margin-bottom:12px">${near.join('<br>')}</div>` : '') + (off.length ? `<div class="note amber" data-agent-notice style="margin-bottom:12px">${off.map(i => `<b>${esc(v(i.version_id).name)}</b>: ${L('Ontagio desactivó este agente. Sus alertas las tiene una persona.', 'Ontagio disabled this agent. A person has its alerts.')} ${esc(v(i.version_id).note)}`).join('<br>')}</div>` : ''); };
   const micro = id => Math.round(+$(id).value * 1e6);
   const post = (n, body, text) => go(api('ai/installs/' + n, body), text);
   const saved = () => L('Guardado', 'Saved');
@@ -148,7 +186,7 @@ export default kit => {
     assign: n => go(api('soc/levels/' + v(inst(+n).version_id).level, {agent: +n}), L('Este agente hace ahora ese nivel', 'This agent does that level now')),
     model: n => dialog(L('Cambiar modelo', 'Change model'), s().connections.length ? `<form id="agModelForm" data-n="${n}"><div class="field"><label for="agConn">${L('Modelo', 'Model')}</label><select id="agConn">${s().connections.map(c => `<option value="${c.id}" ${c.id === inst(+n).connection_id ? 'selected' : ''}>${esc(c.name)} · ${esc(c.model)}</option>`).join('')}</select></div><p class="cap">${L('Con otro modelo hay que probarlo otra vez.', 'With another model it must be tried again.')}</p><button class="btn sm">${L('Guardar', 'Save')}</button></form>` : empty(L('Conecta un modelo primero.', 'Connect a model first.'))),
     report: n => dialog(L('Avisar de un problema', 'Report a problem'), `<form id="agReport" data-n="${n}"><p class="cap">${L('Lo lee el equipo de Ontagio. No escribas datos personales.', 'The staff of Ontagio reads it. Write no personal data.')}</p><div class="field"><label for="agWhat">${L('Qué pasa', 'What is wrong')}</label><textarea id="agWhat" maxlength="1000" required></textarea></div><button class="btn sm">${L('Enviar', 'Send')}</button></form>`),
-    connect, limit: n => limitDialog(conn(+n)), sent, mcp: () => kit.go('guia'),
+    connect, settings: n => settings(inst(+n)), limits: limitsDialog, limit: n => limitDialog(conn(+n)), sent, mcp: () => kit.go('guia'),
     unplug: n => dialog(L('Quitar modelo', 'Remove model'), `<p><b>${esc(conn(+n).name)}</b>: ${L('se borra su clave. Los agentes que lo usan se paran y sus alertas las tiene una persona. Borra también la clave en la página del proveedor si ya no la usas.', 'its key is deleted. Agents that use it stop, and a person has their alerts. Delete the key on the page of the provider too if you no longer use it.')}</p>${B('unplugYes', n, L('Quitar', 'Remove'), '')}`),
     unplugYes: n => go(api('ai/connections/' + n, {action: 'remove'}), L('Quitado', 'Removed')).then(closeDialog),
     use: (n, b) => { const p = state().incidents.find(c => c.number === +b.dataset.case).proposals[+n], f = $(`#f_${p.field}`) || $(`#d_${p.field}`); if (f.id[0] === 'd') $('#dora').open = true; f.value = [f.value.trim(), plain(p.text, p.names)].filter(Boolean).join('\n'); f.focus(); toast(L('Copiado al borrador. Revísalo y guarda.', 'Copied to the draft. Check it and save.')); },
@@ -158,6 +196,9 @@ export default kit => {
     agInstall: f => go(api('ai/installs', {version: +f.dataset.version, connection: +$('#agConn').value}), L('Añadido. Ahora pruébalo.', 'Added. Now try it.')).then(r => { if (r) closeDialog(); }),
     agModelForm: f => post(f.dataset.n, {action: 'connection', connection: +$('#agConn').value}, saved()).then(r => { if (r) closeDialog(); }),
     agReport: f => post(f.dataset.n, {action: 'report', text: $('#agWhat').value}, L('Enviado', 'Sent')).then(r => { if (r) closeDialog(); }),
+    agSettings: f => { const some = $('[name=agWhere][value=some]', f).checked;
+      return post(f.dataset.n, {action: 'settings', services: some ? $$('[data-service]:checked', f).map(x => +x.dataset.service) : null, note: $('#agNote').value, ...($('#agDraft') ? {draft: $('#agDraft').checked} : {})}, saved()).then(r => { if (r) closeDialog(); }); },
+    agLimitsForm: () => go(api('ai/limits', {month_money: micro('#liMoney'), questions_day: +$('#liDay').value, passes_hour: +$('#liHour').value, passes_day: +$('#liDaily').value}), saved()).then(r => { if (r) closeDialog(); }),
     agLimitForm: f => { const c = conn(+f.dataset.n); return go(api('ai/connections/' + c.id, {action: 'limit', limit: c.month_money !== null ? micro('#agNew') : +$('#agNew').value}), saved()).then(r => { if (r) closeDialog(); }); },
     doraForm: f => go(api(`incidents/${f.dataset.n}/dora`, {fields: Object.fromEntries(Object.keys(DORA).map(k => [k, $('#d_' + k).value]))}), saved()),
     agConnect: f => {
@@ -171,10 +212,11 @@ export default kit => {
   return {
     sections: {ia: ['✦', 'Agentes de IA', 'AI agents', 'Ayuda para mirar alertas, si la quieres', 'Help with looking at alerts, if you want it']},
     pages: {ia: page}, ticket, incident, cards: {},
-    top: k => ['panel', 'soc', 'tickets', 'ia'].includes(k) ? notice() : '',
+    top: k => ['panel', 'soc', 'tickets', 'ia', 'alertas'].includes(k) ? notice() : '',
     // For the SOC page.
     of: l => ({choices: s().installs.filter(i => v(i.version_id).level === l && i.tried_at && i.state === 'active' && stateOf(i) !== 'disabled'), chosen: s().assigned[l], name: i => esc(v(i.version_id).name), state: i => pill(STATE, stateOf(i)), install: inst,
       cost: s().cost[l] ? (s().cost[l].money ? usd(s().cost[l].money) : tokens(s().cost[l].tokens)) : '—'}),
+    warnings: () => warnings().length, jobs, where, tile: i => pill(STATE, stateOf(i)), all: () => s().installs, title: i => v(i.version_id).name, level: i => v(i.version_id).level, canTry: i => s().mine && !i.tried_at && i.state === 'active' && stateOf(i) !== 'disabled',
     why: code => why(code), real: (text, n, id) => real(text, (s().runs[n] || []).find(r => r.id === id)?.names),
     onClick(e, q) { const b = q('[data-ag]'); if (!b) return false; b.disabled = true; Promise.resolve(ACT[b.dataset.ag](b.dataset.n, b)).finally(() => { b.disabled = false; }); return true; },
     onChange(el) { if (!el.closest?.('#agConnect')) return false; consent(); return true; },

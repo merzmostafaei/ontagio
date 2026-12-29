@@ -188,6 +188,9 @@ body:has(#os:not([hidden])) #toast{bottom:90px}body:has(#osundo.on) #toast{botto
 #os .pfoot{display:flex;align-items:center;gap:8px;padding:10px 12px}#os .pfoot>span{flex:1;min-width:0}#os .pfoot b{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}#os .pfoot small{display:block;font-size:12px}
 #os .dots{border:0;background:none;width:32px;height:32px;border-radius:8px;font-size:18px;color:var(--mut)}#os .dots:hover{background:var(--panel2)}
 #os .pcard.new{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;min-height:190px;border-style:dashed;color:var(--mut)}
+#os .pcard.ag{padding:14px;display:flex;flex-direction:column;gap:8px}#os .pcard.ag p{margin:0;overflow-wrap:anywhere}#os .pcard.ag .row{margin-top:auto;flex-wrap:wrap}#os .aghead{display:flex;gap:10px;align-items:center}#os .aghead>span:last-child{min-width:0}#os .aghead b,#os .aghead small{display:block}
+#os .agrow{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(260px,100%),1fr));gap:4px}#os .agrow .item>span:nth-child(2){flex:1;min-width:0}
+#osbar button.tr.al.ai{background:#33260f;color:var(--amber,#f5a524)}#osbar .al{position:relative}#osbar .aidot{position:absolute;right:4px;top:4px;width:15px;height:15px;border-radius:50%;background:#f5a524;color:#1a1205;font:700 11px/15px inherit;font-style:normal;text-align:center}
 #os .binrow{display:flex;align-items:center;gap:12px;padding:8px 0;border-bottom:1px solid var(--line)}#os .binrow>span:not(.tile){flex:1;min-width:0}#os .binrow small{display:block;font-size:12px}
 @media(max-width:600px){
   #osgrid{position:static;display:flex;flex-direction:column;gap:10px;padding:8px;flex:none}

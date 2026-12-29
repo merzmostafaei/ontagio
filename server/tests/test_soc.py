@@ -38,7 +38,7 @@ async def test_all_levels_are_mine_at_first(team):
     s = (await state(c))["soc"]
     assert [(x["level"], x["person"]) for x in s["levels"]] == [("L1", ids["a"]), ("L2", ids["a"]), ("L3", ids["a"])]
     assert {p["name"]: p["role"] for p in s["people"]} == {"one": "customer", "lisa": "analyst", "carl": "customer"}           # not vera
-    assert all(t == {"person": ids["a"], "taken": False, "reason": ""} for t in s["tickets"].values())
+    assert all(t == {"person": ids["a"], "taken": False, "reason": "", "back": None} for t in s["tickets"].values())
     assert sum(x["open"] for x in s["levels"]) == len(s["tickets"])
 
 
@@ -54,7 +54,7 @@ async def test_a_level_for_a_colleague(team, db):
     # Lisa takes one alert of L2, and then her account ends: the level and that alert go back
     lisa = await client("lisa@one.test")
     assert await do(lisa, f"tickets/{by['L2']}", action="assign", user=ids["lisa"]) == (200, None)
-    assert (await state(c))["soc"]["tickets"][str(by["L2"])] == {"person": ids["lisa"], "taken": True, "reason": ""}
+    assert (await state(c))["soc"]["tickets"][str(by["L2"])] == {"person": ids["lisa"], "taken": True, "reason": "", "back": None}
     ctx = c.server.app[CTX]
     async with db.door() as x:
         await people.deactivate_user(x, ctx.door.keys, ids["lisa"], "local")
@@ -73,7 +73,7 @@ async def test_from_l1_to_l3(team):
     assert await do(c, f"tickets/{n}", action="pass", reason="many errors since noon") == (200, None)
     s = await state(c)
     assert next(t for t in s["tickets"] if t["number"] == n)["stage"] == "L2"
-    assert s["soc"]["tickets"][str(n)] == {"person": ids["lisa"], "taken": False, "reason": "many errors since noon"}
+    assert s["soc"]["tickets"][str(n)] == {"person": ids["lisa"], "taken": False, "reason": "many errors since noon", "back": "L1"}
     lisa = await client("lisa@one.test")
     assert await do(lisa, f"tickets/{n}", action="pass", reason="x" * 900) == (200, None)
     assert await do(lisa, f"tickets/{n}", action="pass", reason="again") == (400, "already_l3")
