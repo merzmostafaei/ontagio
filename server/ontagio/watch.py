@@ -20,6 +20,8 @@ DATA = json.loads(FILE.read_text(encoding="utf-8"))
 ITEMS = tuple(i["id"] for g in DATA["groups"] for i in g["items"])
 EVENTS = DATA["events"]
 RULES = {r["id"]: r for r in DATA["rules"]}
+WORDS = {"type": frozenset(EVENTS), "reason": frozenset(DATA["reasons"])}         # the only words of a log that a model may read
+OTHER = "other"
 OWN = "service.event"                       # a type that this file does not know
 SENDS = "service.sends"                     # a program says which types it can send
 DELICATE = ("personal", "sensitive")        # with these a possible leak weighs more
@@ -50,6 +52,9 @@ def _check():
     for t, e in EVENTS.items():
         if not SLUG.fullmatch(t) or [i for i in e["shows"] if i not in ITEMS]:
             raise SystemExit(f"web/watch.json: event {t}")
+    for r, names in DATA["reasons"].items():
+        if not SLUG.fullmatch(r) or r == OTHER or len(names) != 2 or not all(names):
+            raise SystemExit(f"web/watch.json: reason {r}")
 
 
 _check()
@@ -58,6 +63,11 @@ _check()
 def slug(v):
     v = v.strip() if isinstance(v, str) else ""
     return v if SLUG.fullmatch(v) and not MANY_DIGITS.search(v) else ""
+
+
+def for_model(data):
+    """{type, reason} as a model may read them: a word of our lists, or "other". Whoever can write to a log chooses the original, so only people see that."""
+    return {k: data[k] if data[k] in WORDS[k] else OTHER for k in WORDS if isinstance(data.get(k), str) and data[k].strip()}
 
 
 def kind_of(event_type):

@@ -142,7 +142,7 @@ async def note(con, agent, events, test=False):
 
 
 async def _store(con, agent, events):
-    org, stored = agent["org_id"], 0
+    org, stored, unknown = agent["org_id"], 0, {}
     for e in events:
         cur = await con.execute("INSERT INTO events(org_id,agent_id,uid,ts,kind,service,src_ip,suspicious,data) VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s) "
                                 "ON CONFLICT (org_id,agent_id,uid) DO NOTHING",
@@ -150,6 +150,12 @@ async def _store(con, agent, events):
         if cur.rowcount:
             stored += 1
             await rules.on_event(con, org, agent["id"], e)
+            for field, word in watch.for_model(e["data"]).items():
+                if word == watch.OTHER:
+                    unknown[field] = unknown.get(field, 0) + 1
+    for field, n in unknown.items():
+        await con.execute("INSERT INTO unknown_words(org_id,agent_id,field,day,n) VALUES(%s,%s,%s,(now() AT TIME ZONE 'UTC')::date,%s) "
+                          "ON CONFLICT (org_id,agent_id,field,day) DO UPDATE SET n=unknown_words.n+EXCLUDED.n", (org, agent["id"], field, n))
     return stored
 
 

@@ -123,6 +123,21 @@
   "upload.dangerous": {"name": ["Archivo peligroso", "Dangerous file"], "suspicious": true, "shows": ["uploads"]},
   "device.unknown": {"name": ["Dispositivo desconocido", "Unknown device"], "suspicious": true, "shows": ["iot"]}
  },
+ "reasons": {
+  "wrong_password": ["Contraseña incorrecta", "Wrong password"], "wrong_code": ["Código incorrecto", "Wrong code"], "unknown_user": ["Usuario desconocido", "Unknown user"],
+  "blocked_account": ["Cuenta bloqueada", "Blocked account"], "expired_session": ["Sesión caducada", "Expired session"], "too_many_attempts": ["Demasiados intentos", "Too many attempts"],
+  "missing_permission": ["Sin permiso", "Missing permission"], "wrong_owner": ["Es de otro usuario", "Belongs to another user"], "role_changed": ["Cambio de permisos", "Changed rights"],
+  "new_country": ["País nuevo", "New country"], "new_device": ["Dispositivo nuevo", "New device"], "unusual_time": ["Hora poco habitual", "Unusual time"],
+  "premium_number": ["Número de tarificación especial", "Premium number"], "international": ["Internacional", "International"], "high_cost": ["Coste alto", "High cost"],
+  "long_call": ["Llamada muy larga", "Very long call"], "repeated_calls": ["Llamadas repetidas", "Repeated calls"], "no_invitation": ["Sin invitación", "No invitation"],
+  "known_spam": ["Spam conocido", "Known spam"], "bulk_sending": ["Envío masivo", "Mass sending"], "high_usage": ["Uso alto", "High usage"],
+  "key_public": ["Clave publicada", "Published key"], "high_amount": ["Importe alto", "High amount"], "card_refused": ["Tarjeta rechazada", "Refused card"],
+  "many_refunds": ["Muchas devoluciones", "Many refunds"], "many_records": ["Muchos registros", "Many records"], "full_copy": ["Copia completa", "Full copy"],
+  "dangerous_type": ["Tipo de archivo peligroso", "Dangerous kind of file"], "malware_found": ["Programa malicioso", "Malicious program"], "too_large": ["Demasiado grande", "Too large"],
+  "not_on_list": ["No está en la lista", "Not on the list"], "timeout": ["Tardó demasiado", "Took too long"], "connection_lost": ["Conexión perdida", "Lost connection"],
+  "out_of_memory": ["Sin memoria", "Out of memory"], "disk_full": ["Disco lleno", "Full disk"], "bad_config": ["Ajustes incorrectos", "Wrong settings"],
+  "crashed": ["El programa se cayó", "The program crashed"]
+ },
  "rules": [
   {
    "id": "ssh_bruteforce",

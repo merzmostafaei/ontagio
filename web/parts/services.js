@@ -34,7 +34,7 @@ const WHY = {
     'The server does not answer. It is almost always the firewall of the cloud: in the panel of your provider, allow incoming UDP on the port shown below. If it is open, check the address. Some networks (hotels, offices) block UDP: try this computer in another network.'],
 };
 
-export default ({L, $, $$, esc, api, state, toast, fail, dialog, closeDialog, refresh, render, pill, w, ago, date, stat, empty, RULE, SEV, go}) => {
+export default ({L, $, $$, esc, api, state, toast, fail, dialog, closeDialog, refresh, render, pill, w, ago, date, stat, empty, RULE, SEV, go, fromLog, unverified}) => {
   let open = null, draft = null, commands = {}, lineOf = {}, guided = new Set(), detail = null, busy = false, KIND = {}, AGENT = {};
   let words = {WATCH: {groups: [], events: {}, rules: []}};
   import('../words.js').then(m => { KIND = m.KIND; AGENT = m.AGENT; words = m; });
@@ -89,7 +89,7 @@ export default ({L, $, $$, esc, api, state, toast, fail, dialog, closeDialog, re
   }
 
   // --- what Ontagio watches here, and what it cannot watch yet
-  const sample = t => JSON.stringify({ontagio: 1, type: t, time: new Date().toISOString().slice(0, 19) + 'Z', severity: 'high', reason: 'short_code'});
+  const sample = t => JSON.stringify({ontagio: 1, type: t, time: new Date().toISOString().slice(0, 19) + 'Z', severity: 'high', reason: 'unusual_time'});
   const HOW = {
     wazuh: () => L('Necesita Wazuh. En este ordenador se instala con <span class="mono">sudo ./deploy/laptop/install.sh</span>; después pulsa «Conectar otra vez».', 'It needs Wazuh. On this computer it is installed with <span class="mono">sudo ./deploy/laptop/install.sh</span>; then press “Connect again”.'),
     ssh: () => L('Pulsa «Conectar otra vez» y marca las entradas al servidor por SSH.', 'Press “Connect again” and tick the sign-ins to the server over SSH.'),
@@ -105,6 +105,11 @@ export default ({L, $, $$, esc, api, state, toast, fail, dialog, closeDialog, re
     return `<p class="ok" style="margin:0 0 4px"><b>✓ ${L('Ontagio vigila', 'Ontagio watches')} (${some('on').length})</b></p>${rows('on')}
       ${some('listening').length ? `<p style="margin:14px 0 4px"><b>◌ ${L('Lee el registro, pero aún no ha visto ninguna línea así', 'It reads the log, but has not seen such a line yet')} (${some('listening').length})</b></p>${rows('listening')}` : ''}
       ${missing.length ? `<p class="warn" style="margin:14px 0 4px"><b>! ${L('Todavía no puede vigilar', 'It cannot watch yet')} (${missing.length})</b></p>${missing.map(x => `<details data-rule="${x.rule}" data-state="needs" style="margin:4px 0"><summary>${line(x)} <span class="pill2 badge-warn">${L('necesita este registro', 'needs this log')}</span></summary><div class="cap" style="margin:6px 0 10px 16px">${HOW[x.need](x)}</div></details>`).join('')}` : ''}`;
+  }
+  // Words that are on no list of ours: a model reads "other" instead.
+  function unknown(d) {
+    const o = d?.other_words || {}, n = (o.type || 0) + (o.reason || 0);
+    return n ? `<div class="note amber" id="svcOther" style="margin-top:12px"><b>${L('Palabras fuera de la lista, 30 días', 'Words that are not on the list, 30 days')}: ${n.toLocaleString()}</b> (${L('tipo', 'type')}: ${(o.type || 0).toLocaleString()} · ${L('motivo', 'reason')}: ${(o.reason || 0).toLocaleString()}).<br>${unverified()} ${L('Un modelo de IA solo ve «other». Si son palabras normales de tu programa, conviene añadirlas a la lista (docs/watch.md); si no las conoces, mira quién escribe en ese registro.', 'An AI model only sees “other”. If they are normal words of your program, add them to the list (docs/watch.md); if you do not know them, check who writes into that log.')}</div>` : '';
   }
   const watchCard = (d, more = '') => `<div class="card" style="margin-top:14px;${more}" id="svcWatch"><h3>${L('Qué vigila Ontagio aquí', 'What Ontagio watches here')}</h3>${summary(d)}</div>`;
 
@@ -168,7 +173,7 @@ export default ({L, $, $$, esc, api, state, toast, fail, dialog, closeDialog, re
         ${viewer() ? '' : `<div class="row" style="margin-top:12px">${btn('again', L('Conectar otra vez', 'Connect again'), a.id, 'ghost')}${btn('remove', L('Quitar', 'Remove'), a.id, 'ghost')}</div>`}</div>
       <div class="card" style="margin-bottom:14px" id="svcHas"><h3>${L('Qué tiene este servicio', 'What this service has')}</h3><p>${named(m.has || []) || L('Nada marcado: solo las alertas básicas.', 'Nothing ticked: only the basic alerts.')}${m.other ? `<br><span class="faint">${L('Algo más', 'Something else')}: ${esc(m.other)} · ${L('solo alertas básicas', 'basic alerts only')}</span>` : ''}</p>${viewer() ? '' : btn('has', L('Cambiar', 'Change'), a.id, 'ghost')}</div>
       <div class="card scroll" style="margin-bottom:14px" id="svcTickets"><h3>${L('Alertas de este servicio', 'Alerts of this service')}</h3>${d ? d.tickets.length ? `<table><tbody>${d.tickets.map(t => `<tr><td class="mono">#${t.number}</td><td>${w(RULE, t.rule)}</td><td>${w(SEV, t.severity)}</td><td>${t.stage === 'closed' ? L('cerrado', 'closed') : esc(t.stage)}</td><td>${t.count}</td><td>${date(t.last_ts)}</td><td><button class="btn ghost sm" data-ticket="${t.number}">${L('Abrir', 'Open')}</button></td></tr>`).join('')}</tbody></table>` : empty(L('Ninguna.', 'None.')) : empty('…')}</div>
-      <div class="card scroll" id="svcEvents"><h3>${L('Sucesos de este servicio', 'Events of this service')}</h3>${d ? d.events.length ? `<table><tbody>${d.events.map(e => `<tr><td class="faint">${date(e.ts)}</td><td class="${e.suspicious ? 'warn' : ''}">${w(KIND, e.kind)}</td><td>${esc(e.service)}</td><td class="mono">${esc(e.src_ip || e.data.reason || (e.data.port ? ':' + e.data.port : ''))}</td></tr>`).join('')}</tbody></table>` : empty(L('Aún no ha llegado ninguno.', 'None has arrived yet.')) : empty('…')}</div>${watchCard(d)}`;
+      <div class="card scroll" id="svcEvents"><h3>${L('Sucesos de este servicio', 'Events of this service')}</h3>${d ? d.events.length ? `<table><tbody>${d.events.map(e => `<tr><td class="faint">${date(e.ts)}</td><td class="${e.suspicious ? 'warn' : ''}">${w(KIND, e.kind)}</td><td>${esc(e.service)}</td><td class="mono">${[esc(e.src_ip), e.data.port ? ':' + e.data.port : '', e.kind === 'service.event' && e.data.type ? fromLog('events', e.data.type) : '', e.data.reason ? fromLog('reasons', e.data.reason) : ''].filter(Boolean).join(' · ')}</td></tr>`).join('')}</tbody></table>` : empty(L('Aún no ha llegado ninguno.', 'None has arrived yet.')) : empty('…')}${unknown(d)}</div>${watchCard(d)}`;
   }
   async function load(id) {
     if (busy) return;

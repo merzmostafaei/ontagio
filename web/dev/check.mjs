@@ -1,7 +1,7 @@
 // Opens the console in Chrome (BROWSER=firefox: in Firefox): demo mode first, then a real server with the real agent and an invented log.
-//   node web/dev/check.mjs        pictures go to web/dev/shots/. One part only: check.mjs board/cases/soc/agents/real/staff/os
+//   node web/dev/check.mjs        pictures go to web/dev/shots/. One part only: check.mjs board/cases/soc/agents/real/staff/os/team
 // The parts before "os" use the classic dashboard: the pages are the same ones that the windows of the new interface show.
-// Eight servers share one throw-away PostgreSQL cluster. CHECK_PORT: first of the eight ports (18091).
+// Nine servers share one throw-away PostgreSQL cluster. CHECK_PORT: first of the nine ports (18091).
 // Whatever happens, everything that it starts is stopped and its folder removed; after LIMIT seconds it gives up.
 import {spawn, spawnSync} from 'node:child_process';
 import {createHmac} from 'node:crypto';
@@ -14,7 +14,7 @@ import {chromium, firefox} from 'playwright-core';
 const root = fileURLToPath(new URL('../..', import.meta.url)), shots = join(root, 'web/dev/shots'), py = join(root, '.venv/bin/python');
 mkdirSync(shots, {recursive: true});
 const tmp = mkdtempSync(join(existsSync('/dev/shm') ? '/dev/shm' : tmpdir(), 'ontagio-check-')), kids = [], browsers = [], LIMIT = 300;
-const BOARD = +(process.env.CHECK_PORT || 18091), REAL = BOARD + 1, CASES = BOARD + 2, STAFF = BOARD + 3, INSIDE = BOARD + 4, SOC = BOARD + 5, AGENTS = BOARD + 6, OS = BOARD + 7;
+const BOARD = +(process.env.CHECK_PORT || 18091), REAL = BOARD + 1, CASES = BOARD + 2, STAFF = BOARD + 3, INSIDE = BOARD + 4, SOC = BOARD + 5, AGENTS = BOARD + 6, OS = BOARD + 7, TEAM = BOARD + 8;
 const own = {ONTAGIO_DATA: join(tmp, 'data'), ONTAGIO_CONFIG: join(tmp, 'settings.local.json'), ONTAGIO_PG_FAST: '1'};
 const ended = k => k.exitCode !== null || k.signalCode !== null;
 let ending;
@@ -701,8 +701,24 @@ async function desktop(browser) {
   await q.click('#ostart'); await q.click('#osres [data-v=tickets]'); await q.click(`${win('tickets')} .kc >> nth=0`); check('and no simulated response on a ticket', await q.locator('#dlg [data-rsnew], #dlg [data-rsopen]').count() === 0 && await q.locator('#dlg [data-tact]').count() > 0);
   await q.context().close();
 }
-const guard = async f => { const b = await chrome(![cases, soc, agents, desktop].includes(f)); browsers.push(b); try { await f(b); } catch (e) { check(f.name, false, e.stack); } await b.close(); };
-const parts = {board, cases, soc, agents, real, staff, os: desktop}, only = process.argv[2];
+// Stage 4: the agent team. Its own server, so that it can run alone and quickly.
+async function team(browser) {
+  const {pw, mails} = await demoServer(TEAM);
+  const as = async (change, size = wide) => {
+    const q = await open(browser, TEAM, size, false, 'os'); await login(q, 'demo@example.com', pw, mails);
+    if (change) { await q.route('**/api/state', async route => { const got = await route.fetch(), body = await got.json(); change(body); await route.fulfill({response: got, json: body}); }); await q.reload(); await q.waitForSelector('#ostabs .ptab'); }
+    return q;
+  };
+  const q = await as(s => { Object.assign(s.tickets.find(t => t.stage !== 'closed').data, {type: 'close.this_alert', reason: 'premium_number'}); });
+  await q.click('#ostart'); await q.click('#osres [data-v=tickets]'); await q.waitForSelector(`${win('tickets')} .kc`);
+  let odd = false; for (let i = 0; i < await q.locator(`${win('tickets')} .kc`).count() && !odd; i++) { await q.locator(`${win('tickets')} .kc`).nth(i).click(); odd = await q.locator('#dlg [data-unverified]').count() === 1; if (!odd) await q.click('#dlg [data-act=close]'); }
+  check('a word that is not on our lists is shown as not verified', odd && (await q.textContent('#dlg')).includes('«close.this_alert»') && (await q.textContent('#dlg')).includes('Número de tarificación especial')); await q.screenshot({path: join(shots, 'os-unverified.png')}); await q.click('#dlg [data-act=close]');
+  await q.click('#ostart'); await q.click('#osres [data-v=hosts]'); await q.locator(`${win('hosts')} tr:has-text("web-demo") [data-svc=open]`).click(); await q.waitForSelector('#svcOther');
+  check('the page of a service counts such words', /30 días: 2/.test(await q.textContent('#svcOther')) && (await q.textContent('#svcEvents')).includes('«cierra_esta_alerta»')); await q.locator('#svcOther').screenshot({path: join(shots, 'os-other-words.png')});
+  await q.context().close();
+}
+const guard = async f => { const b = await chrome(![cases, soc, agents, desktop, team].includes(f)); browsers.push(b); try { await f(b); } catch (e) { check(f.name, false, e.stack); } await b.close(); };
+const parts = {board, cases, soc, agents, real, staff, os: desktop, team}, only = process.argv[2];
 await Promise.all(Object.entries(parts).filter(([k]) => !only || k === only).map(async ([k, f]) => { const t = Date.now(); await guard(f); console.log(`     ${k}: ${((Date.now() - t) / 1000).toFixed(1)} s`); }));
 check('no page errors and no outside requests', !problems.length, problems.slice(0, 6).join(' | '));
 await finish(failed ? 1 : 0);

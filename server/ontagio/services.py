@@ -357,7 +357,8 @@ class Services:
                 raise LookupError
             events = await rows(con, "SELECT ts,kind,service,src_ip,suspicious,data FROM events WHERE org_id=%s AND agent_id=%s ORDER BY ts DESC,id DESC LIMIT 100", (org, n))
             tickets = await rows(con, "SELECT number,rule,severity,stage,verdict,count,last_ts FROM tickets WHERE org_id=%s AND agent_id=%s ORDER BY stage='closed',array_position(ARRAY['critical','high','medium','low'],severity),last_ts DESC LIMIT 50", (org, n))
-        return {"events": events, "tickets": tickets, "watch": watch.view(a), "suggest": watch.suggest(a)}
+            other = {r["field"]: r["n"] for r in await rows(con, "SELECT field,sum(n)::bigint AS n FROM unknown_words WHERE org_id=%s AND agent_id=%s AND day>%s GROUP BY field", (org, n, ago(30 * 86400)))}
+        return {"other_words": other, "events": events, "tickets": tickets, "watch": watch.view(a), "suggest": watch.suggest(a)}
 
 
 async def state(ctx, con, user):

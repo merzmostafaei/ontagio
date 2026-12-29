@@ -174,12 +174,17 @@ const WIDGETS = {
   logs: {title: ['Flujo de eventos', 'Event stream'], at: [0, 13, 12, 3], extra: true, html: () => S.events.slice(0, 30).map(e =>
     `<div class="frow"><span class="mono ${e.suspicious ? 'warn' : ''}">${w(KIND, e.kind)} · ${esc(e.agent)}${e.src_ip ? ' · ' + esc(e.src_ip) : ''}</span><span class="faint">${ago(e.ts)}</span></div>`).join('') || empty(L('Sin eventos.', 'No events.'))},
 };
+// A word that a log sent. Ours have a name in watch.json; any other is shown as it came, as text, with a warning. A model never sees those.
+const known = (list, word) => !word || Object.hasOwn(WATCH[list], word);
+const fromLog = (list, word) => known(list, word) ? esc(L(...(WATCH[list][word].name || WATCH[list][word]))) : `<span class="mono">«${esc(word)}»</span>`;
+const UNVERIFIED = () => L('Texto entre « »: viene del registro y no está comprobado. Lo puede escribir quien ataca.', 'Text in « »: it comes from the log and is not verified. Whoever attacks can write it.');
 function findings(t) {
   return frow(L('Hallazgo', 'Finding'), `#${t.number} ${w(RULE, t.rule)}`) + frow(L('Servidor', 'Server'), esc(t.agent)) +
     (t.data.src_ip ? frow(L('Dirección de origen', 'Source address'), `<span class="mono warn">${esc(t.data.src_ip)}</span>`) : '') +
     (t.data.service ? frow(L('Servicio', 'Service'), esc(t.data.service)) : '') + (t.data.port ? frow(L('Puerto', 'Port'), `<span class="mono">${t.data.port}</span>`) : '') +
     (t.data.process ? frow(L('Proceso', 'Process'), `<span class="mono">${esc(t.data.process)}</span>`) : '') + (t.data.percent ? frow(L('Uso', 'Use'), t.data.percent + '%') : '') +
-    (t.data.type ? frow(L('Tipo de aviso', 'Type of report'), Object.hasOwn(KIND, t.data.type) ? w(KIND, t.data.type) : `<span class="mono">${esc(t.data.type)}</span>`) : '') + (t.data.reason ? frow(L('Motivo', 'Reason'), `<span class="mono">${esc(t.data.reason)}</span>`) : '') +
+    (t.data.type ? frow(L('Tipo de aviso', 'Type of report'), fromLog('events', t.data.type)) : '') + (t.data.reason ? frow(L('Motivo', 'Reason'), fromLog('reasons', t.data.reason)) : '') +
+    (known('events', t.data.type) && known('reasons', t.data.reason) ? '' : `<p class="cap warn" data-unverified style="margin:6px 0">${UNVERIFIED()}</p>`) +
     (t.data.amount ? frow(L('Cantidad en 10 minutos', 'Number within 10 minutes'), t.data.amount.toLocaleString()) : '') +
     (t.data.failures ? frow(L('Fallos antes de entrar', 'Failures before sign-in'), t.data.failures) : '') +
     frow(L('Eventos', 'Events'), `<span class="mono">${t.count}</span>`) + frow(L('Primero / último', 'First / last'), `${date(t.first_ts)} / ${date(t.last_ts)}`) +
@@ -330,7 +335,7 @@ const PAGES = {
 
 // --- the parts that live in files of their own (web/parts/). What each may export is described in parts/README.md.
 const state = () => S;
-const kit = {L, $, $$, esc, api, toast, fail, after, dialog: (...a) => dialog(...a), closeDialog: () => dlg.close(), state, lang: () => lang, w, pill, who, date, ago, stat, frow, empty, F, PW, CODE, RULE, SEV, render: () => render(true), refresh: () => refresh(true), go, download};
+const kit = {L, $, $$, esc, api, toast, fail, after, dialog: (...a) => dialog(...a), closeDialog: () => dlg.close(), state, lang: () => lang, w, pill, who, date, ago, stat, frow, empty, F, PW, CODE, RULE, SEV, render: () => render(true), refresh: () => refresh(true), go, download, fromLog, unverified: UNVERIFIED};
 kit.agents = agents(kit);          // the SOC page shows its agents too
 const PARTS = [serviceGuide, soc, () => kit.agents, people, alerts, mcp, response, plans].map(make => make(kit));
 for (const p of PARTS) { Object.assign(SECS, p.sections); Object.assign(PAGES, p.pages); }

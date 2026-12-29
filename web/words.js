@@ -15,7 +15,7 @@ export const KIND = {
   'file.changed': ['Archivo del sistema cambiado', 'System file changed'], 'malware.suspected': ['Posible programa malicioso', 'Possible malicious program'], 'test.event': ['Prueba (inofensiva)', 'Test (harmless)'], 'service.sends': ['El programa dice qué puede avisar', 'The program says what it can report'], 'service.event': ['Aviso del propio servicio', 'Report from the service itself'],
 };
 // The names of the other rules and events, the checklist and all explanations are in watch.json, which the server reads too.
-export let WATCH = {groups: [], events: {}, rules: []};
+export let WATCH = {groups: [], events: {}, reasons: {}, rules: []};
 export async function loadWatch() {
   const r = await fetch('/static/watch.json');
   if (!r.ok) throw Error('offline');

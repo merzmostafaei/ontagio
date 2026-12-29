@@ -7,6 +7,7 @@ A mistake in the file stops the start with the name of the rule. Texts are alway
 - **`groups` → `items`**: the checklist. `id` (never change it later: it is stored), `name`, `why` (one line).
 - **`events`**: types that a service may send itself ([docs/events.md of the agent](../agent/docs/events.md)). `suspicious`: shown in amber. `shows`: which
   items it points to, for the suggestion "this service also has…". `as`: it counts as an older kind of event.
+- **`reasons`**: the words that a service may send as `reason`, each with its name. A log can never add one.
 - **`rules`**:
 
 | Field | What it is |
@@ -32,3 +33,11 @@ A mistake in the file stops the start with the name of the rule. Texts are alway
 - "False alarm" closes one alert. There is no way to silence a rule.
 
 What people type under "Something else": `sudo ontagio other-items` on the computer of Ontagio (texts and days only, not who wrote them).
+
+## Words from a log, and what a model reads
+
+`type` and `reason` are chosen by whoever can write to the log, so they could carry an order for a model. An AI agent, and an AI connected over MCP, therefore
+gets only words from the two lists `events` and `reasons`; any other word becomes `other`. A person sees the original as plain text, marked as not verified. The page of a
+service counts such words for 30 days. If your own program uses a normal word that is missing, add it to `web/watch.json`.
+
+Reasons: `wrong_password`, `wrong_code`, `unknown_user`, `blocked_account`, `expired_session`, `too_many_attempts`, `missing_permission`, `wrong_owner`, `role_changed`, `new_country`, `new_device`, `unusual_time`, `premium_number`, `international`, `high_cost`, `long_call`, `repeated_calls`, `no_invitation`, `known_spam`, `bulk_sending`, `high_usage`, `key_public`, `high_amount`, `card_refused`, `many_refunds`, `many_records`, `full_copy`, `dangerous_type`, `malware_found`, `too_large`, `not_on_list`, `timeout`, `connection_lost`, `out_of_memory`, `disk_full`, `bad_config`, `crashed`.

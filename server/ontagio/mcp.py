@@ -145,7 +145,7 @@ async def get_ticket_events(con, org, a):
     for e in found[:a.get("limit", 50)][::-1]:
         d = e["data"]
         out.append({"at": _time(e["ts"]), "kind": e["kind"], "service": outside(e["service"], 60), "address": e["src_ip"] or None, "suspicious": e["suspicious"],
-                    **{k: d[k] for k in ("port", "count", "percent") if isinstance(d.get(k), (int, float))}, **{k: watch.slug(d[k]) for k in ("type", "reason") if watch.slug(d.get(k))}})
+                    **{k: d[k] for k in ("port", "count", "percent") if isinstance(d.get(k), (int, float))}, **watch.for_model(d)})
     return {"events": out, "more": more}
 
 

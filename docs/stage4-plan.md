@@ -1,4 +1,4 @@
-# Stage 4: the agent team. Second plan, waiting for the owner's yes
+# Stage 4: the agent team. Second plan, approved 2026-12-29
 
 Written 2026-12-29. It replaces the plan of 2026-12-26 and works in the owner's [answers](stage4-answers.md) and the new [direction](direction.md): local only.
 No code of stage 4 is written. "Today" means built and tested with a fake model; **no real model has ever been connected**. "New" means what stage 4 would add.
@@ -184,12 +184,10 @@ Passing is evidence, not proof.
 | Somebody gets into your machine | sealed keys, separate users | they can use what you can use, also your Claude login |
 | Anthropic or AWS change terms, prices or models | dates noted here, name easy to change | must be checked again before step 8 |
 
-## Questions for you
+## Answers of the owner (2026-12-29)
 
-1. **Postpone** extra posts and several members per level? (suggested: yes)
-2. **Bedrock EU:** keep it as step 7, or leave it out for now? For your own use Claude Code is enough. It matters when the data must stay in the EU. (suggested: leave it out until you need it; the research is kept here)
-3. **Limits** to start with: 10 passes up an hour and 30 a day; 50 Claude Code questions a day?
-4. May I start **step 1**, and only step 1?
+"ok do it, finish the project. just what i want": the suggestions are accepted. Extra posts and members are postponed; Bedrock (step 7) is left out for now; the limits
+start at 10 an hour, 30 a day and 50 Claude Code questions a day; steps 1 to 6 are built with fake models. Step 8, merging and installing still need their own yes.
 
 ## Sources, read 2026-12-29
 
