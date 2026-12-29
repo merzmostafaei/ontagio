@@ -302,5 +302,5 @@ async def test_the_demo(w):          # noqa: F811
 
 def test_all_reasons_have_words_on_the_page():
     text = (runner.OURS.parents[2] / "web/parts/agents.js").read_text()
-    for code in ("done", "unsure", "passed", "timeout", "limit", "busy", "stopped", "bad_answer", "too_big", "too_long", "error", "refused", "wanted_up", "key_refused", "key_lost", "no_connection", "address_refused", "disabled"):
+    for code in ("done", "unsure", "passed", "timeout", "limit", "busy", "stopped", "bad_answer", "too_big", "too_long", "error", "refused", "wanted_up", "limit_month", "limit_day", "resting", "key_refused", "key_lost", "no_connection", "address_refused", "disabled"):
         assert f"{code}:" in text, code

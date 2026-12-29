@@ -138,6 +138,21 @@ async def free_level(con, org, n, who):
     await con.execute("UPDATE soc_levels SET install_id=NULL,changed_by=%s,changed_at=now() WHERE org_id=%s AND install_id=%s", (who, org, n))
 
 
+async def settings(con, org, i, b):
+    """For which services it works, whether it prepares texts, and a preference in the person's own words. It stays the same tried agent."""
+    services, draft, note = b.get("services"), b.get("draft", i["draft"]), b.get("note", i["note"])
+    if services is not None:
+        if not isinstance(services, list) or not 0 < len(services) <= 500 or any(isinstance(s, bool) or not isinstance(s, int) for s in services):
+            raise Refused("services_needed")
+        services = sorted(set(services))
+        if (await one(con, "SELECT count(*) AS n FROM agents WHERE org_id=%s AND id=ANY(%s) AND (revoked IS NULL OR id=ANY(%s))", (org, services, i["services"] or [])))["n"] != len(services):
+            raise LookupError
+    if not isinstance(draft, bool) or not isinstance(note, str) or len(note := note.replace("\r\n", "\n").strip()) > 500 or agents_format.hidden(note, lines=True) or re.search(r"(job|note)\s*>", note, re.I):
+        raise Refused("bad_note")
+    await con.execute("UPDATE agent_installs SET services=%s,draft=%s,note=%s WHERE org_id=%s AND id=%s", (services, draft, note, org, i["id"]))
+    return {"services": services or "all", "draft": draft, "note": len(note)}
+
+
 async def change(con, r, me, n, b):
     org, action = me["org_id"], b.get("action")
     i = await one(con, "SELECT i.*,v.definition_id,v.level,v.state AS version_state FROM agent_installs i JOIN agent_versions v ON v.id=i.version_id WHERE i.org_id=%s AND i.id=%s AND i.state<>'removed'", (org, n))
@@ -170,6 +185,8 @@ async def change(con, r, me, n, b):
             raise Refused("agent_stopped")
         if await one(con, "SELECT 1 FROM agent_runs WHERE org_id=%s AND install_id=%s AND ticket_id IS NULL AND asked_at>now()-interval '20 seconds'", (org, n)):
             raise Refused("wait_a_little")
+    elif action == "settings":
+        details = await settings(con, org, i, b)
     elif action == "report":
         text = ingest._text(b.get("text", ""), 1000).strip()
         if len(text) < 10:
@@ -215,7 +232,7 @@ def setup(app, ctx):
             out = await change(con, r, me, n, b)
         if b["action"] == "try":
             r.trying(me["org_id"], n)
-        elif b["action"] == "resume":
+        elif b["action"] in ("resume", "settings"):
             r.start(me["org_id"])
         return answer(out)
 
@@ -259,12 +276,12 @@ VERSION = "v.id,v.definition_id,d.repo,v.commit,v.name,v.creator,v.version,v.lev
 
 async def limits_of(con, org):
     n = await one(con, "SELECT count(*) FILTER (WHERE ts>now()-interval '1 hour') AS passed_hour,count(*) AS passed_day FROM handovers WHERE org_id=%s AND actor='ai' AND to_level<>from_level AND ts>now()-interval '1 day'", (org,))
-    return {k: v for k, v in (await runner.rules_of(con, org)).items() if k != "changed_at"} | n
+    return {k: v for k, v in (await runner.rules_of(con, org)).items() if k != "changed_at"} | n | await runner.warnings(con, org)
 
 
 async def state(ctx, con, user):
     org = user["org_id"]
-    installs = await rows(con, "SELECT i.id,i.version_id,i.connection_id,i.state,i.why,i.tried_at,i.accepted_at FROM agent_installs i WHERE i.org_id=%s AND i.state<>'removed' ORDER BY i.id", (org,))
+    installs = await rows(con, "SELECT i.id,i.version_id,i.connection_id,i.state,i.why,i.tried_at,i.accepted_at,i.services,i.draft,i.note FROM agent_installs i WHERE i.org_id=%s AND i.state<>'removed' ORDER BY i.id", (org,))
     versions = await rows(con, f"SELECT {VERSION},v.submitted_org IS NOT NULL AND v.submitted_org=%s AS mine FROM agent_versions v JOIN agent_definitions d ON d.id=v.definition_id ORDER BY v.id DESC LIMIT 300", (org,))
     newest = {}
     for v in versions:

@@ -3,9 +3,10 @@
 The key is sealed with server.key, is never given back, and is in no log and no answer. Every connection has a limit per month. Before
 the first use the person sees what is sent and where, and says yes. We never ask for a Claude account, password or session."""
 import json
+from datetime import timedelta
 
 from . import auth, ingest, outgoing, people
-from .db import audit, one, rows
+from .db import audit, now, one, rows
 from .errors import Refused
 from .web_tools import IP, USER, answer, body_of
 
@@ -14,6 +15,7 @@ API_VERSION = "2026-10-21"
 PRICE_CHECKED = "2026-12-26"
 CLAUDE = {"claude-haiku-5-5": (100_000, 500_000), "claude-sonnet-5-6": (2_000_000, 10_000_000), "claude-opus-5-6": (4_000_000, 20_000_000)}
 MOST = 10                       # connections of one company
+REST_AFTER, REST = 5, 15 * 60      # so many failures in a row, and then so many seconds without questions
 MAX_MONEY, MAX_TOKENS_MONTH, MAX_PRICE = 10_000 * 10**6, 10**10, 1000 * 10**6
 
 
@@ -203,10 +205,17 @@ USED = ("(SELECT COALESCE(sum(COALESCE(r.money,r.reserved_money)),0)::bigint FRO
         "(SELECT COALESCE(sum(COALESCE(r.tokens,r.reserved_tokens)),0)::bigint FROM agent_runs r WHERE r.org_id=c.org_id AND r.connection_id=c.id AND r.month=date_trunc('month',now() AT TIME ZONE 'UTC')::date) AS tokens")
 
 
+async def resting(con, org, n):
+    """Until when a connection rests, or None. Every failure counts, except that a person stopped the agent. One question after the rest decides again."""
+    last = await rows(con, "SELECT state,finished_at FROM agent_runs WHERE org_id=%s AND connection_id=%s AND state<>'asked' AND error<>'stopped' ORDER BY id DESC LIMIT %s", (org, n, REST_AFTER))
+    until = max(x["finished_at"] for x in last) + timedelta(seconds=REST) if len(last) == REST_AFTER and all(x["state"] == "failed" for x in last) else None
+    return until if until and until > now() else None
+
+
 async def view(con, org):
     """Without the key: only whether there is one."""
-    return await rows(con, f"SELECT c.id,c.name,c.kind,c.url,c.model,c.has_key,c.input_price,c.output_price,c.month_money,c.month_tokens,c.private_network,c.consent_to,c.consent_at,{USED} "
-                      "FROM model_connections c WHERE c.org_id=%s AND c.removed_at IS NULL ORDER BY c.id", (org,))
+    return [c | {"resting": await resting(con, org, c["id"])} for c in await rows(con, f"SELECT c.id,c.name,c.kind,c.url,c.model,c.has_key,c.input_price,c.output_price,c.month_money,c.month_tokens,c.private_network,c.consent_to,c.consent_at,{USED} "
+                      "FROM model_connections c WHERE c.org_id=%s AND c.removed_at IS NULL ORDER BY c.id", (org,))]
 
 
 def allow(con, email, address, on):
