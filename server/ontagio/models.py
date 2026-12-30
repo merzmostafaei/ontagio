@@ -5,6 +5,8 @@ the first use the person sees what is sent and where, and says yes. We never ask
 import json
 from datetime import timedelta
 
+from cryptography.exceptions import InvalidTag
+
 from . import auth, ingest, outgoing, people
 from .db import audit, now, one, rows
 from .errors import Refused
@@ -49,6 +51,12 @@ class Models:
     def where(self, c, exact):
         """exact: from the owner of the server. The address of Claude comes from the settings file, so it needs no other check."""
         return {"exact": self.from_settings} if c["kind"] == "anthropic" else {"private": c["private_network"], "networks": self.networks, "exact": exact}
+
+    def key(self, c):
+        try:
+            return self.keys.open(c["key"], f"model:{c['org_id']}:{c['id']}") if c["has_key"] else ""
+        except (InvalidTag, ValueError):
+            raise Failed("key_lost", charged=False) from None
 
     def headers(self, c, key):
         if c["kind"] == "anthropic":
@@ -231,8 +239,11 @@ async def change(m, con, me, n, b):
     return {}
 
 
-USED = ("(SELECT COALESCE(sum(COALESCE(r.money,r.reserved_money)),0)::bigint FROM agent_runs r WHERE r.org_id=c.org_id AND r.connection_id=c.id AND r.month=date_trunc('month',now() AT TIME ZONE 'UTC')::date) AS money,"
-        "(SELECT COALESCE(sum(COALESCE(r.tokens,r.reserved_tokens)),0)::bigint FROM agent_runs r WHERE r.org_id=c.org_id AND r.connection_id=c.id AND r.month=date_trunc('month',now() AT TIME ZONE 'UTC')::date) AS tokens")
+# Every question that costs something: about alerts and samples (runner.py), and for writing an agent (builder.py).
+SPENDING = ("(SELECT org_id,connection_id,month,asked_at,money,reserved_money,tokens,reserved_tokens FROM agent_runs "
+            "UNION ALL SELECT org_id,connection_id,month,asked_at,money,reserved_money,tokens,reserved_tokens FROM agent_builds)")
+USED = (f"(SELECT COALESCE(sum(COALESCE(r.money,r.reserved_money)),0)::bigint FROM {SPENDING} r WHERE r.org_id=c.org_id AND r.connection_id=c.id AND r.month=date_trunc('month',now() AT TIME ZONE 'UTC')::date) AS money,"
+        f"(SELECT COALESCE(sum(COALESCE(r.tokens,r.reserved_tokens)),0)::bigint FROM {SPENDING} r WHERE r.org_id=c.org_id AND r.connection_id=c.id AND r.month=date_trunc('month',now() AT TIME ZONE 'UTC')::date) AS tokens")
 
 
 async def resting(con, org, n):

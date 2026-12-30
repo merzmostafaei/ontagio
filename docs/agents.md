@@ -54,6 +54,18 @@ Real addresses and names never leave: the agent sees `ADDRESS-1`, `SERVICE-1`, `
 `result` (`handle`, `false_alarm`, `pass_up`, `unsure`), `priority`, `confidence`, `reason`, `evidence` (numbers of events that it was given), `next_step`,
 and `draft` if it has that tool. Ontagio asks for this form by itself. Any other answer is thrown away and the alert goes to a person.
 
+## An agent in your own words
+
+Equipo → Modelo y gasto → **Crear mi agente**. No GitHub and no review: it is private to the company (`server/ontagio/builder.py`).
+
+1. Choose the position (L1, L2 or L3) and write what you want, in any language. This text goes to your model as you write it, so put no personal data in it.
+2. Your model writes the settings and lists what the agent will **not** be able to do. If another level fits better it says so, and one click writes it for that level.
+3. Read the text, change it if you like, and press **Crear y probar**. It is tried at once on the sample alerts of its level; then **Darle el nivel** puts it to work.
+
+It has the same closed form and the same limits as every other agent: only the facts of one alert, only suggestions. The wish cannot give it a right.
+Writing one counts towards the same limits (one Claude Code question of the day, or its cost), at most 10 an hour. The wish and the unused text are deleted after 30 days.
+Nobody at Ontagio reads such an agent, neither before nor after. To change its text, make a new one and remove the old one.
+
 ## What no agent can do
 
 Close, block, delete, change settings, send a report, decide that something is a breach, start the 72 hours, see another alert or another company.

@@ -223,6 +223,11 @@ async function agents(browser) {
   await p.click('[data-install="1"] [data-ag=remove]'); await p.click('[data-ag=removeYes]'); await until('removed', async () => await p.locator('[data-install]').count() === 1);
   await p.click('[data-sec=soc]'); check('the level is mine again', (await text('#soc tr[data-level=L1]')).includes('una persona')); await p.click('[data-sec=incidentes]'); await p.click('#content [data-case]:visible'); await p.click('#dora summary'); check('DORA: not legally checked, no deadline', /no revisado por un abogado/.test(await text('#dora')) && !(await p.locator('#dora [data-deadline]').count()));
   await p.fill('#d_cause', 'Una <b>clave</b>'); await p.click('#doraForm button'); await until('DORA notes are saved', async () => (await text('#toast')).includes('Guardado')); await p.locator('#dlg').screenshot({path: join(shots, 'agents-dora.png')}); await p.click('[data-act=close]');
+  // an own agent for L3: the wish, what it cannot do, the text, and the trial
+  await p.click('[data-sec=ia]'); await p.click('[data-ag=build]'); await p.selectOption('#agPost', 'L3'); await p.fill('#agWish', 'Mira los casos graves y bloquea <b>al atacante</b>'); await p.locator('#dlg').screenshot({path: join(shots, 'agents-build.png')}); await p.click('#agBuild button');
+  await p.waitForSelector('#agMake', {timeout: 15000}); check('it says what the agent cannot do', /en parte[^]*no podrá hacer[^]*bloquear/.test(await text('#agWritten'))); await p.locator('#dlg').screenshot({path: join(shots, 'agents-written.png')});
+  await p.fill('#agMyName', 'Guardia <i>propia</i>'); await p.click('#agMake button.btn:not([type=button])'); await until('made and tried on the spot', async () => await p.locator('[data-install="3"] [data-ag=assign]').count() && /Guardia <i>propia<\/i>[^]*tu empresa[^]*salieron muchos datos/.test(await text('[data-install="3"]')), 20000);
+  check('nothing to report to Ontagio about an own agent', !(await p.locator('[data-install="3"] [data-ag=report]').count())); await p.click('[data-install="3"] [data-ag=assign]'); await until('it has level L3', async () => (await text('[data-install="3"]')).includes('trabajando')); await pic('own');
   await p.click('#lang [data-l=en]'); await p.click('[data-sec=ia]'); check('the page in English', (await text()).includes('It cannot close, block, change or send anything')); await pic('en');
   await p.setViewportSize({width: 390, height: 800}); await p.waitForTimeout(100); check('agents: no sideways scroll on a phone', await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth)); await pic('phone'); await p.context().close();
 }
@@ -757,15 +762,18 @@ async function team(browser) {
   check('80%, 100% and the rest are said, and that the alerts go on', /cantidad del mes[^]*siguen igual[^]*80 %[^]*41 \/ 50[^]*5 fallos seguidos/.test(note) && note.includes(`hasta las ${new Date(1798560000e3).toLocaleTimeString('es-ES', {hour: '2-digit', minute: '2-digit'})}`), note); await r.screenshot({path: join(shots, 'team-warnings.png')}); await r.context().close();
   // Claude Code with the person's own sign-in: the page as in real use, with an invented answer of the server
   const k = await as(s => { s.demo = s.catalog.demo = false; Object.assign(s.catalog.connections[0], {kind: 'claude_code', name: 'Mi Claude', model: 'claude-haiku-5-5', consent_to: 'Claude Code', helper_on: false}); });
-  let sent = null; await k.route('**/api/ai/connections', async route => { sent = route.request().postDataJSON(); await route.fulfill({json: {id: 9, note: '', helper: 'ontagio-helper.1.9.<i>x</i>', program: '/opt/ontagio/current/helper/ontagio_claude.py'}}); });
   await k.goto(`http://localhost:${TEAM}/#team`); await k.waitForSelector(`${win('team')} [data-os=apptab][data-v=ia]`); await k.click(`${win('team')} [data-os=apptab][data-v=ia]`);
   check('a stopped helper is said, with questions instead of money', /Claude Code → Anthropic[^]*ayudante parado[^]*hoy 0 \/ 50/.test(await k.textContent('#agModels')));
-  await k.click('[data-ag=connect][data-n=claude_code]'); const words = await k.textContent('#dlg');
-  check('Claude Code: where the sign-in stays, what is sent, no choice of the EU, and no field for a key', /no la pide, no la ve y no la guarda[^]*Anthropic[^]*UE/.test(words) && await k.locator('#agKey').count() === 0); await k.locator('#dlg').screenshot({path: join(shots, 'team-claude-code.png')});
-  await k.fill('#acPw', pw); await k.click('#agConnect button.btn'); check('without the yes nothing is sent', sent === null);
-  await k.check('#agYes'); await k.click('#agConnect button.btn'); await k.waitForSelector('#agHelperKey');
-  check('the key of the helper, once, as text', sent.kind === 'claude_code' && sent.key === '' && sent.consent === 'Claude Code' && (await k.textContent('#agHelperKey')) === 'ontagio-helper.1.9.<i>x</i>' && (await k.textContent('#agHelperCmd')).endsWith('ontagio_claude.py setup')); await k.locator('#dlg').screenshot({path: join(shots, 'team-helper.png')});
+  await k.click('[data-ag=connect][data-n=claude_code]'); check('Claude Code: one command, and no field for a key or a password', (await k.textContent('#agHelperCmd')).endsWith('ontagio_claude.py connect') && await k.locator('#dlg input').count() === 0); await k.locator('#dlg').screenshot({path: join(shots, 'team-helper.png')});
   await k.context().close();
+  // The page that the command opens: the code of the terminal, and one yes
+  const y = await as(s => { s.demo = s.catalog.demo = false; }); let sent = null;
+  await y.route('**/api/ai/connections', async route => { sent = route.request().postDataJSON(); await route.fulfill({json: {id: 9, note: ''}}); });
+  await y.goto('about:blank'); await y.goto(`http://localhost:${TEAM}/#claude=ABCD2345`); await y.waitForSelector('#agPair'); const words = await y.textContent('#dlg');
+  check('Claude Code: the code, where the sign-in stays, what is sent, no choice of the EU, and no field for a key', /ABCD-2345[^]*no la pide, no la ve y no la guarda[^]*Anthropic[^]*UE/.test(words) && await y.locator('#agKey').count() === 0); await y.locator('#dlg').screenshot({path: join(shots, 'team-claude-code.png')});
+  await y.fill('#acPw', pw); await y.click('#agPair button.btn'); check('without the yes nothing is sent', sent === null);
+  await y.check('#agPairYes'); await y.click('#agPair button.btn'); await until('with the yes it is connected', async () => (await y.textContent('#dlg')).includes('Claude Code está conectado'));
+  check('no key is sent, only the code and the consent', sent.kind === 'claude_code' && !sent.key && sent.consent === 'Claude Code' && sent.pair === 'ABCD2345'); await y.context().close();
   const a = await as(s => { s.user.role = 'analyst'; s.catalog.limits.warn = {month: 100, day: 100}; });
   await a.click('#ostart'); check('an analyst sees no agents, costs or warnings of them', await a.locator('#osagents, #osal .aidot').count() === 0); await a.context().close();
 }

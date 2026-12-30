@@ -37,7 +37,7 @@ class Fake:
         if callable(self.reply):
             return await self.reply(request)
         a = self.reply
-        if isinstance(a, dict) and '"draft"' in body and "draft" not in a and self.draft:
+        if isinstance(a, dict) and "result" in a and '"draft"' in body and "draft" not in a and self.draft:
             a = a | {"draft": dict.fromkeys(("nature", "data_types", "consequences", "measures", "impact", "cause"), "") | {"nature": "Somebody at ADDRESS-1 got in."}}
         text, (i, o) = a if isinstance(a, str) else json.dumps(a), self.usage
         if request.path == "/v1/messages":

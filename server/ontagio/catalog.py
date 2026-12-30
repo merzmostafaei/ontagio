@@ -109,7 +109,7 @@ async def submit(cat, db, me, link):
 
 # --- installed agents
 async def _version(con, n):
-    v = isinstance(n, int) and not isinstance(n, bool) and await one(con, "SELECT id,definition_id,level,state FROM agent_versions WHERE id=%s AND state='approved'", (n,))
+    v = isinstance(n, int) and not isinstance(n, bool) and await one(con, "SELECT id,definition_id,level,state FROM agent_versions WHERE id=%s AND state=ANY(%s)", (n, list(runner.USABLE)))
     if not v:
         raise Refused("not_approved")
     return v
@@ -162,7 +162,7 @@ async def change(con, r, me, n, b):
     if action == "pause":
         await con.execute("UPDATE agent_installs SET state='paused',why='person' WHERE org_id=%s AND id=%s AND state='active'", (org, n))
     elif action == "resume":
-        if i["version_state"] != "approved":
+        if i["version_state"] not in runner.USABLE:
             raise Refused("agent_disabled")
         await _connection(con, org, i["connection_id"])
         await con.execute("UPDATE agent_installs SET state='active',why='' WHERE org_id=%s AND id=%s", (org, n))
@@ -190,7 +190,7 @@ async def change(con, r, me, n, b):
             raise Refused("wait_a_little")
     elif action == "settings":
         details = await settings(con, org, i, b)
-    elif action == "report":
+    elif action == "report" and i["version_state"] != "private":          # nobody outside the company can read a private one
         text = ingest._text(b.get("text", ""), 1000).strip()
         if len(text) < 10:
             raise Refused("reason_needed")
@@ -211,7 +211,7 @@ async def assign(con, me, level, n):
             raise LookupError
         if i["level"] != level:
             raise Refused("wrong_level")
-        if i["state"] != "active" or i["version_state"] != "approved":
+        if i["state"] != "active" or i["version_state"] not in runner.USABLE:
             raise Refused("agent_stopped")
         if not i["tried_at"]:
             raise Refused("not_tried")
@@ -315,7 +315,7 @@ async def state(ctx, con, user):
         by[v] = await one(con, f"SELECT {VERSION},false AS mine FROM agent_versions v JOIN agent_definitions d ON d.id=v.definition_id WHERE v.id=%s", (v,))
     return {"mine": user["role"] == "customer", "demo": ctx.demo, "connections": [c | ({"helper_on": ctx.runner.models.helpers.on(org, c["id"])} if c["kind"] == "claude_code" else {}) for c in await models.view(con, org)], "installs": installs,
             "versions": {n: {k: x for k, x in v.items() if k != "content"} | ({"about": {k: v["content"][k] for k in ("instructions", "tools", "model")}} if v["content"] else {}) for n, v in by.items() if v},
-            "catalog": [v["id"] for v in versions if newest.get((v["definition_id"], v["level"])) == v["id"]], "submitted": [v["id"] for v in versions if v["mine"]],
+            "catalog": [v["id"] for v in versions if newest.get((v["definition_id"], v["level"])) == v["id"]], "submitted": [v["id"] for v in versions if v["mine"] and v["state"] != "private"],
             "assigned": {r["level"]: r["install_id"] for r in await rows(con, "SELECT level,install_id FROM soc_levels WHERE org_id=%s AND install_id IS NOT NULL", (org,))},
             "limits": await limits_of(con, org), "cost": cost, "runs": runs, "tries": tries, "samples": [{k: s[k] for k in ("id", "levels", "title", "expect")} for s in runner.SAMPLES],
             "claude": [{"model": m, "input": p[0], "output": p[1]} for m, p in models.CLAUDE.items()], "price_checked": models.PRICE_CHECKED} | ({"helper_program": claude_code.program()} if user["role"] == "customer" else {})

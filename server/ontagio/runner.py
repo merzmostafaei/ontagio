@@ -12,7 +12,6 @@ import time
 from datetime import timedelta
 from pathlib import Path
 
-from cryptography.exceptions import InvalidTag
 from psycopg.types.json import Jsonb
 
 from . import agents_format, cases, models, soc, watch
@@ -30,6 +29,7 @@ EVENTS = {"L1": 30, "L2": 100, "L3": 100}
 RESULTS, CONFIDENCE = ("handle", "false_alarm", "pass_up", "unsure"), ("low", "medium", "high")
 DRAFT = ("nature", "data_types", "consequences", "measures", "impact", "cause")          # texts an agent may prepare for the AEPD and DORA drafts
 NEXT = {"L1": "L2", "L2": "L3"}
+USABLE = ("approved", "private")          # states of a version that may work: from the catalog, or made by the company for itself (builder.py)
 OURS = Path(__file__).resolve().parent / "ours"
 SAMPLES = json.loads((OURS / "samples.json").read_text(encoding="utf-8"))
 SERVICES = {"ssh": "remote access", "sshd": "remote access", "asterisk": "telephony", "sip": "telephony", "nginx": "web", "apache2": "web", "caddy": "web",
@@ -207,7 +207,7 @@ async def rules_of(con, org):
 async def spent(con, org):
     """By all agents of the company: money this month, and questions to Claude Code today (UTC). What is booked counts until the real cost is known."""
     return await one(con, "SELECT COALESCE(sum(COALESCE(r.money,r.reserved_money)),0)::bigint AS money,count(*) FILTER (WHERE c.kind='claude_code' AND r.asked_at>=date_trunc('day',now(),'UTC')) AS questions "
-                     "FROM agent_runs r JOIN model_connections c ON c.org_id=r.org_id AND c.id=r.connection_id WHERE r.org_id=%s AND r.month=date_trunc('month',now() AT TIME ZONE 'UTC')::date", (org,))
+                     f"FROM {models.SPENDING} r JOIN model_connections c ON c.org_id=r.org_id AND c.id=r.connection_id WHERE r.org_id=%s AND r.month=date_trunc('month',now() AT TIME ZONE 'UTC')::date", (org,))
 
 
 async def warnings(con, org):
@@ -329,7 +329,7 @@ class Runner:
         await con.execute("INSERT INTO agent_texts(org_id,run_id,sent,names) VALUES(%s,%s,%s,%s)", (org, run["id"], text, Jsonb(names.real)))
         shown = [{"n": n, "ts": e["ts"].isoformat(), "kind": e["kind"], "service": names.of("SERVICE", e["service"]), "from": names.of("ADDRESS", e["src_ip"])} for n, e in enumerate(used, 1)]
         return {"id": run["id"], "install": install, "ticket": ticket and ticket["id"], "number": ticket and ticket["number"], "sample": sample, "text": text, "events": shown,
-                "start": time.monotonic(), "exact": await self.models.exact(con, org), "key": c["key"], "given": given}
+                "start": time.monotonic(), "exact": await self.models.exact(con, org), "given": given}
 
     async def install(self, con, org, install_id):
         """The agent with everything it needs, if it may work now; otherwise None."""
@@ -337,7 +337,7 @@ class Runner:
         c = i and await one(con, "SELECT * FROM model_connections WHERE org_id=%s AND id=%s AND removed_at IS NULL", (org, i["connection_id"]))
         if i and not i["draft"]:
             i["content"] = i["content"] | {"tools": [x for x in i["content"]["tools"] if x != "draft"]}
-        return i | {"c": c} if c and i["state"] == "active" and i["version_state"] == "approved" and (c["kind"] == "simulated") <= self.demo else None
+        return i | {"c": c} if c and i["state"] == "active" and i["version_state"] in USABLE and (c["kind"] == "simulated") <= self.demo else None
 
     async def facts(self, con, org, t, level):
         ip, service = t["data"].get("src_ip") or "", t["data"].get("service") or ""
@@ -353,11 +353,11 @@ class Runner:
         """The next alert that an agent should look at: a job, {} if it went to a person instead, None if there is nothing."""
         async with self.part(org) as con:
             t = await one(con, "SELECT t.*,l.install_id FROM soc_levels l JOIN tickets t ON t.org_id=l.org_id AND t.stage=l.level JOIN orgs o ON o.id=l.org_id AND o.deactivated_at IS NULL "
-                          "JOIN agent_installs i ON i.org_id=l.org_id AND i.id=l.install_id AND i.state='active' AND i.tried_at IS NOT NULL JOIN agent_versions v ON v.id=i.version_id AND v.state='approved' "
+                          "JOIN agent_installs i ON i.org_id=l.org_id AND i.id=l.install_id AND i.state='active' AND i.tried_at IS NOT NULL JOIN agent_versions v ON v.id=i.version_id AND v.state=ANY(%s) "
                           "LEFT JOIN ticket_work w ON w.org_id=t.org_id AND w.ticket_id=t.id AND w.level=t.stage "
                           "WHERE l.org_id=%s AND t.verdict='' AND t.hint='' AND NOT COALESCE(w.person_only,false) AND (i.services IS NULL OR t.agent_id=ANY(i.services)) "
                           "AND NOT EXISTS(SELECT 1 FROM agent_runs r WHERE r.org_id=t.org_id AND r.ticket_id=t.id AND r.state='asked') "
-                          "ORDER BY array_position(ARRAY['critical','high','medium','low'],t.severity),t.last_ts DESC,t.id LIMIT 1", (org,))
+                          "ORDER BY array_position(ARRAY['critical','high','medium','low'],t.severity),t.last_ts DESC,t.id LIMIT 1", (list(USABLE), org))
             if not t:
                 return None
             install = await self.install(con, org, t["install_id"])
@@ -384,11 +384,7 @@ class Runner:
             if c["kind"] == "simulated":
                 said, *tokens = self.pretend(job)
             else:
-                try:
-                    key = self.keys.open(job["key"], f"model:{org}:{c['id']}") if c["has_key"] else ""
-                except (InvalidTag, ValueError):
-                    raise models.Failed("key_lost", charged=False) from None
-                said, *tokens = await self.models.ask(c, key, job["exact"], job["text"], self.seconds)
+                said, *tokens = await self.models.ask(c, self.models.key(c), job["exact"], job["text"], self.seconds)
             if said is None:
                 raise models.Failed("bad_answer")
             given = read_answer(said, content, len(job["events"]))
@@ -506,6 +502,7 @@ class Runner:
             old = ago(KEEP_TEXT * 86400)
             await con.execute("DELETE FROM agent_texts x USING agent_runs r WHERE x.org_id=%s AND x.ts<%s AND r.org_id=x.org_id AND r.id=x.run_id "
                               "AND NOT EXISTS(SELECT 1 FROM incidents i WHERE i.org_id=r.org_id AND i.ticket_id=r.ticket_id)", (org, old))
+            await con.execute("UPDATE agent_builds SET wish='',answer=NULL WHERE org_id=%s AND asked_at<%s AND wish<>''", (org, old))
             await con.execute("DELETE FROM unknown_words WHERE org_id=%s AND day<%s", (org, old))
             await con.execute("UPDATE agent_texts SET sent='' WHERE org_id=%s AND ts<%s AND sent<>''", (org, old))
             await con.execute("UPDATE ai_calls SET sent=%s WHERE org_id=%s AND asked_at<%s AND sent<>%s", ((empty := '{"messages":[{"content":"{}"}]}'), org, old, empty))

@@ -29,8 +29,10 @@ CHANGES = {
     "/api/soc/levels/{level}": ("soc/levels/L2", {"user": 1}),
     "/api/tickets/close": ("tickets/close", {"numbers": [4]}),
     f"/api/incidents/{N}/dora": ("incidents/1/dora", {"fields": {"cause": "x"}}),
-    f"/api/ai/connections/{N}": ("ai/connections/1", {"action": "limit", "limit": 5}),
+    f"/api/ai/connections/{N}": ("ai/connections/1", {"action": "limit", "limit": 500000}),
     "/api/ai/limits": ("ai/limits", {"passes_hour": 3}),
+    "/api/ai/builds": ("ai/builds", {"level": "L1", "wish": "watch the night", "connection": 1}),
+    f"/api/ai/builds/{N}": ("ai/builds/1", {"name": "Mine", "instructions": "x" * 50}),
     "/api/ai/installs": ("ai/installs", {"version": 2, "connection": 1}),
     f"/api/ai/installs/{N}": ("ai/installs/1", {"action": "pause"}),
 }
@@ -72,8 +74,9 @@ async def ready(w, monkeypatch):            # noqa: F811
     w.con.execute("INSERT INTO tickets(org_id,agent_id,number,rule,dedupe,severity,stage,count,first_ts,last_ts,data,hint) VALUES(1,1,4,'service_down','service_down:1:late','medium','L2',1,now(),now(),'{}','recovered')")
     catalog.put_ours(w.con)
     w.con.execute("INSERT INTO panels(org_id,user_id,name,pos,w) VALUES(1,%s,'mine',0,'[]')", (w.id["ana@one.test"],))
-    w.con.execute("INSERT INTO model_connections(org_id,name,kind,url,model,month_tokens,consent_by,consent_to) VALUES(1,'x','openai','https://x.test','x',9,1,'x.test')")
+    w.con.execute("INSERT INTO model_connections(org_id,name,kind,url,model,month_tokens,consent_by,consent_to) VALUES(1,'x','openai','https://x.test','x',900000,1,'x.test')")
     w.con.execute("INSERT INTO agent_installs(org_id,version_id,connection_id,accepted_by) VALUES(1,1,1,1)")
+    w.con.execute("INSERT INTO agent_builds(org_id,user_id,connection_id,model,level,wish,deadline,month,reserved_money,reserved_tokens,state,answer) VALUES(1,1,1,'x','L1','x',now(),'2026-01-01',0,0,'answered','{\"fits\":\"yes\",\"tools\":[],\"name\":\"\",\"instructions\":\"\"}')")
     return await w.person("ana@one.test"), w.id["ana@one.test"]
 
 
