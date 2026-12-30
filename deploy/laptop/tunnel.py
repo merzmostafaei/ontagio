@@ -20,6 +20,9 @@ DEVICE = "ontagio0"
 KEY_FILE = "/etc/ontagio-tunnel/private.key"
 WANTED = "/run/ontagio/tunnels.json"
 STATE = "/run/ontagio-tunnel/state.json"
+SIGN_IN = "/run/ontagio/tailscale"         # Ontagio makes this empty file when a person presses "Sign in to Tailscale"; only its age is read
+LINK = re.compile(r"https://login\.tailscale\.com/[A-Za-z0-9/_-]{1,200}")
+TAILSCALE = ("Running", "NeedsLogin", "NeedsMachineAuth", "Stopped", "Starting", "NoState")
 NETWORK = ipaddress.ip_network("10.77.0.0/20")
 OWN = NETWORK.network_address + 1
 INGEST, WAZUH = 8092, (1514, 1515)
@@ -128,6 +131,36 @@ def end(address, port):
     return f"[{address}]:{port}" if ":" in address else f"{address}:{port}"
 
 
+class Tailscale:
+    """Is this computer signed in to Tailscale? And its sign-in, when a person asked for it in Ontagio: the link of Tailscale's own page goes
+    to the browser, and the person signs in there. Ontagio sees no password and no token."""
+    def __init__(self):
+        self.view, self.looked, self.asked, self.up = {"state": "none"}, 0, 0, None
+
+    def round(self, now):
+        try:
+            st = os.lstat(SIGN_IN)
+            asked = st.st_mtime if stat.S_ISREG(st.st_mode) and 0 <= now - st.st_mtime < 600 else 0
+        except OSError:
+            asked = 0
+        signing = self.up is not None and self.up.poll() is None
+        if not signing and asked == self.asked and now - self.looked < 30:
+            return self.view
+        self.looked = now
+        try:
+            said = json.loads(subprocess.run(("tailscale", "status", "--json", "--peers=false"), capture_output=True, text=True, timeout=10).stdout)
+            state, link = said.get("BackendState"), said.get("AuthURL")
+            self.view = {"state": state if state in TAILSCALE else "other"}
+            if signing and state == "NeedsLogin" and isinstance(link, str) and LINK.fullmatch(link):
+                self.view["link"] = link
+            if asked and asked != self.asked and not signing and state in ("NeedsLogin", "Stopped"):
+                self.up = subprocess.Popen(("tailscale", "up", "--accept-dns=false", "--timeout=10m"), stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            self.asked = asked
+        except (OSError, ValueError, AttributeError, subprocess.SubprocessError):
+            self.view = {"state": "none"}
+        return self.view
+
+
 class Tunnels:
     def __init__(self):
         self.wanted, self.tried = {}, {}                    # tried: public key -> (which address, since when, port and addresses)
@@ -176,11 +209,11 @@ def main():
         run("ip", "link", "delete", DEVICE, check=False)
         return
     os.umask(0o022)
-    t, problem = Tunnels(), None
+    t, tailscale, problem = Tunnels(), Tailscale(), None
     while True:
         try:
             device()                                        # cheap, and brings back what something else took away
-            t.write({"now": int(time.time()), "key": run("wg", "show", DEVICE, "public-key"), "peers": t.round(time.time())})
+            t.write({"now": int(time.time()), "key": run("wg", "show", DEVICE, "public-key"), "peers": t.round(time.time()), "tailscale": tailscale.round(time.time())})
             problem = None
         except (OSError, subprocess.SubprocessError) as exc:
             if str(exc) != problem:

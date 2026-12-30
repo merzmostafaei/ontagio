@@ -180,3 +180,41 @@ def test_scripts_and_units():
     units = "\n".join(f.read_text() for f in (KIT / "systemd").iterdir())
     for path in re.findall(r"/opt/ontagio/current/(\S+?)(?=[\s\"]|$)", units):
         assert path.startswith(".venv") or (REPO / path).is_file(), path
+
+
+def test_the_sign_in_to_tailscale(tmp_path, monkeypatch):
+    """Nothing starts by itself; one press starts one sign-in, and only a link of Tailscale itself is passed on."""
+    fake, calls, ask = tmp_path / "bin/tailscale", tmp_path / "calls", tmp_path / "tailscale"
+    fake.parent.mkdir()
+
+    def says(state, link="", up="/bin/sleep 30"):
+        fake.write_text(f"#!/bin/sh\necho \"$1\" >> {calls}\n[ \"$1\" != up ] || exec {up}\nprintf '%s' '{json.dumps({'BackendState': state, 'AuthURL': link})}'\n")
+        fake.chmod(0o755)
+    monkeypatch.setenv("PATH", str(fake.parent))                # and not the real one of this computer
+    monkeypatch.setattr(tunnel, "SIGN_IN", str(ask))
+    t, now, good = tunnel.Tailscale(), 1_800_000_000, "https://login.tailscale.com/a/1b2c3d"
+    ups = lambda: calls.read_text().split().count("up")         # noqa: E731
+    assert t.round(now) == {"state": "none"}                    # not installed
+    says("NeedsLogin", good)
+    assert t.round(now + 10) == {"state": "none"} and t.round(now + 31) == {"state": "NeedsLogin"} and ups() == 0
+    ask.touch()
+    os.utime(ask, (now + 32, now + 32))
+    assert t.round(now + 33) == {"state": "NeedsLogin"}         # this round starts it
+    for _ in range(50):
+        if ups():
+            break
+        tunnel.time.sleep(.05)
+    assert t.round(now + 37) == {"state": "NeedsLogin", "link": good} and ups() == 1
+    for bad in ("https://login.tailscale.com.evil.test/a", "http://login.tailscale.com/a/1", good + "\n", 5):
+        says("NeedsLogin", bad)
+        assert t.round(now + 41) == {"state": "NeedsLogin"}, bad
+    says("Running")
+    assert t.round(now + 45) == {"state": "Running"} and ups() == 1
+    t.up.kill()
+    t.up.wait()
+    says("NeedsLogin", good)
+    assert t.round(now + 90) == {"state": "NeedsLogin"} and ups() == 1           # the same press does not start a second one
+    says("<b>", good)
+    assert t.round(now + 130) == {"state": "other"}
+    fake.write_text("#!/bin/sh\necho broken\n")
+    assert t.round(now + 170) == {"state": "none"}

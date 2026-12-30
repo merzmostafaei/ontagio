@@ -42,7 +42,8 @@ log = logging.getLogger("ontagio")
 # wanted and state: files between this program and the tunnel service of this computer. port: where agents talk to us inside the tunnel.
 DEFAULTS = {"tunnel": False, "network": "10.77.0.0/20", "port": 8092, "wanted": "/run/ontagio/tunnels.json", "state": "/run/ontagio-tunnel/state.json"}
 AGENT = Path(__file__).resolve().parents[2] / "agent"
-BUNDLE = ("ontagio_agent.py", "install.sh", "install.ps1", "linux/ontagio-agent@.service", "macos/com.ontagio.agent.plist", "wazuh/ossec.conf")
+TAILSCALE_LINK = re.compile(r"https://login\.tailscale\.com/[A-Za-z0-9/_-]{1,200}")
+BUNDLE = ("ontagio_agent.py", "install.sh", "install.ps1", "linux/ontagio-agent@.service", "linux/window.py", "linux/ontagio-agent.desktop", "linux/ontagio.svg", "macos/com.ontagio.agent.plist", "wazuh/ossec.conf")
 TOKEN_HOURS = 24
 MOST = 50                                   # services of one company
 SYSTEMS = {"linux": "Linux", "macos": "macOS", "windows": "Windows"}
@@ -237,6 +238,36 @@ class Services:
             return s if time.time() - s["now"] < 60 and WG_KEY.fullmatch(s["key"]) and isinstance(s["peers"], dict) else None
         except (OSError, ValueError, KeyError, TypeError):
             return None
+
+    def tailscale(self, wire):
+        """"running", "sign_in", "wait" (an administrator of that account must allow this computer), "none" (not installed) or "" (not known)."""
+        t = (wire or {}).get("tailscale")
+        state = t.get("state") if isinstance(t, dict) else None
+        return {"Running": "running", "NeedsLogin": "sign_in", "Stopped": "sign_in", "NeedsMachineAuth": "wait", "none": "none"}.get(state, "") if isinstance(state, str) else ""
+
+    async def tailscale_sign_in(self, user):
+        """Asks the tunnel service for the sign-in, and gives the link of Tailscale's page to the browser. The link is not stored."""
+        if not self.tunnel:
+            raise Refused("not_available", 404)
+        async with self.db.acting(user) as con:
+            await audit(con, user["org_id"], user["id"], "tailscale.sign_in", "computer")
+        if not self.wire():
+            raise Refused("tunnel_off", 503)
+        path = Path(self.cfg["wanted"]).with_name("tailscale")
+        try:
+            path.unlink(missing_ok=True)
+            path.touch(0o644)
+        except OSError:
+            raise Refused("tunnel_off", 503) from None
+        for _ in range(50):
+            wire = self.wire()
+            if self.tailscale(wire) == "running":
+                return {"state": "running"}
+            link = wire["tailscale"].get("link") if self.tailscale(wire) else None
+            if isinstance(link, str) and TAILSCALE_LINK.fullmatch(link):
+                return {"state": "sign_in", "link": link}
+            await asyncio.sleep(.5)
+        raise Refused("no_link", 503)
 
     # --- the command
     async def command(self, con, user, a, token):
@@ -441,7 +472,7 @@ async def state(ctx, con, user):
                         "AND t.id=CASE WHEN a.enroll IS NOT NULL AND a.enroll_used IS NULL THEN a.new_tunnel_id ELSE a.tunnel_id END) t ON true WHERE a.org_id=%s AND a.revoked IS NULL", (user["org_id"],)):
         t = a["t"] and a["t"] | {"opened_at": ago(time.time() - (a["t"]["opened"] or 0))}
         out[a["id"]] = {k: a[k] for k in ("system", "logs", "wazuh", "here", "code", "has", "other", "last_event", "lost_events", "lost_gaps", "lost_at", "problems")} | s.view(a, t, wire)
-    return {"tunnel": s.tunnel, "local": bool(s.local), "wazuh": s.wazuh and s.tunnel, "version": s.program.version, "ready": bool(s.program.version) and (not s.tunnel or bool(wire)), "each": out}
+    return {"tunnel": s.tunnel, "local": bool(s.local), "wazuh": s.wazuh and s.tunnel, "tailscale": s.tailscale(wire), "version": s.program.version, "ready": bool(s.program.version) and (not s.tunnel or bool(wire)), "each": out}
 
 
 # --- HTTP. The entrance for agents is the same on the console's port and inside the tunnel; inside there is nothing else.
@@ -526,6 +557,10 @@ def setup(app, ctx):
         return await s.one_service(r[USER], int(r.match_info["n"]))
     app.router.add_post("/api/services", job(add))
     app.router.add_post("/api/services/device", job(device))
+
+    async def tailscale(r):
+        return await s.tailscale_sign_in(r[USER])
+    app.router.add_post("/api/services/tailscale", job(tailscale))
 
     async def stop(app):
         await s.caller.stop()

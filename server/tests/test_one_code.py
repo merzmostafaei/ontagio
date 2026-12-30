@@ -163,3 +163,26 @@ async def test_not_without_a_tunnel(db, root, tmp_path):
         assert await paste(x, await x.person(), code()) == (404, {"error": "not_available"})
     finally:
         await x.close()
+
+
+def says(w, **tailscale):        # noqa: F811
+    path = w.tmp / "state.json"
+    path.write_text(json.dumps(json.loads(path.read_text()) | {"now": time.time(), "tailscale": tailscale}))
+
+
+async def test_signing_in_to_tailscale_from_the_page(w):          # noqa: F811
+    c, v, link = await w.person(), await w.person("v@one.test"), "https://login.tailscale.com/a/1b2c3d"
+    assert (await w.state(c))["tailscale"] == ""                # an older tunnel service says nothing about it
+    for said, shown in (("Running", "running"), ("NeedsLogin", "sign_in"), ("Stopped", "sign_in"), ("NeedsMachineAuth", "wait"), ("none", "none"), ("other", ""), (["x"], "")):
+        says(w, state=said)
+        assert (await w.state(c))["tailscale"] == shown
+    says(w, state="NeedsLogin", link=link)
+    assert link not in await (await c.get("/api/state")).text()
+    assert (await w.post(v, "services/tailscale"))[0] == 403 and not (w.tmp / "tailscale").exists()
+    assert await w.post(c, "services/tailscale") == (200, {"state": "sign_in", "link": link}) and (w.tmp / "tailscale").read_bytes() == b""
+    says(w, state="NeedsLogin", link="https://evil.test/a")
+    waits = asyncio.create_task(w.post(c, "services/tailscale"))
+    await asyncio.sleep(1)
+    assert not waits.done()
+    says(w, state="Running")
+    assert await waits == (200, {"state": "running"})

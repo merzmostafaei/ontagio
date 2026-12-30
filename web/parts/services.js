@@ -12,6 +12,7 @@ const ERR = {
   bad_unit: ['Ese nombre de servicio no es válido', 'That service name is not valid'],
   too_many_services: ['Tu empresa ya tiene 50 servicios', 'Your company already has 50 services'],
   bad_device_code: ['El código no está completo. Cópialo entero: empieza por ontagio2~', 'The code is not complete. Copy all of it: it begins with ontagio2~'],
+  no_link: ['Tailscale no ha respondido. En la terminal de este ordenador: sudo tailscale up', 'Tailscale did not answer. In the terminal of this computer: sudo tailscale up'],
   code_used: ['Ese código ya se ha usado. En el dispositivo: sudo ontagio-agent code', 'That code was used already. On the device: sudo ontagio-agent code'],
   not_available: ['Esta instalación no usa túneles: conecta con un comando.', 'This installation uses no tunnels: connect with a command.'],
   bad_code: ['La línea no está completa. Cópiala entera: empieza por ontagio~ y es una sola línea.', 'The line is not complete. Copy all of it: it begins with ontagio~ and is one single line.'],
@@ -120,13 +121,18 @@ export default ({L, $, $$, esc, api, state, toast, fail, dialog, closeDialog, re
   const watchCard = (d, more = '') => `<div class="card" style="margin-top:14px;${more}" id="svcWatch"><h3>${L('Qué vigila Ontagio aquí', 'What Ontagio watches here')}</h3>${summary(d)}</div>`;
 
   // --- the simple way: the device installs everything by itself and shows one code
-  const GET = 'gh repo clone merzmostafaei/ontagio-agent && sudo ./ontagio-agent/install.sh';
-  const device = () => `<div class="card" style="max-width:760px" id="svcDevice"><h3>${L('Añadir un dispositivo', 'Add a device')}</h3>
-    <form id="svcOneCode"><div class="field"><label for="svOne">${L('Pega el código del dispositivo', 'Paste the code of the device')}</label><textarea id="svOne" required rows="3" class="mono" spellcheck="false" autocomplete="off" placeholder="ontagio2~…"></textarea></div>
+  const GET = 'gh repo clone merzmostafaei/ontagio-agent && ./ontagio-agent/install.sh';
+  const tailscale = () => { const t = S().tailscale; return !t ? '' : `<div class="note${t === 'running' ? '' : ' amber'}" id="svcTailscale" data-state="${esc(t)}" style="margin-bottom:14px">${t === 'running' ? `✓ ${L('Listo para dispositivos en otras redes.', 'Ready for devices in other networks.')}`
+    : t === 'wait' ? L('Tailscale espera: el administrador de esa cuenta debe admitir este ordenador.', 'Tailscale waits: the administrator of that account must allow this computer.')
+    : t === 'none' ? `${L('¿El dispositivo está en otra red? Entonces este ordenador necesita Tailscale. En su terminal, en la carpeta de Ontagio:', 'Is the device in another network? Then this computer needs Tailscale. In its terminal, in the folder of Ontagio:')} <span class="mono">sudo ./deploy/laptop/install.sh</span>`
+    : `${L('¿El dispositivo está en otra red? Entra en Tailscale una vez, con la misma cuenta que allí. En la misma red no hace falta.', 'Is the device in another network? Sign in to Tailscale once, with the same account as there. In the same network it is not needed.')}<div style="margin-top:10px"><button type="button" class="btn ghost sm" data-svc="tailscale">${L('Entrar en Tailscale', 'Sign in to Tailscale')}</button></div>`}</div>`; };
+  // The page draws itself again now and then; what was pasted stays.
+  const device = () => `<div class="card" style="max-width:760px" id="svcDevice"><h3>${L('Añadir un dispositivo', 'Add a device')}</h3>${tailscale()}
+    <form id="svcOneCode"><div class="field"><label for="svOne">${L('Pega el código del dispositivo', 'Paste the code of the device')}</label><textarea id="svOne" required rows="3" class="mono" spellcheck="false" autocomplete="off" placeholder="ontagio2~…">${esc($('#svOne')?.value || '')}</textarea></div>
       <div class="row"><button class="btn">${L('Conectar', 'Connect')}</button>${btn('back', L('Cancelar', 'Cancel'), '', 'ghost')}</div></form>
-    <div class="note" style="margin-top:16px"><b>${L('¿Aún no tienes el código?', 'No code yet?')}</b> ${L('En ese dispositivo (Linux) abre la terminal. Esto lo instala todo y muestra el código:', 'On that device (Linux) open the terminal. This installs everything and shows the code:')}
+    <div class="note" style="margin-top:16px"><b>${L('¿Aún no tienes el código?', 'No code yet?')}</b> ${L('En ese dispositivo (Linux) abre la terminal. Esto lo instala todo y muestra el código en una ventana:', 'On that device (Linux) open the terminal. This installs everything and shows the code in a window:')}
       <pre class="code mono" id="svcGet" style="white-space:pre-wrap;word-break:break-all;margin:8px 0">${esc(GET)}</pre><button type="button" class="btn ghost sm" data-svc="copyGet">${L('Copiar', 'Copy')}</button>
-      <p class="cap" style="margin-bottom:0">${L('¿Ya está instalado? El código sale con', 'Already installed? The code comes with')} <span class="mono">sudo ontagio-agent code</span></p></div>
+      <p class="cap" style="margin-bottom:0">${L('¿Ya está instalado? Allí, el icono «Connect to Ontagio», o en la terminal', 'Already installed? There, the icon “Connect to Ontagio”, or in the terminal')} <span class="mono">sudo ontagio-agent code</span></p></div>
     <p class="cap" style="margin-top:14px"><button type="button" class="linkbtn" data-svc="otherWay">${L('Otras formas: Mac, Windows, este ordenador, o elegir los registros antes', 'Other ways: Mac, Windows, this computer, or choosing the logs first')}</button></p></div>`;
 
   // --- the steps after it
@@ -226,6 +232,12 @@ export default ({L, $, $$, esc, api, state, toast, fail, dialog, closeDialog, re
 
   const act = {
     new: () => here(() => { adding = S().tunnel; draft = adding ? null : fresh(); open = null; }), otherWay: () => here(() => { adding = false; draft = fresh(); open = null; }), back: () => { draft = null; adding = false; open = null; render(); },
+    // The page opens at the click, because a browser stops windows that open later.
+    tailscale: async (_, b) => {
+      const w = window.open('', '_blank'); if (w) w.opener = null; if (b) b.disabled = true;
+      try { const r = await api('services/tailscale', {}); if (r.link && w) w.location.replace(r.link); else { w?.close(); if (r.link) location.assign(r.link); else await refresh(); } }
+      catch (e) { w?.close(); oops(e); } finally { if (b) b.disabled = false; }
+    },
     copyGet: async () => { try { await navigator.clipboard.writeText(GET); toast(L('Copiado', 'Copied')); } catch { getSelection().selectAllChildren($('#svcGet')); toast(L('Pulsa Ctrl+C para copiar', 'Press Ctrl+C to copy')); } }, open: id => show(+id), guide: id => { guided.add(+id); show(+id); },
     finish: id => { guided.delete(+id); show(+id); },
     system: id => { keep(); draft.system = id; draft.logs.forEach(g => { if (g.from === 'journal' && id !== 'linux') g.from = 'file'; }); render(); },
