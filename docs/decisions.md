@@ -436,6 +436,11 @@ history keeps it with name and time. The clock and the reminders keep following 
 | L.13 | A program can announce which events it sends; only then a rule that has never fired is "active" | Otherwise the page would promise too much, or never say "active" | `"sends"`, `watch.view()` |
 | L.14 | Type and reason of an own event are single code words without four digits in a row; checked in the agent and again here | No name, number or message can travel in them | `own_event()` |
 | L.15 | An open alert becomes more serious if the same thing happens in a more serious form, never less | One alert for each thing, with the right place in the list | `raise_ticket()` |
+| L.16 | One code from the device instead of a command to it and a line back. Ontagio calls the device: one signed UDP message on the port of the future tunnel, until it answers | Asked for by the owner. The device needs nothing from Ontagio before, and no port more than the tunnel's | `pairing.py`, `wait_for_call()` in the agent |
+| L.17 | The code holds a one-time secret. The call holds only public things; the one-time token is made from the secret on both sides and goes only through the tunnel. Used codes are kept as hashes | Whoever reads the network learns nothing useful, and strangers get no answer from the device | `pairing.py`, `0029_one_code.sql` |
+| L.18 | Ontagio calls only UDP ports 51820-51839 | A code must not make Ontagio send to any port | `pairing.PORTS` |
+| L.19 | Tailscale is offered, not required, and only to devices without a public IPv4 address. Its packages come from its own signed source, and its key is checked | Two home routers cannot be crossed otherwise. It is another company: it sees which devices connect, not what they send | `install_tailscale()` in both installers |
+| L.20 | The tunnel carries packets of at most 1200 bytes | They must fit inside Tailscale (1280) | `device()` in `tunnel.py` |
 
 ## Phase 2: people and AI agents
 

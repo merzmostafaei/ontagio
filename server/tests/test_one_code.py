@@ -6,7 +6,7 @@ import socket
 import time
 
 import pytest
-from test_services import Lab, add, enroll, options, send, w, wg_key        # noqa: F401
+from test_services import Lab, enroll, ev, send, w, wg_key        # noqa: F401
 
 import ontagio_agent as oa
 from ontagio import pairing, services
@@ -67,7 +67,7 @@ async def test_the_whole_way(w):          # noqa: F811
     door = await w.machine(address)
     status, r, own = await enroll(door, {"token": oa.once(SECRET)})
     assert status == 200 and r["name"] == "lap-top" and (await w.state(c, n))["step"] == "test"
-    await send(door, own, {"uid": "t", "kind": "test.event", "service": "test", "ts": time.time()})
+    assert (await send(door, own, ev("test.event")))[0] == 200
     m = await w.state(c, n)
     assert m["step"] == "connected" and not m["code"]
     # the code works once
@@ -86,6 +86,8 @@ async def test_the_same_device_again(w):          # noqa: F811
     assert (status, r["id"]) == (200, n) and w.wanted()[key]["address"] == address and w.wanted()[key]["port"] == 51821
     assert (await w.state(c, n))["again"] is True
     assert (await enroll(door, {"token": oa.once(b"t" * 32)}))[0] == 200 and len((await w.state(c))["each"]) == 1
+    # the first code stays used, also after another code, a command and a removal
+    assert (await w.post(c, f"services/{n}/command"))[0] == 200 and await paste(w, c, code(key=key)) == (400, {"error": "code_used"})
     # another device is another service, with an address of its own
     other = (await paste(w, c, code(b"u" * 32, name="other")))[1]["id"]
     assert other != n and len({p["address"] for p in w.wanted().values()}) == 2
@@ -123,7 +125,7 @@ def test_only_a_signed_call_with_right_values_counts():
         return pairing.base64.b64decode(pairing.knock(secret, **{**good, **change}).split()[0])
     assert oa.read_call(SECRET, call())["WITH_WAZUH"] == ""
     assert oa.read_call(SECRET, call(b"x" * 32)) is None and oa.read_call(SECRET, call()[:-1] + b"x") is None and oa.read_call(SECRET, b"") is None
-    for bad in ({"key": "x'; rm -rf /; '"}, {"ip": "8.8.8.8"}, {"my": "10.77.0.1"}, {"my": "$(id)"}, {"port": 0}, {"port": "8092"}, {"service": True}, {"service": -1}, {"sum": "a" * 63 + "\n"}, {"wazuh": "yes"}):
+    for bad in ({"key": "x';id;'"}, {"ip": "8.8.8.8"}, {"my": "10.77.0.1"}, {"my": "$(id)"}, {"port": 0}, {"port": "8092"}, {"service": True}, {"service": -1}, {"sum": "a" * 63 + "\n"}, {"wazuh": "yes"}):
         assert oa.read_call(SECRET, call(**bad)) is None, bad
 
 
@@ -152,6 +154,7 @@ async def test_the_calls_end(w):          # noqa: F811
     await caller.stop()
     assert (await w.post(c, f"services/{n}/cancel"))[0] == 200 and not w.ctx.services.caller.waiting
     await w.ctx.services.caller.stop()
+    assert (await w.post(c, f"agents/{n}/revoke"))[0] == 200
 
 
 async def test_not_without_a_tunnel(db, root, tmp_path):
@@ -160,4 +163,3 @@ async def test_not_without_a_tunnel(db, root, tmp_path):
         assert await paste(x, await x.person(), code()) == (404, {"error": "not_available"})
     finally:
         await x.close()
-    assert add and options

@@ -5,7 +5,7 @@ Most important first. "Untested" means: written, but never run in the real thing
 ## Before real customers
 
 1. **Untested: the kit on a real laptop.** Install, update, backup and restore ran in an Ubuntu 24.04 container, the install also in a Parrot OS 7.5 container (without Wazuh); also phase-1 to phase 2, back to phase-1 and forward again, without losing data. Closing the lid, real sleep, a real reboot and weeks of running did not.
-2. **Untested: a real server on the internet.** Tunnels ran between containers, also behind a simulated router. Provider firewalls, real NAT and networks that block UDP did not.
+2. **Untested: a real server on the internet.** Tunnels ran between containers, also behind a simulated router. Provider firewalls, real NAT and networks that block UDP did not. The connection with one code ran the same way: installers, WireGuard, restart and uninstall in two Ubuntu 24.04 containers, without Tailscale's sign-in and without a Wazuh manager.
 3. **Untested: Wazuh.** Its files were only checked. Never started: the central part on the laptop, the agent beside ours, "a system file changed", "possible malicious program".
 4. **Untested: Windows installer.** Only its syntax was read. Tasks, permissions, WireGuard and the event log were never run.
 5. **Untested: macOS installer.** Never run.
@@ -24,7 +24,7 @@ Most important first. "Untested" means: written, but never run in the real thing
 
 13. **Most of the new rules need the service to write its own events** (agent/docs/events.md): expensive calls, leaked keys, exports, refunds… No log of a program we do not know says this. Until then the page shows "needs this log".
 14. **"Active" for a rule fed by the service itself means that the program said it can send the event.** Ontagio cannot check that it really will.
-15. **A server behind a home router cannot be reached**, unless it is in the same network as the laptop. The page explains it. A small relay server would solve it, and costs money.
+15. **A device behind a home router is reached only with Tailscale on both sides**, or in the same network. Our tunnel then runs inside Tailscale; that combination was never tried with a real Tailscale account.
 16. **"Sudden mass sending" and "sudden rise in AI usage" compare with the last seven days.** In the first week only the fixed limit (300 and 200 in ten minutes) counts.
 17. The response console only simulates. Ontagio blocks nothing.
 18. Prices of Claude are written in the program (read on 2026-12-26). If they change, the shown cost is wrong until an update: set a limit at the provider too.

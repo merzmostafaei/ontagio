@@ -188,9 +188,9 @@ class Services:
         token = auth.token_hash(pairing.token(c["secret"]))
         try:
             async with self.db.acting(user) as con:
-                if await one(con, "SELECT 1 AS x FROM agents WHERE org_id=%s AND enroll=%s", (org, token)):
+                t = await one(con, "SELECT id,address,codes FROM tunnels WHERE org_id=%s AND public_key=%s", (org, c["key"]))
+                if t and token in t["codes"]:
                     raise Refused("code_used")
-                t = await one(con, "SELECT id,address FROM tunnels WHERE org_id=%s AND public_key=%s", (org, c["key"]))
                 a = await one(con, "SELECT id FROM agents WHERE org_id=%s AND revoked IS NULL AND NOT here AND (tunnel_id=%s OR new_tunnel_id=%s) ORDER BY id=ANY(%s) DESC,id LIMIT 1",
                               (org, t["id"], t["id"], c["kept"])) if t else None
                 if not t:
@@ -198,7 +198,7 @@ class Services:
                     if host >= self.network.num_addresses - 1:
                         raise Refused("network_full")
                     t = await one(con, "INSERT INTO tunnels(org_id,address) VALUES(%s,%s) RETURNING id,address", (org, str(self.network.network_address + host)))
-                await con.execute("UPDATE tunnels SET public_key=%s,port=%s,endpoints=%s,opened_at=now() WHERE org_id=%s AND id=%s", (c["key"], c["port"], Jsonb(c["ends"]), org, t["id"]))
+                await con.execute("UPDATE tunnels SET public_key=%s,port=%s,endpoints=%s,opened_at=now(),codes=array_append(codes,%s) WHERE org_id=%s AND id=%s", (c["key"], c["port"], Jsonb(c["ends"]), token, org, t["id"]))
                 if not a:
                     if (await one(con, "SELECT count(*) AS n FROM agents WHERE org_id=%s AND revoked IS NULL", (org,)))["n"] >= MOST:
                         raise Refused("too_many_services")

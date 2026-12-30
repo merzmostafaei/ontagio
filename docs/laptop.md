@@ -58,7 +58,22 @@ sudo ./deploy/laptop/install.sh
 
 ## ۴. وصل کردن یک سرویس
 
-در اونتاجیو بروید به **Servicios** (انگلیسی: Services) و دکمهٔ «Añade tu primer servicio» را بزنید. صفحه قدم‌به‌قدم می‌گوید چه کار کنید. راهنمای فارسی برای لینوکس، مک و ویندوز: [connect.fa.md](../agent/docs/connect.fa.md).
+**راه ساده (لینوکس):** روی دستگاه این دو خط را بزنید. همه‌چیز با هم نصب می‌شود (عامل اونتاجیو، WireGuard، عامل Wazuh، و اگر لازم باشد Tailscale) و در پایان **یک کد** نشان می‌دهد:
+
+</div>
+
+```sh
+gh repo clone merzmostafaei/ontagio-agent
+sudo ./ontagio-agent/install.sh
+```
+
+<div dir="rtl">
+
+بعد در اونتاجیو: Services ← Add a service ← کد را بچسبانید ← Connect. پنجرهٔ دستگاه را تا وقتی `DONE` بنویسد نبندید. کد یک بار مصرف است؛ آن را به کسی نشان ندهید. کد تازه: `sudo ontagio-agent code`
+
+اگر دستگاه در شبکهٔ دیگری است، روی **هر دو** کامپیوتر Tailscale با یک حساب لازم است.
+
+**راه دیگر (مک، ویندوز، یا انتخاب لاگ‌ها از اول):** در اونتاجیو بروید به **Servicios** (انگلیسی: Services) و دکمهٔ «Añade tu primer servicio» را بزنید. صفحه قدم‌به‌قدم می‌گوید چه کار کنید. راهنمای فارسی برای لینوکس، مک و ویندوز: [connect.fa.md](../agent/docs/connect.fa.md).
 
 لپ‌تاپ خودش به سرور وصل می‌شود؛ پس روی مودم خانه هیچ پورتی باز نکنید.
 
