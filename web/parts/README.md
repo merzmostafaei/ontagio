@@ -10,6 +10,7 @@ Each file exports one function: `export default kit => ({...})`. app.js calls it
 - `onOpen(key)`: a page was opened; load what it needs, then `kit.render()`.
 - `onClick(event, q)`: `q(selector)` is `event.target.closest(selector)`. Return true if it was yours. Called before app.js looks.
 - `onChange(element)`: a field changed. Return true if it was yours.
+- `onInput(element)`: somebody types in a field. Return true if it was yours.
 - `onSubmit(form)`: the same for forms (give the form an id of your own).
 
 `kit`: `L(es, en)`, `esc` (for every value that comes from outside), `api(path, body)` (POST with a body, GET without), `state()` (the last

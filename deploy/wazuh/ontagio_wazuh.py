@@ -10,6 +10,7 @@ Log text, user names and commands never leave. Alerts without a translation are 
 
 "central": true in the settings: this Wazuh belongs to Ontagio itself and runs on the same computer. Then only changed system files,
 possible malicious programs and a Wazuh agent that stopped are handed over, each with the tunnel address of its machine, and Ontagio finds the service.
+Each alert also carries a few words for the Wazuh page: see for_page().
 
 Another product: write a function like translate() and give it to main().
 """
@@ -130,13 +131,36 @@ def translate(alert):
 
 def of_machine(alert):
     """For "central": {kind, service, ts, src_ip, machine, data}, or None."""
-    number, machine = part(alert, "rule", "id"), address(part(alert, "agent", "ip"))
-    kind = next((k for k, numbers in MACHINE if number in numbers), None)
+    number, machine, page = part(alert, "rule", "id"), address(part(alert, "agent", "ip")), for_page(alert)
+    kind = next((k for k, numbers in MACHINE if number in numbers), ONLY_SHOWN if page else None)
     if not kind or not machine:
         return None
     path = part(alert, "syscheck", "path")
     data = {"reason": path[:80]} if kind == "file.changed" and isinstance(path, str) and SYSTEM_PLACES.match(path) else {}
-    return {"kind": kind, "service": "wazuh-agent" if kind.startswith("service.") else "files", "ts": when(alert.get("timestamp")), "src_ip": "", "machine": machine, "data": data}
+    return {"kind": kind, "service": "wazuh-agent" if kind.startswith("service.") else "files", "ts": when(alert.get("timestamp")), "src_ip": "", "machine": machine, "data": data, "alert": page}
+
+
+# Titles that Wazuh itself wrote, without a word of the machine in them: its rules 500 to 599, except "Syscheck Audit: ...".
+OWN_RULES, NOT_FIXED = range(500, 600), "Syscheck Audit"
+ONLY_SHOWN = "wazuh.other"
+
+
+def for_page(alert):
+    """What the Wazuh page of Ontagio shows: rule, level, title, a system path and which properties changed. Never the log line, contents or users."""
+    number, level, title = part(alert, "rule", "id"), part(alert, "rule", "level"), part(alert, "rule", "description")
+    if not isinstance(number, str) or not re.fullmatch(r"[0-9]{1,7}", number) or type(level) is not int:
+        return None
+    about = next((k for k, numbers in (("file", MACHINE[0][1]), ("malware", MACHINE[1][1]), ("agent", {"501", "503", "504", "505", "506"})) if number in numbers), "other")
+    if int(number) not in OWN_RULES or not isinstance(title, str) or title.startswith(NOT_FIXED):
+        title = label(alert)
+    elif about == "malware" and isinstance(part(alert, "data", "title"), str):
+        title = part(alert, "data", "title")                        # "Trojaned version of file detected.", from Wazuh's own list
+        if re.search(r"['\"]|/(?!dev\b)", title):
+            title = part(alert, "rule", "description")
+    path = part(alert, "syscheck", "path") or part(alert, "data", "file")
+    changed = part(alert, "syscheck", "changed_attributes")
+    return {"about": about, "rule": int(number), "level": level, "title": title[:160], "path": path[:200] if isinstance(path, str) and (SYSTEM_PLACES.match(path) or path.startswith("/dev/")) else "",
+            "changed": [x for x in changed if isinstance(x, str) and re.fullmatch(r"[a-z0-9_]{1,20}", x)][:20] if isinstance(changed, list) else []}
 
 
 def label(alert):
@@ -181,14 +205,14 @@ class Intake(oa.Agent):
                 self.skip("unreadable")
                 continue
             host = e and self.host(e)
-            # Without a name, "back" from one machine would close the ticket of another one.
-            if not e or e["kind"] == "service.up" and not host:
+            # Without a name (and not "central", where the address says it), "back" from one machine would close the ticket of another one.
+            if not e or e["kind"] == "service.up" and not host and not self.central:
                 self.skip(label(alert))
                 continue
             before = len(self.queue)
             self.add(e["kind"], e["service"] + (f"@{host}" if host else ""), e["src_ip"], e["ts"], "alert:" + line, **e["data"])
             if self.central and len(self.queue) > before:
-                self.queue[-1]["machine"] = e["machine"]
+                self.queue[-1].update({k: e[k] for k in ("machine", "alert") if e[k]})
 
     def host(self, e):
         name = e.get("host")
@@ -205,7 +229,7 @@ class Intake(oa.Agent):
         self.counted = time.time()
 
     def send(self, msg):
-        return oa.ask(self.c, "/ingest/wazuh", {"events": msg["events"]}, self.c["key"]) if self.central else super().send(msg)
+        return oa.ask(self.c, "/ingest/wazuh", {"events": msg["events"], "reads": self.path_in not in self.state.get("unread", {})}, self.c["key"]) if self.central else super().send(msg)
 
     def message(self):
         self.read_logs()

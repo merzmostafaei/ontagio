@@ -47,7 +47,8 @@ td{padding:10px;border-bottom:1px solid var(--bd)}tr:last-child td{border-bottom
 .tabs button{border:none;background:transparent;color:var(--muted);padding:6px 12px;border-radius:7px;font-size:12px;font-weight:600}.tabs button.on{background:rgba(53,224,192,.12);color:var(--teal)}
 .field{margin-bottom:12px}.field label{display:block;font-size:11.5px;color:var(--muted);margin-bottom:5px}
 .field input,.field select{width:100%;background:#05080c;border:1px solid var(--bd);border-radius:9px;padding:10px 12px;color:var(--ink);font-family:inherit;font-size:13px;outline:none}
-.field input:focus{border-color:var(--bdt)}
+.wzbar input,.wzbar select{background:#05080c;border:1px solid var(--bd);border-radius:9px;padding:8px 10px;color:var(--ink);font-family:inherit;font-size:13px}
+.field input:focus,.wzbar input:focus{border-color:var(--bdt)}
 .step{display:flex;gap:13px;padding:13px 0;border-bottom:1px solid var(--bd)}.step:last-child{border-bottom:none}
 .step .num{width:26px;height:26px;border-radius:50%;background:rgba(53,224,192,.12);color:var(--teal);display:grid;place-items:center;font-weight:600;font-size:12px;flex:none}
 .step .t{font-weight:600;margin-bottom:3px}.step .s{color:var(--muted);font-size:12px}

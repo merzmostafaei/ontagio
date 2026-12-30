@@ -210,9 +210,11 @@ def test_the_wazuh_of_the_laptop(tmp_path):
     write(log, alert("550", "/etc/passwd"), alert("554", "/home/SECRET/x"), alert("510"), alert("504"), alert("550", "/etc/hosts", ip="any"), fresh(FAILED_LOGIN), alert("553", 5))
     a.read_logs()
     assert [(e["kind"], e["machine"], e["data"]) for e in a.queue] == [("file.changed", "10.77.0.5", {"reason": "/etc/passwd"}), ("file.changed", "10.77.0.5", {}),
-        ("malware.suspected", "10.77.0.5", {}), ("service.down", "10.77.0.5", {}), ("file.changed", "10.77.0.5", {})]
-    assert "SECRET" not in json.dumps(a.queue) and sum(a.skipped.values()) == 2
+        ("malware.suspected", "10.77.0.5", {}), ("service.down", "10.77.0.5", {}), ("wazuh.other", "192.0.2.10", {}), ("file.changed", "10.77.0.5", {})]          # a sign-in: only for the page
+    assert "SECRET" not in json.dumps(a.queue) and sum(a.skipped.values()) == 1
     for e in a.queue:
+        if e["kind"] == ow.ONLY_SHOWN:
+            continue
         ingest.clean_event(e, time.time())
     asked = []
     ow.oa.ask, real = lambda *x: asked.append(x) or {}, ow.oa.ask
@@ -220,4 +222,41 @@ def test_the_wazuh_of_the_laptop(tmp_path):
         a.step()
     finally:
         ow.oa.ask = real
-    assert asked[0][1] == "/ingest/wazuh" and set(asked[0][2]) == {"events"} and len(asked[0][2]["events"]) == 5 and a.queue == []
+    assert asked[0][1] == "/ingest/wazuh" and set(asked[0][2]) == {"events", "reads"} and asked[0][2]["reads"] and len(asked[0][2]["events"]) == 6 and a.queue == []
+
+
+REAL = (pathlib.Path(__file__).parent / "wazuh-real.jsonl").read_text().splitlines()          # written by a real Wazuh 4.14.12 with our two configurations, 2026-12-30
+
+
+def test_real_alerts(tmp_path):
+    a, log = intake(tmp_path, central=True, key="k")
+    write(log, *(fresh(json.loads(x)) for x in REAL))
+    a.read_logs()
+    # the manager itself has no address and is not shown
+    assert [(e["kind"], e["alert"]["rule"], e["alert"]["about"], e["alert"]["path"], e["alert"]["changed"][:2]) for e in a.queue] == [
+        ("service.up", 501, "agent", "", []), ("service.down", 506, "agent", "", []), ("service.up", 503, "agent", "", []), ("malware.suspected", 510, "malware", "/dev/.hidden-ontagio", []),
+        ("file.changed", 550, "file", "/etc/hosts.allow", ["size", "mtime"]), ("file.changed", 554, "file", "/etc/ontagio-new", []), ("file.changed", 553, "file", "/etc/ontagio-test", []),
+        ("file.changed", 550, "file", "/etc/crontab", ["permission"]), ("file.changed", 554, "file", "/etc/newdir/a", []), ("file.changed", 550, "file", "/usr/bin/ls2", ["size", "mtime"])]
+    assert {e["machine"] for e in a.queue} == {"10.89.0.3"} and a.queue[3]["alert"]["title"] == "File present on /dev."
+
+
+def test_the_page_gets_no_private_words(tmp_path):
+    a, log = intake(tmp_path, central=True, key="k")
+    def alert(rule, words, **more):
+        return fresh({"id": rule, "rule": {"id": rule, "level": 5, "groups": ["syslog", "sshd"], "description": words}, "agent": {"id": "001", "name": "SECRET", "ip": "10.77.0.5"}, "full_log": "SECRET", **more})
+    write(log, alert("5715", "sshd: SECRET signed in"), alert("555", "Syscheck Audit: SECRET"), alert("510", "Rootcheck.", data={"title": "File '/home/SECRET' is odd", "file": "/home/SECRET/x"}),
+          alert("554", "File added.", syscheck={"path": "/home/SECRET/x", "changed_attributes": ["size", "SECRET!", 5]}), alert("x", "SECRET"))
+    a.read_logs()
+    assert [e["kind"] for e in a.queue] == ["wazuh.other", "wazuh.other", "malware.suspected", "file.changed"] and "SECRET" not in json.dumps(a.queue)
+    assert [e["alert"]["title"] for e in a.queue] == ["syslog sshd 5715", "syslog sshd 555", "Rootcheck.", "File added."] and a.queue[3]["alert"]["changed"] == ["size"]
+
+
+def test_no_alerts_file_is_said(tmp_path):
+    a = ow.Intake({"url": "http://localhost", "key": "k", "central": True, "alerts_file": str(tmp_path / "none.json")}, str(tmp_path / "state.json"))
+    asked = []
+    ow.oa.ask, real = lambda *x: asked.append(x[2]) or {}, ow.oa.ask
+    try:
+        a.step()
+    finally:
+        ow.oa.ask = real
+    assert asked == [{"events": [], "reads": False}]

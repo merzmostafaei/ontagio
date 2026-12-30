@@ -646,9 +646,19 @@ async function desktop(browser) {
   await p.fill('#fDpo', 'dpo@example.com'); await p.click(`${win('settings')} #settings button`);
   await until('a form inside a window saves', async () => (await p.textContent('#toast')).includes('Guardado'));
   await p.click(`${win('settings')} [data-os=close]`);
-  for (const id of ['team', 'alerts', 'hosts', 'mine', 'vpn', 'console', 'guide', 'plans', 'people', 'devices']) { await inicio(); await p.click(`#osres .apg [data-v=${id}]`); await p.waitForSelector(`${win(id)} .bd .sec, ${win(id)} .bd .team`); }
-  check('every app opens', await p.locator('#os .win').count() === 10);
+  for (const id of ['team', 'alerts', 'hosts', 'wazuh', 'mine', 'vpn', 'console', 'guide', 'plans', 'people', 'devices']) { await inicio(); await p.click(`#osres .apg [data-v=${id}]`); await p.waitForSelector(`${win(id)} .bd .sec, ${win(id)} .bd .team`); }
+  check('every app opens', await p.locator('#os .win').count() === 11);
   check('the console says it is a simulation', (await p.textContent(`${win('console')} h2`)).includes('simulación') && (await p.textContent(`${win('console')} .bd`)).includes('SIMULACIÓN'));
+  // Wazuh: what it reported, the filters, and what the page says when it is off
+  await p.click('#dk-wazuh'); await p.waitForSelector('[data-wz]'); const wz = () => p.locator('[data-wz]').count();
+  check('Wazuh: its reports, the newest first', await wz() === 6 && /Archivo cambiado[^]*crontab[^]*permisos/.test(await p.textContent('[data-wz] >> nth=0')) && await p.getAttribute('#wzState', 'data-state') === 'ok'); await pic('wazuh');
+  await p.fill('#wzQ', 'sshd'); await until('Wazuh: the search', async () => await wz() === 1); await p.fill('#wzQ', 'zzz'); await until('Wazuh: nothing fits', async () => (await p.textContent('#wzList')).includes('Nada coincide')); await p.fill('#wzQ', '');
+  await until('and all again', async () => await wz() === 6); await p.selectOption('#wzAbout', 'malware'); await until('Wazuh: one kind', async () => await wz() === 1); await p.selectOption('#wzAbout', ''); await until('all kinds', async () => await wz() === 6);
+  for (const [change, want] of [[{on: false}, 'off'], [{runs: false}, 'stopped'], [{reads: false}, 'waiting'], [{devices: []}, 'nobody']]) {
+    await p.route('**/api/state', async x => { const a = await x.fetch(), s = await a.json(); Object.assign(s.wazuh, change); await x.fulfill({response: a, json: s}); });
+    await p.click('[data-wzdo=again]'); await until(`Wazuh says it is: ${want}`, async () => await p.getAttribute('#wzState', 'data-state') === want); if (want === 'off') await pic('wazuh-off'); await p.unroute('**/api/state');
+  }
+  await p.click('[data-wzdo=again]'); await until('Wazuh works again', async () => await p.getAttribute('#wzState', 'data-state') === 'ok');
   await p.click('#dk-team'); await p.waitForSelector(`${win('team')} #soc`); await p.click(`${win('team')} [data-os=apptab][data-v=ia]`);
   await p.waitForSelector(`${win('team')} #agModels`); check('Equipo: the posts, and the model and its cost', true); await pic('team');
   // one language everywhere, kept on the server
@@ -657,7 +667,7 @@ async function desktop(browser) {
   await until('the server keeps the language', () => p.evaluate(async () => (await (await fetch('/api/state')).json()).desk.lang === 'en'));
   await inicio(); await p.click('#osfoot [data-os=lang]'); await p.keyboard.press('Escape');
   await inicio(); await p.click('#osfoot [data-os=peek]'); check('show the desktop', await p.locator('#os .win:visible').count() === 0);
-  await inicio(); await p.click('#osfoot [data-os=peek]'); await p.keyboard.press('Escape'); check('and the windows come back', await p.locator('#os .win:visible').count() === 10);
+  await inicio(); await p.click('#osfoot [data-os=peek]'); await p.keyboard.press('Escape'); check('and the windows come back', await p.locator('#os .win:visible').count() === 11);
   await p.reload(); await p.waitForSelector(`${win('team')} .bd>.sec, ${win('devices')} .bd>.sec`); check('the address opens the window again', await p.locator('#os .win').count() === 1);
   await p.locator('#os .win [data-os=close]').click();
   // pins and shortcuts

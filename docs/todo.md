@@ -6,7 +6,8 @@ Most important first. "Untested" means: written, but never run in the real thing
 
 1. **Untested: the kit on a real laptop.** Install, update, backup and restore ran in an Ubuntu 24.04 container, the install also in a Parrot OS 7.5 container (without Wazuh); also phase-1 to phase 2, back to phase-1 and forward again, without losing data. Closing the lid, real sleep, a real reboot and weeks of running did not.
 2. **Untested: a real server on the internet.** Tunnels ran between containers, also behind a simulated router. Provider firewalls, real NAT and networks that block UDP did not. The connection with one code ran the same way: installers, WireGuard, restart and uninstall in two Ubuntu 24.04 containers, without Tailscale's sign-in and without a Wazuh manager.
-3. **Untested: Wazuh.** Its files were only checked. Never started: the central part on the laptop, the agent beside ours, "a system file changed", "possible malicious program".
+3. **Wazuh: half tested.** On 2026-12-30 the real manager and agent 4.14.12 ran in containers with our two configurations: sign-up, "file changed", "possible malicious program", stop and start came through (samples: `server/tests/wazuh-real.jsonl`). Not yet run: the same as installed on the laptop (root's Docker, its systemd units, the port inside the tunnel), and the Wazuh agents on macOS and Windows.
+    Agents set up before 2026-12-31 look at files every 12 hours only and miss changes on a computer that is switched off in between: `sudo ontagio-agent update`, then `sudo ontagio-agent code` and connect again.
 4. **Untested: Windows installer.** Only its syntax was read. Tasks, permissions, WireGuard and the event log were never run.
 5. **Untested: macOS installer.** Never run.
 6. **The disk of the laptop is not encrypted** (decided for now). Whoever holds the laptop can read the data.

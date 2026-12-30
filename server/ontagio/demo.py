@@ -5,7 +5,7 @@ import time
 
 from psycopg.types.json import Jsonb
 
-from . import auth, badlist, cases, ingest, runner, signin
+from . import auth, badlist, cases, ingest, runner, signin, wazuh
 from .db import ago, one
 from .people import assign
 
@@ -88,6 +88,11 @@ async def seed(db, user):
         async with db.tenant(org_id) as con:
             # A demo agent has no program behind it that could go silent.
             await con.execute("UPDATE agents SET last_seen=%s WHERE id=%s", (ago(-10 * 365 * 86400), aid))
+    async with db.tenant(org_id) as con:           # what a Wazuh would have reported; it opens nothing here
+        web = (await one(con, "UPDATE agents SET wazuh=true WHERE org_id=%s AND name='web-demo' RETURNING id", (org_id,)))["id"]
+        shown = (("agent", 503, 3, "Wazuh agent started.", "", []), ("file", 550, 7, "Integrity checksum changed.", "/etc/ssh/sshd_config", ["size", "mtime", "sha256"]), ("file", 554, 5, "File added to the system.", "/etc/cron.d/demo", []),
+                 ("malware", 510, 7, "File present on /dev.", "/dev/.demo", []), ("file", 553, 7, "File deleted.", "/etc/issue.net", []), ("file", 550, 7, "Integrity checksum changed.", "/etc/crontab", ["permission"]))
+        await wazuh.keep(con, org_id, web, [(f"demo-{i}", ago(7000 - i * 900), dict(zip(("about", "rule", "level", "title", "path", "changed"), x, strict=True))) for i, x in enumerate(shown)])
     async with db.tenant(org_id) as con:
         t = await one(con, "SELECT number FROM tickets WHERE org_id=%s AND rule='ssh_success_after_failures'", (org_id,))
         await cases.ticket_action(con, user, t["number"], {"action": "breach", "aware_at": now - 1200})

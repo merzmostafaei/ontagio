@@ -45,6 +45,7 @@ OTHERWISE = {
     "/api/account/{action}": "sign-in role: door.still() locks the active person",
     f"/api/devices/{N}/remove": "sign-in role: only the person's own devices, which a deactivation has already deleted",
     "/api/logout": "deletes only the own session",
+    "/api/wazuh": "reads only, in a read-only transaction; a POST for the same reason as /api/search: test_services.py",
     "/api/search": "reads only, in a read-only transaction; a POST so that what is searched is in no address or log: test_search.py",
     "/api/ai/connections": "sign-in role: confirmed(), and then db.acting(): test_models.py", "/api/ai/catalog": "asks GitHub first; db.acting() before and after: test_catalog.py",
     "/api/mcp/tokens": "sign-in role: door.still() locks the active person",

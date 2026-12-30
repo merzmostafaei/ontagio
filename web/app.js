@@ -8,6 +8,7 @@ import agents from './parts/agents.js';
 import mcp from './parts/mcp.js';
 import response from './parts/response.js';
 import plans from './parts/plans.js';
+import wazuh from './parts/wazuh.js';
 import serviceGuide from './parts/services.js';
 import {createDesk} from './os/desk.js';
 import {createTeam} from './os/team.js';
@@ -341,7 +342,7 @@ const PAGES = {
 const state = () => S;
 const kit = {L, $, $$, esc, api, toast, fail, after, dialog: (...a) => dialog(...a), closeDialog: () => dlg.close(), state, lang: () => lang, w, pill, who, date, ago, stat, frow, empty, F, PW, CODE, RULE, SEV, render: () => render(true), refresh: () => refresh(true), go, download, fromLog, unverified: UNVERIFIED};
 kit.agents = agents(kit);          // the SOC page shows its agents too
-const PARTS = [serviceGuide, soc, () => kit.agents, people, alerts, mcp, response, plans].map(make => make(kit));
+const PARTS = [serviceGuide, soc, () => kit.agents, people, alerts, mcp, response, plans, wazuh].map(make => make(kit));
 for (const p of PARTS) { Object.assign(SECS, p.sections); Object.assign(PAGES, p.pages); }
 const cards = k => PARTS.map(p => (k === 'guia' && S.user.role === 'analyst' ? '' : p.cards?.[k]?.()) || '').join('');       // the guide carries the MCP keys
 const pageHtml = k => `<section class="sec on">${PARTS.map(p => p.top?.(k) || '').join('')}${PAGES[k]()}${cards(k)}</section>`;
@@ -492,6 +493,7 @@ document.addEventListener('click', e => {
     pdf: () => pdf('ontagio-panel.pdf', L('Ontagio · resumen del panel', 'Ontagio · board summary'), $$('.grid-stack-item').filter(i => i.dataset.w !== 'map').map(i => [L(...WIDGETS[i.dataset.w].title), rowsOf($('.wbody', i)).map(r => r.filter(Boolean).join(': ')).join('\n')])),
   })[b.dataset.act]?.();
 });
+document.addEventListener('input', e => PARTS.some(p => p.onInput?.(e.target)));
 document.addEventListener('change', e => PARTS.some(p => p.onChange?.(e.target)));
 document.addEventListener('submit', e => {
   e.preventDefault(); const f = e.target;

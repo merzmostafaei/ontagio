@@ -166,6 +166,7 @@ async def tick(con, org_id, retention_days):
     await lock_org(con, org_id)
     await con.execute("DELETE FROM events WHERE org_id=%s AND ts<%s", (org_id, ago(retention_days * 86400)))
     await con.execute("DELETE FROM bad_seen WHERE org_id=%s AND last_ts<%s", (org_id, ago(retention_days * 86400)))
+    await con.execute("DELETE FROM wazuh_alerts WHERE org_id=%s AND ts<%s", (org_id, ago(retention_days * 86400)))
     if not await one(con, "SELECT 1 FROM orgs WHERE id=%s AND deactivated_at IS NULL", (org_id,)):
         return
     for a in await rows(con, "SELECT * FROM agents WHERE org_id=%s AND revoked IS NULL AND last_seen IS NOT NULL", (org_id,)):

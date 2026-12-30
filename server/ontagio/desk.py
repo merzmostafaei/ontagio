@@ -12,7 +12,7 @@ from .errors import Refused
 from .web_tools import USER, answer, body_of
 
 DEFAULTS = {}
-APPS = ("team", "alerts", "tickets", "incidents", "hosts", "mine", "vpn", "guide", "console", "settings", "plans", "people", "devices", "account")
+APPS = ("team", "alerts", "tickets", "incidents", "hosts", "wazuh", "mine", "vpn", "guide", "console", "settings", "plans", "people", "devices", "account")
 WIDGETS = ("squad", "feed", "net", "stats", "threat", "analytics", "detect", "tk", "tree", "find", "logs", "note", "crit", "aepd", "queue", "bulk", "ai", "vpn", "badip", "comply", "lead")
 PANELS, NAME, NOTE, DAYS = 20, 24, 1000, 30
 OLD_NAMES = {"map": "net", "ai": "detect"}          # widgets of the earlier dashboard that are called differently now

@@ -1,4 +1,4 @@
-# The Wazuh manager on the laptop. Reachable only at the address inside the tunnel. Files checked, never started here: see docs/todo.md.
+# The Wazuh manager on the laptop. Reachable only at the address inside the tunnel. What was tried of it: docs/todo.md, 3.
 name: ontagio-manager
 services:
   manager:

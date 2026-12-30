@@ -11,6 +11,7 @@ import shlex
 import sys
 import tarfile
 import time
+from pathlib import Path
 
 import pytest
 from aiohttp import web
@@ -18,7 +19,7 @@ from aiohttp.test_utils import TestClient, TestServer
 
 import ontagio_agent as oa
 from homes import new_service
-from ontagio import config, ingest, people, rules, services
+from ontagio import config, ingest, people, rules, services, wazuh
 from ontagio.__main__ import add_user
 from ontagio.app import make_app, make_entrance, tick
 from ontagio.web_tools import Ctx
@@ -493,6 +494,76 @@ async def test_wazuh_facts_find_their_service(w):
     assert rules.KINDS["malware.suspected"] and not rules.KINDS["test.event"]
     for k in ("wrong", ""):
         assert (await hand(fact, k=k))[0] == 403
+
+
+async def test_the_wazuh_page(w):
+    c, other, viewer = await w.person(), await w.person("b@two.test"), await w.person("v@one.test")
+    n, _, _, _, o = await connected(w, c)
+    inner = await w.browser()
+
+    async def hand(*events, **more):
+        r = await inner.post("/ingest/wazuh", json={"events": list(events)} | more, headers={"Authorization": "Bearer " + "k" * 40})
+        return r.status, await r.json()
+
+    async def look(who=c, **b):
+        r = await who.post("/api/wazuh", json=b, headers=H)
+        return r.status, await r.json()
+
+    async def head(who=c):
+        return (await (await who.get("/api/state")).json())["wazuh"]
+
+    def shown(kind, rule, about="file", **more):
+        return ev(kind, machine=o["my-ip"], data={"reason": "/etc/x"} if kind == "file.changed" else {}) | {"uid": hashlib.sha256(f"{rule}{more}".encode()).hexdigest()[:32],
+                "alert": {"about": about, "rule": rule, "level": 7, "title": f"Title {rule}", "path": "/etc/x", "changed": ["size", "nonsense"]} | more}
+    assert await head() == {"on": True, "runs": False, "reads": True, "devices": [{"id": n, "name": "shop", "week": 0, "last": None}], "week": {}}
+    assert (await hand(reads=False))[0] == 200 and ((s := await head())["runs"], s["reads"]) == (True, False)
+    a, b = shown("file.changed", 550), shown("wazuh.other", 599, "other", path="/etc/100%_y", level=3)
+    assert await hand(a, b) == (200, {"stored": 1, "unknown": 0, "refused": 0})
+    await hand(a, b)                                    # sent again: nothing twice
+    s, r = await look()
+    assert s == 200 and not r["more"] and [(x["rule"], x["agent"], x["path"], x["changed"]) for x in r["alerts"]] == [(599, "shop", "/etc/100%_y", ["size"]), (550, "shop", "/etc/x", ["size"])]
+    assert (await head())["week"] == {"file": 1, "other": 1}
+    # an alert without a rule of ours is only shown: no event, no ticket
+    assert w.con.execute("SELECT kind FROM events WHERE kind<>'test.event'").fetchall() == [("file.changed",)] and w.con.execute("SELECT rule FROM tickets").fetchall() == [("file_changed",)]
+    for b, found in (({"level": 7}, [550]), ({"about": "other"}, [599]), ({"q": "TITLE 55"}, [550]), ({"q": "0%_y"}, [599]), ({"q": "%"}, [599]), ({"agent": n}, [599, 550]), ({"agent": n + 99}, []), ({"before": r["alerts"][0]["id"]}, [550])):
+        assert [x["rule"] for x in (await look(**b))[1]["alerts"]] == found, b
+    for b in ({"level": 17}, {"level": True}, {"about": "x"}, {"q": 5}, {"q": "x" * 81}, {"agent": "1"}, {"before": -1}):
+        assert (await look(**b))[0] == 400, b
+    # whoever looks: a viewer of the company may, another company sees nothing
+    assert len((await look(viewer))[1]["alerts"]) == 2 and (await look(other))[1]["alerts"] == [] and (await head(other))["devices"] == [] and (await c.post("/api/wazuh", json={})).status == 403
+    # a strange alert: the fact still counts; without a fact it is refused
+    assert (await hand(shown("file.changed", "x"), shown("wazuh.other", "x")))[1] == {"stored": 1, "unknown": 0, "refused": 1}
+    # the newest are kept, and all go with the events
+    was, wazuh.MOST = wazuh.MOST, 1
+    try:
+        await hand(shown("wazuh.other", 598))
+    finally:
+        wazuh.MOST = was
+    assert [x["rule"] for x in (await look())[1]["alerts"]] == [598]
+    w.con.execute("UPDATE wazuh_alerts SET ts=ts-interval '2 years'")
+    async with w.db.tenant(w.a["org_id"]) as con:
+        await rules.tick(con, w.a["org_id"], 90)
+    assert (await look())[1]["alerts"] == []
+
+
+async def test_alerts_of_a_real_wazuh(w, tmp_path):
+    """From the file of a real manager through the reader to the page and the tickets."""
+    import ontagio_wazuh as ow
+    c = await w.person()
+    _, _, _, _, o = await connected(w, c)
+    log = tmp_path / "alerts.json"
+    log.touch()
+    a = ow.Intake({"url": "http://localhost", "key": "k", "central": True, "alerts_file": str(log)}, str(tmp_path / "s.json"))
+    a.read_logs()
+    stamp = time.strftime("%Y-%m-%dT%H:%M:%S.000+0000", time.gmtime())
+    log.write_text("".join(json.dumps(json.loads(x.replace("10.89.0.3", o["my-ip"])) | {"timestamp": stamp}) + "\n" for x in (Path(__file__).parent / "wazuh-real.jsonl").read_text().splitlines()))
+    a.read_logs()
+    r = await (await w.browser()).post("/ingest/wazuh", json={"events": a.queue}, headers={"Authorization": "Bearer " + "k" * 40})
+    assert await r.json() == {"stored": 10, "unknown": 0, "refused": 0}
+    found = (await (await c.post("/api/wazuh", json={}, headers=H)).json())["alerts"]
+    assert len(found) == 10 and {"/etc/hosts.allow", "/dev/.hidden-ontagio"} <= {x["path"] for x in found}
+    # stopped and started again: the alert says that it is over
+    assert dict(w.con.execute("SELECT rule,hint FROM tickets").fetchall()) == {"service_down": "recovered", "malware_suspected": "", "file_changed": ""}
 
 
 async def test_new_service_helper_and_limits(db, root, tmp_path):
