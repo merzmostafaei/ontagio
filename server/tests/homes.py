@@ -38,7 +38,7 @@ class Home:
     """A data folder and a settings file, as one installation has them."""
     def __init__(self, folder):
         self.folder = folder
-        self.env = {**os.environ, "ONTAGIO_DATA": str(folder), "ONTAGIO_CONFIG": str(folder / "settings.local.json"), "ONTAGIO_PG_FAST": "1"}
+        self.env = {**os.environ, "ONTAGIO_DATA": str(folder), "ONTAGIO_CONFIG": str(folder / "settings.local.json"), "ONTAGIO_PG_FAST": "1", "ONTAGIO_NO_DOWNLOADS": "1"}
         self.env.pop("ONTAGIO_DB", None)
 
     def start(self, *args, stdin=subprocess.DEVNULL):

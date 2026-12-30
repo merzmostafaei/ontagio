@@ -1,6 +1,6 @@
 # Agents: the settings file, and how an agent gets into the catalog
 
-An agent does the first look (L1), investigates (L2) or helps with serious cases (L3). **It is a settings file, not a program.** Ontagio never
+An agent does the first look (L1), investigates (L2) or helps with serious cases (L3). Two more positions look at no single alert: compliance (`AEPD`) and the SOC manager (`LEAD`). **It is a settings file, not a program.** Ontagio never
 runs anything from a repository. A person can do every level too; without any agent everything works.
 
 ## The file
@@ -39,13 +39,17 @@ No links, no hidden characters, at most 32 KB, UTF-8. A field with another name,
 
 An agent calls nothing. A "tool" is a part of the facts that Ontagio collects and puts into the question. None of them changes anything.
 
-| Tool | Levels | What it gives |
+| Tool | Positions | What it gives |
 |---|---|---|
-| `alert` | all | the rule and why it matters, severity, how often, since when |
-| `events` | all | the events of this alert: 30 for L1, 100 for L2 and L3 |
-| `service` | all | what the service has, from the checklist of its owner (accounts, payments, personal data …) |
+| `alert` | L1, L2, L3 | the rule and why it matters, severity, how often, since when |
+| `events` | L1, L2, L3 | the events of this alert: 30 for L1, 100 for L2 and L3 |
+| `service` | L1, L2, L3, AEPD | what the service has, from the checklist of its owner (accounts, payments, personal data …) |
 | `related` | L2, L3 | other alerts of the same service in the last 7 days: rule, severity, time |
-| `draft` | L2, L3 | the agent may add short texts for a report. A person takes them over one by one, or not |
+| `draft` | L2, L3, AEPD | the agent may add short texts for a report. A person takes them over one by one, or not |
+| `case` | AEPD | an open breach case: hours left, names of the missing fields, the alert behind it. Never what a person wrote in the report |
+| `desk` | LEAD | all open alerts (rule, severity, level, age), alerts and false alarms per rule in 30 days, hours left of open cases |
+
+`alert` is required for L1 to L3, `case` for AEPD, `desk` for LEAD.
 
 Real addresses and names never leave: the agent sees `ADDRESS-1`, `SERVICE-1`, `PROGRAM-1`. Lines of logs never leave either, only recognised facts.
 
@@ -54,19 +58,30 @@ Real addresses and names never leave: the agent sees `ADDRESS-1`, `SERVICE-1`, `
 `result` (`handle`, `false_alarm`, `pass_up`, `unsure`), `priority`, `confidence`, `reason`, `evidence` (numbers of events that it was given), `next_step`,
 and `draft` if it has that tool. Ontagio asks for this form by itself. Any other answer is thrown away and the alert goes to a person.
 
+AEPD and LEAD answer in another form: `summary` and up to 6 `points`, each with the number of its alert or case, and `draft` if it has that tool.
+
+## The two other positions
+
+Equipo → **Otros puestos** (`server/ontagio/duties.py`). Each belongs to a person, and an agent can help; it only writes, and nothing changes because of it.
+
+- **Compliance / AEPD:** looks at every open breach case, once a day or only on the button: how much is left of the 72 hours, what is missing, what to find out first, and Spanish texts for the report. It never sends anything to the AEPD. Without open cases it asks nothing.
+- **SOC manager:** looks at all open work, once a day, once a week or only on the button: what waits too long (critical 1 h, high 4 h, medium 24 h, low 72 h), what must be decided, which rules give mostly false alarms.
+
+Each look is one question to your model (AEPD: one for each open case). A question that failed is asked again after 6 hours. Both have a widget; the numbers in it are counted by Ontagio and are there without any agent.
+
 ## An agent in your own words
 
 Equipo → **Crear mi agente**, or the button beside a level. No GitHub and no review: it is private to the company (`server/ontagio/builder.py`).
 
-1. A title, the position (L1, L2 or L3) and what you want, in any language. This text goes to your model as you write it, so put no personal data in it.
+1. A title, the position (L1, L2, L3, compliance or SOC manager) and what you want, in any language. This text goes to your model as you write it, so put no personal data in it.
 2. Your model writes the settings. If another level fits better, you are asked first: that level, or keep yours.
-3. It is tested at once on the sample alerts of its level (3 questions to your model).
+3. It is tested at once on the samples of its position (2 or 3 questions to your model).
 4. You read what it can do, what it **cannot** do in that position, and how the test went. You can change its text; then it is tested again.
 5. **Aceptar** gives it the level, in the place of the agent that had it. Before that it has no level and sees no real alert. **No, descartar** removes it. If you close the window, it stays in Modelo y gasto without a level.
 
 "Passed" means that every answer had the right form. How many said what was expected is shown beside it; read the answers too.
 
-It has the same closed form and the same limits as every other agent: only the facts of one alert, only suggestions. The wish cannot give it a right.
+It has the same closed form and the same limits as every other agent: only the facts of its position, only suggestions. The wish cannot give it a right.
 Writing one counts towards the same limits (one Claude Code question of the day, or its cost), at most 10 an hour. The wish and the unused text are deleted after 30 days.
 Nobody at Ontagio reads such an agent, neither before nor after. To change its text, make a new one and remove the old one.
 
@@ -79,7 +94,8 @@ puts around the instructions tell the model that text from logs is data. That lo
 ## What its user can set
 
 - **Services:** all, or a chosen list. Nothing of the others reaches it; the list is part of the database query.
-- **Drafts** for the AEPD on or off, for agents that have the tool (L2 and L3). These texts are always in Spanish, for the AEPD; everything else an agent writes is in the language of the person who has its level.
+- **Drafts** for the AEPD on or off, for agents that have the tool (L2, L3 and AEPD). These texts are always in Spanish, for the AEPD; everything else an agent writes is in the language of the person who has its level.
+- **How often** it looks, for the two other positions.
 - **A note**, up to 500 characters. It goes to the model as written, marked as a preference. It changes no rule, right or limit.
 
 ## Limits of all agents together

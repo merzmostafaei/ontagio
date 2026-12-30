@@ -309,6 +309,31 @@
    ]
   },
   {
+   "id": "bad_address",
+   "basic": true,
+   "name": [
+    "Entrada desde una dirección peligrosa conocida",
+    "Sign-in from a known bad address"
+   ],
+   "kind": "ssh.accepted",
+   "count": 1,
+   "severity": "high",
+   "leak": true,
+   "code": true,
+   "what": [
+    "Alguien ha entrado, y su dirección está en una lista pública de direcciones usadas en ataques.",
+    "Somebody got in, and their address is on a public list of addresses used in attacks."
+   ],
+   "why": [
+    "Puede ser un error de la lista o una VPN compartida, pero también alguien que ya tiene una contraseña o una clave vuestra.",
+    "It can be a mistake in the list or a shared VPN, but also somebody who already has one of your passwords or keys."
+   ],
+   "next": [
+    "Pregunta ahora a quien tiene acceso si era él. Si nadie lo reconoce: cierra esa sesión, cambia las contraseñas y las claves, y mira qué se tocó.",
+    "Ask now whoever has access if it was them. If nobody recognises it: end that session, change the passwords and keys, and look at what was touched."
+   ]
+  },
+  {
    "id": "agent_silent",
    "basic": true,
    "count": 1,

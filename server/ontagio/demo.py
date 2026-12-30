@@ -5,7 +5,7 @@ import time
 
 from psycopg.types.json import Jsonb
 
-from . import auth, cases, ingest, runner, signin
+from . import auth, badlist, cases, ingest, runner, signin
 from .db import ago, one
 from .people import assign
 
@@ -42,7 +42,15 @@ async def seed_agents(db, user):
                           "WHERE d.repo LIKE 'ours:%%' AND v.state='approved' GROUP BY d.id ORDER BY d.id", (org, c["id"], user["id"]))
 
 
+async def seed_badlist(db):
+    """An invented list, two addresses long. Nothing is downloaded."""
+    badlist.use({"203.0.113.45", "198.51.100.23"})
+    async with db.door() as con:
+        await con.execute("INSERT INTO bad_list(source,n,fetched_at,tried_at) VALUES('demo',2,now(),now()) ON CONFLICT DO NOTHING")
+
+
 async def seed(db, user):
+    await seed_badlist(db)
     org_id, rnd, now = user["org_id"], random.Random(7), time.time()
     async with db.door() as con:
         await con.execute("UPDATE orgs SET plan='aepd' WHERE id=%s", (org_id,))

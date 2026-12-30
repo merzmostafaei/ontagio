@@ -13,7 +13,7 @@ from ontagio.db import audit, one, rows
 PW = "a long password 1"
 CUSTOMER = ("orgs", "users", "devices", "sessions", "recovery_codes", "challenges", "mail_links", "auth_log", "agents", "events", "tickets", "incidents",
             "incident_history", "audit")
-CATALOG = ("agent_definitions", "agent_versions", "agent_decisions", "parked_migrations")          # for all companies: what it holds is public
+CATALOG = ("agent_definitions", "agent_versions", "agent_decisions", "parked_migrations", "bad_list")          # for all companies: what it holds is public
 APPEND_ONLY = ("audit", "auth_log", "incident_history")
 
 

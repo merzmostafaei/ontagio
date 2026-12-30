@@ -327,8 +327,8 @@ async def overview(ctx, con, user):
         "WHERE i.org_id=%s ORDER BY i.number DESC", (org,))]
     if incidents:
         by, proposals = {i["ticket"]: i for i in incidents}, {}
-        for p in await rows(con, "SELECT t.number,p.field,p.text,p.ts,v.name,v.version,x.names FROM case_proposals p JOIN tickets t ON t.org_id=p.org_id AND t.id=p.ticket_id JOIN incidents i ON i.org_id=t.org_id AND i.ticket_id=t.id "
-                            "JOIN agent_runs r ON r.org_id=p.org_id AND r.id=p.run_id JOIN agent_versions v ON v.id=r.version_id LEFT JOIN agent_texts x ON x.org_id=r.org_id AND x.run_id=r.id WHERE p.org_id=%s ORDER BY p.id", (org,)):
+        for p in await rows(con, "SELECT t.number,p.field,p.text,p.ts,v.name,v.version,COALESCE(d.names,x.names) AS names FROM case_proposals p JOIN tickets t ON t.org_id=p.org_id AND t.id=p.ticket_id JOIN incidents i ON i.org_id=t.org_id AND i.ticket_id=t.id "
+                            "LEFT JOIN agent_runs r ON r.org_id=p.org_id AND r.id=p.run_id LEFT JOIN agent_duties d ON d.org_id=p.org_id AND d.id=p.duty_id JOIN agent_versions v ON v.id=COALESCE(r.version_id,d.version_id) LEFT JOIN agent_texts x ON x.org_id=r.org_id AND x.run_id=r.id WHERE p.org_id=%s ORDER BY p.id", (org,)):
             proposals.setdefault(p.pop("number"), []).append(p)
         dora = {r["number"]: r for r in await rows(con, f"SELECT DISTINCT ON (d.incident_id) i.number,d.ts,d.fields,{who('d.user_id', 'by')} FROM case_dora d JOIN incidents i ON i.org_id=d.org_id AND i.id=d.incident_id "
                                                    "WHERE d.org_id=%s ORDER BY d.incident_id,d.id DESC", (org,))}

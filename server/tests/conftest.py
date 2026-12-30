@@ -9,7 +9,7 @@ import pytest
 made = None
 if "ONTAGIO_TEST_CLUSTER" not in os.environ:
     made = tempfile.mkdtemp(prefix="ontagio-test-", dir="/dev/shm" if os.path.isdir("/dev/shm") else None)
-    os.environ.update(ONTAGIO_CONFIG=made + "/settings.local.json", ONTAGIO_DATA=made, ONTAGIO_TEST_CLUSTER=made)
+    os.environ.update(ONTAGIO_CONFIG=made + "/settings.local.json", ONTAGIO_DATA=made, ONTAGIO_TEST_CLUSTER=made, ONTAGIO_NO_DOWNLOADS="1")
 
 from psycopg import sql                         # noqa: E402
 

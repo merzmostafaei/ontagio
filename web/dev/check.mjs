@@ -15,7 +15,7 @@ const root = fileURLToPath(new URL('../..', import.meta.url)), shots = join(root
 mkdirSync(shots, {recursive: true});
 const tmp = mkdtempSync(join(existsSync('/dev/shm') ? '/dev/shm' : tmpdir(), 'ontagio-check-')), kids = [], browsers = [], LIMIT = 300;
 const BOARD = +(process.env.CHECK_PORT || 18091), REAL = BOARD + 1, CASES = BOARD + 2, STAFF = BOARD + 3, INSIDE = BOARD + 4, SOC = BOARD + 5, AGENTS = BOARD + 6, OS = BOARD + 7, TEAM = BOARD + 8;
-const own = {ONTAGIO_DATA: join(tmp, 'data'), ONTAGIO_CONFIG: join(tmp, 'settings.local.json'), ONTAGIO_PG_FAST: '1'};
+const own = {ONTAGIO_DATA: join(tmp, 'data'), ONTAGIO_CONFIG: join(tmp, 'settings.local.json'), ONTAGIO_PG_FAST: '1', ONTAGIO_NO_DOWNLOADS: '1'};
 const ended = k => k.exitCode !== null || k.signalCode !== null;
 let ending;
 function finish(code) {             // once: browsers, programs (10 seconds each before force), the database, the folder
@@ -214,7 +214,7 @@ async function soc(browser) {
 // AI agents with an invented model: try, give a level, what it said, pause; the forms for a model; a draft for a case.
 async function agents(browser) {
   const {pw, mails} = await demoServer(AGENTS), p = await open(browser, AGENTS, wide, false), text = async (s = '#content') => p.textContent(s), pic = (n, full = true) => p.screenshot({path: join(shots, `agents-${n}.png`), fullPage: full});
-  await login(p, 'demo@example.com', pw, mails); await p.click('[data-sec=ia]'); check('two agents of ours, not tried yet', await p.locator('[data-install]').count() === 2 && /sin probar[^]*sin probar/.test(await text())); await pic('start');
+  await login(p, 'demo@example.com', pw, mails); await p.click('[data-sec=ia]'); check('four agents of ours, not tried yet', await p.locator('[data-install]').count() === 4 && /sin probar[^]*sin probar/.test(await text())); await pic('start');
   check('no level before the trial', await p.locator('[data-ag=assign]').count() === 0);
   await p.click('[data-install="1"] [data-ag=try]'); await until('the trial shows its answers', async () => await p.locator('[data-install="1"] [data-ag=assign]').count() && /Se esperaba/.test(await text('[data-install="1"]')), 20000); await pic('tried');
   check('invented answers say so', (await text('[data-tries="1"]')).includes('INVENTADO'));
@@ -226,18 +226,18 @@ async function agents(browser) {
   await p.click('[data-soc-confirm]'); await until('one click closes it', async () => p.locator('.kcol:nth-child(4) .kc:has-text("Errores repetidos")').count());
   await p.click('[data-sec=ia]'); await p.click('[data-install="1"] [data-ag=pause]'); await until('paused', async () => (await text('[data-install="1"]')).includes('en pausa')); await p.click('[data-install="1"] [data-ag=resume]'); await until('and at work again', async () => (await text('[data-install="1"]')).includes('trabajando'));
   await p.click('#agCatalog [data-ag=about]'); check('creator, version, permissions, review date and the honest sentence', /Creador[^]*Versión[^]*Revisado[^]*Qué puede ver[^]*no garantiza/.test(await text('#dlg'))); await p.locator('#dlg').screenshot({path: join(shots, 'agents-about.png')}); await p.click('[data-act=close]');
-  await p.click('[data-install="1"] [data-ag=remove]'); await p.click('[data-ag=removeYes]'); await until('removed', async () => await p.locator('[data-install]').count() === 1);
+  await p.click('[data-install="1"] [data-ag=remove]'); await p.click('[data-ag=removeYes]'); await until('removed', async () => await p.locator('[data-install]').count() === 3);
   await p.click('[data-sec=soc]'); check('the level is mine again', (await text('#soc tr[data-level=L1]')).includes('una persona')); await p.click('[data-sec=incidentes]'); await p.click('#content [data-case]:visible'); await p.click('#dora summary'); check('DORA: not legally checked, no deadline', /no revisado por un abogado/.test(await text('#dora')) && !(await p.locator('#dora [data-deadline]').count()));
   await p.fill('#d_cause', 'Una <b>clave</b>'); await p.click('#doraForm button'); await until('DORA notes are saved', async () => (await text('#toast')).includes('Guardado')); await p.locator('#dlg').screenshot({path: join(shots, 'agents-dora.png')}); await p.click('[data-act=close]');
   // an own agent for L3: the wish, what it cannot do, the text, and the trial
   await p.click('[data-sec=ia]'); await p.click('#agMaker [data-ag=build]'); await p.fill('#agTitle', 'Guardia <i>propia</i>'); await p.selectOption('#agPost', 'L3'); await p.fill('#agWish', 'Mira los casos graves y bloquea <b>al atacante</b>'); await p.locator('#dlg').screenshot({path: join(shots, 'agents-build.png')}); await p.click('#agBuild button');
   const over = () => p.waitForSelector('#agTrial[data-over] [data-ag=accept]', {timeout: 30000});
   await over(); const asked = await text('#dlg'); check('written and tested, then it says what it can and cannot do and asks', /Guardia <i>propia<\/i>[^]*Prueba pasada[^]*Qué puede hacer[^]*✓[^]*Qué no puede hacer en L3[^]*✗[^]*bloquear[^]*¿Lo aceptas para L3\?/.test(asked), asked.slice(0, 600)); await p.locator('#dlg').screenshot({path: join(shots, 'agents-written.png')});
-  check('nothing works before the yes', !(await text('[data-install="3"]')).includes('trabajando'));
+  check('nothing works before the yes', !(await text('[data-install="5"]')).includes('trabajando'));
   await p.click('#dlg summary:has-text("cambiar su texto")'); await p.fill('#agMyName', 'Guardia <i>dos</i>'); await p.click('#agMake button'); await until('the changed one is tested', async () => await p.isVisible('#agTrial[data-over] [data-ag=accept]') && (await text('#dlg')).includes('Guardia <i>dos</i>'), 30000);
-  check('a changed text is tested again, in the place of the first', await p.locator('[data-install="3"]').count() === 0 && /Guardia <i>dos<\/i>[^]*tu empresa/.test(await text('[data-install="4"]')));
-  await p.click('#dlg [data-ag=accept]'); await until('accepted: it has L3', async () => !(await p.isVisible('#dlg')) && (await text('[data-install="4"]')).includes('trabajando'));
-  check('nothing to report to Ontagio about an own agent', !(await p.locator('[data-install="4"] [data-ag=report]').count())); await pic('own');
+  check('a changed text is tested again, in the place of the first', await p.locator('[data-install="5"]').count() === 0 && /Guardia <i>dos<\/i>[^]*tu empresa/.test(await text('[data-install="6"]')));
+  await p.click('#dlg [data-ag=accept]'); await until('accepted: it has L3', async () => !(await p.isVisible('#dlg')) && (await text('[data-install="6"]')).includes('trabajando'));
+  check('nothing to report to Ontagio about an own agent', !(await p.locator('[data-install="6"] [data-ag=report]').count())); await pic('own');
   await p.click('[data-sec=soc]'); check('the level has it', (await text('#soc tr[data-level=L3]')).includes('Guardia <i>dos</i>')); await p.click('[data-sec=ia]');
   await p.click('#lang [data-l=en]'); await p.click('[data-sec=ia]'); check('the page in English', (await text()).includes('It cannot close, block, change or send anything')); await pic('en');
   await p.setViewportSize({width: 390, height: 800}); await p.waitForTimeout(100); check('agents: no sideways scroll on a phone', await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth)); await pic('phone'); await p.context().close();
@@ -434,8 +434,8 @@ async function widgetsCheck(p, pic, inicio) {
   await inicio(); await p.locator('#osres [data-wid=vpn]').scrollIntoViewIfNeeded(); const card = await boxOf(p, '#osres [data-wid=vpn]');
   await drag(p, [card.x + 40, card.y + 30], [1150, 300]); await p.waitForSelector(W('vpn')); c = await boxOf(p, W('vpn'));
   check('a widget dragged from Inicio lands under the mouse', c.x <= 1150 && c.x + c.width >= 1150 && c.y <= 320 && c.y + c.height >= 300 && !(await p.isVisible('#osq')), JSON.stringify(c));
-  for (const id of ['analytics', 'stats', 'threat', 'detect', 'aepd', 'queue', 'bulk', 'ai', 'tree', 'find', 'logs']) { await inicio(); await p.click(`#osres [data-wid=${id}]`); await p.keyboard.press('Escape'); await p.waitForSelector(W(id)); }
-  check('every widget can be put on the panel', await p.locator('#os .w').count() === 15 || await p.locator('#os .w').count() === 16, String(await p.locator('#os .w').count()));
+  for (const id of ['analytics', 'stats', 'threat', 'detect', 'aepd', 'queue', 'bulk', 'ai', 'tree', 'find', 'logs', 'badip', 'comply', 'lead']) { await inicio(); await p.click(`#osres [data-wid=${id}]`); await p.keyboard.press('Escape'); await p.waitForSelector(W(id)); }
+  check('every widget can be put on the panel', [18, 19].includes(await p.locator('#os .w').count()), String(await p.locator('#os .w').count()));
   await pic('all-widgets');
   await p.click('#osfindb'); await p.fill('#osq', 'plazo'); await p.click('#osres [data-os=wadd]'); check('the search finds widgets', await p.locator(W('aepd')).count() === 1);
   const search = async q => { await p.click('#osfindb'); await p.fill('#osq', q); };
@@ -473,7 +473,7 @@ async function widgetsCheck(p, pic, inicio) {
   const move = async (from, to) => { const x = await boxOf(p, from), y = await boxOf(p, to); await drag(p, [x.x + 20, x.y + 15], [y.x + y.width / 2, y.y + 20]); };
   await p.waitForSelector(`${win('team')} .avail [data-chip="a:${tried.id}"] .pill2`);
   await move(`${win('team')} .avail [data-chip="a:${tried.id}"]`, `${win('team')} [data-lvl=${other}]`);
-  await until('an agent of another level is refused, with the reason', async () => (await p.textContent('#toast')).includes('otro nivel') && await assigned(other) === 0);
+  await until('an agent of another level is refused, with the reason', async () => (await p.textContent('#toast')).includes('otro puesto') && await assigned(other) === 0);
   await move(`${win('team')} .avail [data-chip="a:${tried.id}"]`, `${win('team')} [data-lvl=${tried.level}]`);
   await until('dragged onto its level: it works there', async () => await assigned(tried.level) === tried.id);
   await p.waitForSelector(`${win('team')} [data-lvl=${tried.level}] .decides`); check('and a person still decides', true); await pic('team-agent');
@@ -735,8 +735,8 @@ async function team(browser) {
   // --- jobs, notes, limits, and the way back
   const p = await as(), pic = n => p.screenshot({path: join(shots, `team-${n}.png`)}), box = s => p.textContent(s);
   const app = async id => { if (!(await p.isVisible('#osq'))) await p.click('#ostart'); await p.click(`#osres .apg [data-v=${id}]`); await p.waitForSelector(`${win(id)} .bd>.sec`); };
-  await p.click('#ostart'); await p.waitForSelector('#osagents .item'); check('Inicio shows the agents', await p.locator('#osagents .item').count() === 2 && /Ontagio L1[^]*Clasificar/.test(await box('#osagents'))); await pic('inicio');
-  await p.fill('#osq', 'clasif'); await p.fill('#osq', 'agente'); await p.waitForSelector('#osres [data-os=agents]'); check('and the search finds them', await p.locator('#osres [data-os=agents]').count() === 2);
+  await p.click('#ostart'); await p.waitForSelector('#osagents .item'); check('Inicio shows the agents', await p.locator('#osagents .item').count() === 4 && /Ontagio L1[^]*Clasificar/.test(await box('#osagents'))); await pic('inicio');
+  await p.fill('#osq', 'clasif'); await p.fill('#osq', 'agente'); await p.waitForSelector('#osres [data-os=agents]'); check('and the search finds them', await p.locator('#osres [data-os=agents]').count() === 4);
   await p.click('#osres [data-os=agents]:has-text("Ontagio L2")'); await p.waitForSelector(`${win('team')} [data-install="2"]`); check('a click opens them in Equipo', true);
   await p.click('[data-install="2"] [data-ag=settings]'); await p.waitForSelector('#agSettings'); await p.check('[name=agWhere][value=some]'); await p.click('#agSettings button.btn');
   await until('no service is not a choice', async () => (await box('#toast')).includes('al menos un servicio'));
@@ -756,7 +756,27 @@ async function team(browser) {
   await ticket(up); await p.click('#socSteps summary'); check('who passed it up, with which model and why', /L2 → L3[^]*Ontagio L2 · inventado · #\d+: Respuesta inventada/.test(await box('#socSteps')));
   await p.click('#socBox details:has(#socPass) summary'); await p.selectOption('#socWho', 'back'); await p.locator('#dlg').screenshot({path: join(shots, 'team-back.png')}); await p.fill('#socWhy', 'Era una prueba mía'); await p.click('#socPass button.btn');
   await until('a person sends it back, and no agent takes it again', async () => p.evaluate(async n => { const s = await (await fetch('/api/state')).json(), t = s.tickets.find(t => t.number === n); return t.stage === 'L2' && s.soc.tickets[n].reason === 'Era una prueba mía' && !s.soc.tickets[n].back; }, up));
-  await app('mine'); await p.click('[data-os=minetab][data-v=agents]'); check('Mis cosas has the agents', await p.locator('#mineAgents [data-my-agent]').count() === 2 && /Investigar[^]*voz-demo/.test(await box('#mineAgents'))); await pic('mine');
+  // the two positions beside the levels: tried, given their place, asked on a button; the widgets show the facts and what was said
+  await p.click(`${win('team')} [data-os=apptab][data-v=ia]`);
+  for (const [n, l] of [[3, 'AEPD'], [4, 'LEAD']]) {
+    await p.click(`[data-install="${n}"] [data-ag=try]`); await until(`the agent for ${l} is tried`, () => p.locator(`[data-install="${n}"] [data-ag=assign]`).count(), 20000);
+    if (l === 'LEAD') { check('the trial shows the answers of a position, and leads to no real alert', /Vio lo importante/.test(await box('[data-install="4"] [data-tries]')) && await p.locator('[data-install="4"] [data-tries] [data-ticket]').count() === 0); await p.locator('[data-install="4"]').screenshot({path: join(shots, 'team-position-trial.png')});
+      await p.click('[data-install="4"] [data-ag=settings]'); await p.selectOption('#agRhythm', 'weekly'); check('it has no choice of services', await p.locator('[name=agWhere]').count() === 0); await p.locator('#dlg').screenshot({path: join(shots, 'team-rhythm.png')}); await p.click('#agSettings button.btn');
+      await until('how often it looks is saved', async () => /una vez a la semana/.test(await box('[data-install="4"] [data-jobs]'))); }
+    await p.click(`[data-install="${n}"] [data-ag=assign]`); await until(`it has the position ${l}`, async () => (await box(`[data-install="${n}"]`)).includes('trabajando'));
+  }
+  await p.click(`${win('team')} [data-os=apptab][data-v=soc]`); check('Equipo shows the two positions', /Cumplimiento \/ AEPD[^]*Ontagio AEPD[^]*Decide/.test(await box(`${win('team')} [data-lvl=AEPD]`)) && /Responsable del SOC[^]*Ontagio SOC manager/.test(await box(`${win('team')} [data-lvl=LEAD]`)));
+  await p.locator(`${win('team')} [data-lvl=LEAD]`).scrollIntoViewIfNeeded(); await pic('positions');
+  await until('both have looked by themselves', async () => p.evaluate(async () => { const s = await (await fetch('/api/state')).json(); return s.duties.positions.every(x => x.last[0]?.state === 'answered'); }), 45000);
+  await p.click(`${win('team')} [data-os=close]`); await p.waitForSelector(win('team'), {state: 'detached'});
+  for (const id of ['badip', 'comply', 'lead']) { await p.click('#ostart'); await p.click(`#osres [data-wid=${id}]`); await p.keyboard.press('Escape'); await p.waitForSelector(W(id)); await p.locator(W(id)).screenshot({path: join(shots, `team-w-${id}.png`)}); }
+  const inside = id => box(W(id));
+  await until('widget: the manager, with the facts and what the agent said', async () => /Responsable[^]*Últimos 7 días[^]*Ontagio SOC manager[^]*INVENTADO/.test(await inside('lead')));
+  check('widget: compliance, with the clock and what is missing', /Caso #1[^]*Faltan[^]*Ontagio AEPD[^]*INVENTADO/.test(await inside('comply'))); check('widget: listed addresses that came', /2 direcciones en la lista[^]*203\.0\.113\.45[^]*solo lo intentó/.test(await inside('badip')) && (await inside('badip')).includes('198.51.100.23'));
+  await pic('widgets');
+  await p.locator(`${W('lead')} [data-ag=duty]`).scrollIntoViewIfNeeded(); await p.click(`${W('lead')} [data-ag=duty]`); await until('asked again on the button, or told to wait', async () => /Preguntando|Espera un poco/.test(await box('#toast')));
+  await p.locator(`${W('badip')} [data-ticket]`).first().press('Enter'); check('an alert says that its address is listed', await p.locator('#dlg [data-known-bad]').count() === 1); await p.click('#dlg [data-act=close]');
+  await app('team'); await app('mine'); await p.click('[data-os=minetab][data-v=agents]'); check('Mis cosas has the agents', await p.locator('#mineAgents [data-my-agent]').count() === 4 && /Investigar[^]*voz-demo/.test(await box('#mineAgents'))); await pic('mine');
   for (const width of [1100, 760, 390]) {
     await p.setViewportSize({width, height: 800}); await p.waitForTimeout(150);
     const fits = () => p.evaluate(() => document.documentElement.scrollWidth <= innerWidth && [...document.querySelectorAll('#os .win:not([hidden]) .bd')].every(b => b.scrollWidth <= b.clientWidth + 1));

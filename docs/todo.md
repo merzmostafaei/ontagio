@@ -48,3 +48,5 @@ Most important first. "Untested" means: written, but never run in the real thing
 28. The e-mail alerts have their own language setting (Guide, alerts); a switch of the interface language does not change it.
 29. The list of `reason` words (37) was written by hand. Words that a real service uses may be missing; they show as `other` with a count on the page of the service.
 30. A few errors of the server that no page knows show their code after "It could not be done".
+31. **Not built: alerts about backups** of the services (a backup that failed or did not come). Ontagio's own backup tells the operator. Also not built: bad links (Ontagio collects no links) and vulnerabilities.
+32. **Untested: the agents for compliance and the SOC manager with a real model.** They ran only against a stand-in.

@@ -184,7 +184,7 @@ const fromLog = (list, word) => known(list, word) ? esc(L(...(WATCH[list][word].
 const UNVERIFIED = () => L('Texto entre « »: viene del registro y no está comprobado. Lo puede escribir quien ataca.', 'Text in « »: it comes from the log and is not verified. Whoever attacks can write it.');
 function findings(t) {
   return frow(L('Hallazgo', 'Finding'), `#${t.number} ${w(RULE, t.rule)}`) + frow(L('Servidor', 'Server'), esc(t.agent)) +
-    (t.data.src_ip ? frow(L('Dirección de origen', 'Source address'), `<span class="mono warn">${esc(t.data.src_ip)}</span>`) : '') +
+    (t.data.src_ip ? frow(L('Dirección de origen', 'Source address'), `<span class="mono warn">${esc(t.data.src_ip)}</span>`) : '') + (t.data.known_bad ? `<p class="cap warn" data-known-bad style="margin:6px 0">${L('Esta dirección está en una lista pública de direcciones usadas en ataques.', 'This address is on a public list of addresses used in attacks.')}</p>` : '') +
     (t.data.service ? frow(L('Servicio', 'Service'), esc(t.data.service)) : '') + (t.data.port ? frow(L('Puerto', 'Port'), `<span class="mono">${t.data.port}</span>`) : '') +
     (t.data.process ? frow(L('Proceso', 'Process'), `<span class="mono">${esc(t.data.process)}</span>`) : '') + (t.data.percent ? frow(L('Uso', 'Use'), t.data.percent + '%') : '') +
     (t.data.type ? frow(L('Tipo de aviso', 'Type of report'), fromLog('events', t.data.type)) : '') + (t.data.reason ? frow(L('Motivo', 'Reason'), fromLog('reasons', t.data.reason)) : '') +
@@ -365,7 +365,7 @@ function followLang() {
 // The new interface: Equipo and the contents of the widgets. The rows of the team replace the table of the SOC page there.
 const team = createTeam({L, esc, $, state, api, toast: m => toast(m), fail: e => fail(e), agents: kit.agents, socCards: () => kit.socCards(), refresh: () => refresh(true),
   undo: (m, f) => desk.undo(m, f), dragging: v => desk.hold(v)});
-const bodies = createBodies({L, esc, state, lang: () => lang, w, RULE, SEV, ago, clockEl, urgent, empty, frow, team, allowed, agents: {of: l => kit.agents.of(l)},
+const bodies = createBodies({L, esc, state, lang: () => lang, w, RULE, SEV, ago, clockEl, urgent, empty, frow, team, allowed, FACT: FIELD, agents: {of: l => kit.agents.of(l), place: l => kit.agents.place(l), position: (l, n) => kit.agents.position(l, n)},
   classic: k => WIDGETS[k === 'detect' ? 'ai' : k].html()});
 const deskPage = k => k === 'soc' ? `<section class="sec on">${PARTS.map(p => p.top?.(k) || '').join('')}${team.page()}</section>` : pageHtml(k);
 if (!classic) desk = createDesk({bodies, L, esc, $, $$, state, lang: () => lang, setLang, allowed, page: deskPage, opened, ticket: n => openTicket(n), breach: n => caseDialog(n), rule: r => Object.hasOwn(RULE, r) ? L(RULE[r][0], RULE[r][1]) : r,

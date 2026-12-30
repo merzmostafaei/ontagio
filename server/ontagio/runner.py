@@ -115,6 +115,8 @@ def question(content, given, language, most_events=None, note=""):
              "first_seen": start.strftime("%A %H:%M UTC"), "service": names.of("SERVICE", t["data"].get("service")), "from": names.of("ADDRESS", t["data"].get("src_ip"))}
     if r:
         about |= {"what_the_rule_sees": r["what"][1], "why_it_matters": r["why"][1]}
+    if t["data"].get("known_bad"):
+        about["address_is_on_a_public_list_of_bad_ones"] = True
     if t["data"].get("review"):
         about["note"] = "a person must check whether personal data got out"
     out, used = {"alert": {k: v for k, v in about.items() if v is not None}}, []
@@ -252,6 +254,7 @@ class Runner:
         task = asyncio.create_task(work)
         self.tasks[task] = org
         task.add_done_callback(lambda t: self.tasks.pop(t, None))
+        return task
 
     async def on_ticket(self, org):
         self.start(org)
@@ -468,8 +471,11 @@ class Runner:
         self._go(org, self._tried(org, install_id))
 
     async def _tried(self, org, install_id):
+        from . import duties                # here: it builds on this module
         try:
-            await self.try_it(org, install_id)
+            async with self.db.tenant(org) as con:
+                i = await one(con, "SELECT v.level FROM agent_installs i JOIN agent_versions v ON v.id=i.version_id WHERE i.org_id=%s AND i.id=%s", (org, install_id))
+            await (duties.try_it(self, org, install_id) if i and i["level"] in agents_format.POSITIONS else self.try_it(org, install_id))
         except Exception:
             log.exception("agents: a trial stopped")
 

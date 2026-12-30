@@ -33,7 +33,7 @@ async def test_from_a_wish_to_an_agent_at_work(w):          # noqa: F811
     status, r = await ask(w)
     assert status == 200
     q = w.api.questions()[-1]
-    assert q["messages"][0]["content"] == WISH and "level L3" in q["system"] and "block" in q["system"]
+    assert q["messages"][0]["content"] == WISH and "position L3" in q["system"] and "block" in q["system"]
     _, b = await look(w, r["id"])
     assert b["state"] == "answered" and b["answer"]["cannot"] and b["answer"]["tools"] == ["alert", "events", "service", "related", "draft"] and (await w.s())["builder"]["last"]["id"] == r["id"]
     assert (await w.s())["catalog"]["limits"]["money"] > 0 and (await w.s())["catalog"]["connections"][0]["money"] > 0

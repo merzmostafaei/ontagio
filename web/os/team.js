@@ -1,14 +1,15 @@
-// Who does L1, L2 and L3: the rows of the widget "Equipo de agentes" and of the Equipo app. One owner per level: a person, or one agent
+// Who does L1, L2 and L3, and the two positions beside them: the rows of the widget "Equipo de agentes" and of the Equipo app. One owner per level: a person, or one agent
 // while a person still decides. Every move is the same request as before; the server says what is allowed.
 import {icon, small, follow} from './base.js';
 
 export function createTeam(c) {
   const {L, esc, $, state, api, toast, agents} = c;
-  const LEVELS = {L1: ['Triaje: ¿es real o ruido?', 'Triage: real or noise?'], L2: ['Investigación: qué pasó', 'Investigation: what happened'], L3: ['Decisión final y respuesta', 'Final decision and response']};
-  const ERR = {wrong_level: ['Este agente es de otro nivel', 'This agent is for another level'], not_tried: ['Pruébalo antes', 'Try it first'], agent_stopped: ['El agente no está activo', 'The agent is not active'],
+  const LEVELS = {L1: ['Triaje: ¿es real o ruido?', 'Triage: real or noise?'], L2: ['Investigación: qué pasó', 'Investigation: what happened'], L3: ['Decisión final y respuesta', 'Final decision and response'],
+    AEPD: ['Casos de brecha, las 72 h y los textos', 'Breach cases, the 72 h and the texts'], LEAD: ['Mira todo el trabajo y decide qué va primero', 'Looks at all the work and decides what goes first']};
+  const ERR = {wrong_level: ['Este agente es de otro puesto', 'This agent is for another position'], not_tried: ['Pruébalo antes', 'Try it first'], agent_stopped: ['El agente no está activo', 'The agent is not active'],
     agent_disabled: ['Ontagio desactivó este agente', 'Ontagio disabled this agent'], not_a_worker: ['Esa persona no puede trabajar en alertas', 'That person cannot work on alerts'], no_connection_chosen: ['Elige antes un modelo', 'Choose a model first']};
   const soc = () => state().soc, cat = () => state().catalog, person = id => soc().people.find(p => p.id === id);
-  const may = () => soc().mine;
+  const may = () => soc().mine, posts = () => state().duties.positions, find = level => [...soc().levels, ...posts()].find(l => l.level === level);
   const install = id => cat().installs.find(i => i.id === id), agentName = i => cat().versions[i.version_id]?.name || '', agentLevel = i => cat().versions[i.version_id]?.level;
   const personName = p => p ? p.id === state().user.id ? L('Tú', 'You') : p.name : L('nadie', 'nobody');
 
@@ -19,10 +20,11 @@ export function createTeam(c) {
     const a = agents.of(l.level), p = person(l.person);
     if (!a.chosen) return personChip(p, l.level, L('Persona', 'Person'));
     const i = install(a.chosen);
-    return chip('a:' + i.id, l.level, robot(), agentName(i), a.state(i)) + (compact ? '' : `<span class="decides" data-jobs>${agents.jobs(i)} · ${agents.where(i)}</span>${may() ? `<button type="button" class="btn ghost sm" data-ag="settings" data-n="${i.id}">${L('Trabajo y nota', 'Job and note')}</button>` : ''}`) + `<span class="decides">${L('Decide', 'Decides')}: <b>${esc(personName(p))}</b></span>`;
+    return chip('a:' + i.id, l.level, robot(), agentName(i), a.state(i)) + (compact ? '' : `<span class="decides" data-jobs>${agents.jobs(i)} · ${agents.where(i)}</span>${may() ? `<button type="button" class="btn ghost sm" data-ag="settings" data-n="${i.id}">${L('Ajustes', 'Settings')}</button>` : ''}`) + `<span class="decides">${L('Decide', 'Decides')}: <b>${esc(personName(p))}</b></span>`;
   }
-  const rows = compact => soc().levels.map(l => `<div class="lvl" data-lvl="${l.level}"><div class="lvh"><span class="lid">${l.level}</span>${compact ? '' : `<span class="mut">${L(...LEVELS[l.level])}</span>`}<span class="mut n">${l.open} ${l.open === 1 ? L('abierta', 'open') : L('abiertas', 'open')}</span></div>
-      <div class="lvm">${owner(l, compact)}</div>${compact || !may() ? '' : `<button type="button" class="btn ghost sm" data-ag="build" data-n="${l.level}">✦ ${L('Crear agente', 'Make an agent')}</button><label class="lvs"><span class="mut">${L('Cambiar', 'Change')}</span><select data-team-level="${l.level}" aria-label="${L('Quién hace', 'Who does')} ${l.level}">${options(l)}</select></label>`}</div>`).join('');
+  const count = l => l.level === 'LEAD' ? `${l.open} ${l.open === 1 ? L('alerta espera demasiado', 'alert waits too long') : L('alertas esperan demasiado', 'alerts wait too long')}` : l.level === 'AEPD' ? `${l.open} ${l.open === 1 ? L('caso abierto', 'open case') : L('casos abiertos', 'open cases')}` : `${l.open} ${l.open === 1 ? L('abierta', 'open') : L('abiertas', 'open')}`;
+  const rows = (compact, list = soc().levels) => list.map(l => `<div class="lvl" data-lvl="${l.level}"><div class="lvh"><span class="lid">${agents.place(l.level)}</span>${compact ? '' : `<span class="mut">${L(...LEVELS[l.level])}</span>`}<span class="mut n">${count(l)}</span></div>
+      <div class="lvm">${owner(l, compact)}</div>${compact || !may() ? '' : `<button type="button" class="btn ghost sm" data-ag="build" data-n="${l.level}">✦ ${L('Crear agente', 'Make an agent')}</button><label class="lvs"><span class="mut">${L('Cambiar', 'Change')}</span><select data-team-level="${l.level}" aria-label="${L('Quién hace', 'Who does')} ${agents.place(l.level)}">${options(l)}</select></label>`}</div>`).join('');
   function options(l) {
     const a = agents.of(l.level);
     return soc().people.map(p => `<option value="p:${p.id}" ${!a.chosen && p.id === l.person ? 'selected' : ''}>${esc(p.name)} · ${esc(p.email)}</option>`).join('') +
@@ -32,22 +34,22 @@ export function createTeam(c) {
   function available() {
     const taken = new Set(Object.values(cat().assigned)), free = cat().installs.filter(i => !taken.has(i.id));
     return `<aside class="avail" data-pal>${may() ? `<button type="button" class="btn sm" data-ag="build" data-n="">✦ ${L('Crear mi agente', 'Make my agent')}</button>` : ''}<h3>${L('Disponibles', 'Available')}</h3>${soc().people.map(p => personChip(p, '', esc(p.email))).join('')}
-      ${free.map(i => `<div class="freeag">${chip('a:' + i.id, '', robot(), agentName(i), `${agentLevel(i)} · ${agents.of(agentLevel(i)).state(i)}`)}${may() && !i.tried_at && i.state === 'active' ? `<button type="button" class="btn sm" data-ag="try" data-n="${i.id}">${L('Probar', 'Try it')}</button>` : ''}</div>`).join('')}
+      ${free.map(i => `<div class="freeag">${chip('a:' + i.id, '', robot(), agentName(i), `${agents.place(agentLevel(i))} · ${agents.of(agentLevel(i)).state(i)}`)}${may() && !i.tried_at && i.state === 'active' ? `<button type="button" class="btn sm" data-ag="try" data-n="${i.id}">${L('Probar', 'Try it')}</button>` : ''}</div>`).join('')}
       ${may() ? `<p class="mut">${L('Arrastra una tarjeta a un nivel, o usa el menú del nivel. Un agente solo vale para su nivel, y después de probarlo.', 'Drag a card onto a level, or use the menu of the level. An agent fits only its own level, and only after its test.')}</p>` : ''}</aside>`;
   }
-  const page = () => `<div class="team"><div id="soc" class="levels">${rows(false)}</div>${available()}</div>${c.socCards()}`;
+  const page = () => `<div class="team"><div id="soc" class="levels">${rows(false)}<h3 style="margin:14px 0 2px">${L('Otros puestos', 'Other positions')}</h3>${rows(false, posts())}</div>${available()}</div>${c.socCards()}`;
 
   // --- moving, always with a way back
-  const now = level => { const a = agents.of(level); return a.chosen ? {agent: a.chosen} : {user: soc().levels.find(l => l.level === level).person}; };
+  const now = level => { const a = agents.of(level); return a.chosen ? {agent: a.chosen} : {user: find(level).person}; };
   const send = (level, who) => api('soc/levels/' + level, who).then(async () => { await c.refresh(); return true; }, e => { if (ERR[e.message]) toast(L(...ERR[e.message])); else c.fail(e); c.refresh().catch(() => {}); return false; });
   async function give(level, key) {
     const [kind, id] = key.split(':'), before = now(level), who = kind === 'a' ? {agent: +id} : {user: +id};
     if (JSON.stringify(before) === JSON.stringify(who)) return;
-    if (await send(level, who)) c.undo(L(`Cambiado el nivel ${level}`, `Level ${level} changed`), () => send(level, before));
+    if (await send(level, who)) c.undo(L(`Cambiado: ${agents.place(level)}`, `Changed: ${agents.place(level)}`), () => send(level, before));
   }
   // Dropped back to the available: the level goes to its person again.
   function release(from, key) {
-    if (key.startsWith('a:')) give(from, 'p:' + soc().levels.find(l => l.level === from).person);
+    if (key.startsWith('a:')) give(from, 'p:' + find(from).person);
     else toast(L('Cada nivel tiene siempre a alguien. Pon a otra persona en su lugar.', 'A level always has somebody. Put somebody else in that place.'));
   }
   document.addEventListener('change', e => { const level = e.target.dataset?.teamLevel; if (level) give(level, e.target.value); });

@@ -93,4 +93,5 @@ Also:
 ## Phase 3 (only noted, not built)
 
 - A Jobs tab for more roles, each done by a person or an agent: support, backup and restore, vulnerabilities and updates, alert rules, threat intelligence, compliance reports, SOC manager.
+  Built since, as positions in Equipo and without a tab: compliance and SOC manager; threat intelligence as a daily list of bad addresses.
 - Outside experts with checked identity, certificates, insurance and contracts, limited to one customer's cases.
