@@ -41,6 +41,7 @@ export default kit => {
     agent_disabled: ['Ontagio desactivó este agente', 'Ontagio disabled this agent'], agent_stopped: ['El agente no está activo', 'The agent is not active'], not_an_update: ['No es una versión más nueva', 'It is not a newer version'], wait_a_little: ['Ya se está probando. Espera un poco.', 'It is being tried already. Wait a little.'],
     wrong_level: ['Este agente es de otro puesto', 'This agent is for another position'], not_tried: ['Pruébalo antes', 'Try it first'], reason_needed: ['Explícalo con al menos 10 letras', 'Explain it with at least 10 letters'],
     services_needed: ['Marca al menos un servicio', 'Tick at least one service'], bad_note: ['Esa nota no vale: 500 letras como mucho, y sin marcas ocultas', 'That note is not valid: at most 500 characters, and no hidden marks'], bad_rhythm: ['Eso no vale para este puesto', 'That does not fit this position'], no_open_case: ['No hay ningún caso abierto', 'No case is open'], bad_limit: ['Ese límite no vale', 'That limit is not valid'],
+    asking_already: ['Ya hay una pregunta en marcha. Espera su respuesta.', 'A question is already running. Wait for its answer.'], bad_question: ['La pregunta admite 500 letras como mucho', 'The question can have at most 500 characters'], too_big: ['Son demasiados datos para una sola pregunta', 'That is too much data for one question'],
     pair_gone: ['Ese código ya no vale. Empieza otra vez en la terminal.', 'That code no longer works. Start again in the terminal.'],
     helper_off: ['Primero pon en marcha el ayudante de Claude Code', 'Start the helper of Claude Code first'],
     bad_link: ['Escribe el enlace así: https://github.com/persona/repositorio', 'Write the link like https://github.com/owner/repository'], repo_not_found: ['No existe, no es público, o le falta el archivo ontagio-agent.json', 'It does not exist, is not public, or has no file ontagio-agent.json'],
@@ -189,6 +190,35 @@ export default kit => {
   const openBuild = (n, go_on) => api('ai/builds/' + n).then(b => { written(b, go_on); if (b.state === 'asked') waitFor(b.id); }).catch(failed);
   const ask = body => { wished = body; return go(api('ai/builds', body)).then(r => r && openBuild(r.id, true)); };
 
+  // --- "Ask AI" on a widget: one press is one question about what it shows. The answer only explains and suggests.
+  let about_ = {id: '', name: ''}, asked;
+  const canAsk = id => s().mine && state().user.role === 'customer' && state().asks.widgets.includes(id);
+  const askedHtml = x => !x ? '' : `<div class="note" id="agAnswer" data-n="${x.id}" data-state="${x.state}" style="margin-top:14px"><small class="mut">✦ ${esc(x.model)} · ${date(x.finished_at || x.asked_at)}</small>${x.question ? `<p class="cap">«${esc(x.question)}»</p>` : ''}${said(x)}${x.text ? B('sentAsk', x.id, L('Ver qué se envió', 'See what was sent')) : ''}</div>`;
+  function askAbout(id, name) {
+    clearTimeout(asked); about_ = {id, name};
+    const l = s().connections, last = state().asks.last[id];
+    if (!l.length) return dialog(`✦ ${esc(name)}`, `<p>${L('Para preguntar hace falta un modelo de IA conectado.', 'To ask, an AI model must be connected.')}</p>${B('models', 0, L('Conectar un modelo', 'Connect a model'), '')}`);
+    dialog(`✦ ${esc(name)}`, `<form id="agAsk"><div class="field"><label for="agQuestion">${L('¿Qué quieres saber? (opcional)', 'What do you want to know? (optional)')}</label><textarea id="agQuestion" maxlength="500" rows="2" placeholder="${L('Vacío: explica qué se ve, qué es raro, por qué y qué hacer.', 'Empty: it explains what is shown, what is unusual, why, and what to do.')}"></textarea></div>
+      ${l.length > 1 ? `<div class="field"><label for="agAskConn">${L('Modelo', 'Model')}</label><select id="agAskConn">${l.map(c => `<option value="${c.id}">${esc(c.name)} · ${esc(c.model)}</option>`).join('')}</select></div>` : `<input type="hidden" id="agAskConn" value="${l[0].id}">`}
+      <button class="btn sm">✦ ${L('Preguntar', 'Ask')}</button><p class="cap">${L('Es una consulta a tu modelo y cuenta para tus límites. Los nombres y direcciones de tus datos van con sustitutos; tu pregunta va tal como la escribes.', 'This is one question to your model and counts towards your limits. Names and addresses in your data go as stand-ins; your question goes as you write it.')}</p></form>
+      <div id="agAsked" aria-live="polite">${askedHtml(last)}</div><p class="cap">${L('La IA puede equivocarse. Solo propone: no cambia nada.', 'AI can be wrong. It only suggests: it changes nothing.')}</p>`);
+    if (last?.state === 'asked') waitAsk(last.id);
+  }
+  function waitAsk(n) {
+    clearTimeout(asked);
+    asked = setTimeout(async () => {
+      const here = () => $(`#agAnswer[data-n="${n}"]`);
+      if (!here()) return;
+      let x; try { x = await api('ai/asks/' + n); } catch { return waitAsk(n); }
+      if (!here()) return;
+      if (x.state === 'asked') return waitAsk(n);
+      $('#agAsked').innerHTML = askedHtml(x); kit.refresh().catch(() => {});
+    }, 1500);
+  }
+  const askNow = () => { const id = about_.id; return go(api('ai/asks', {widget: id, connection: +$('#agAskConn').value, question: $('#agQuestion').value.trim()})).then(r => {
+    if (!r || about_.id !== id || !$('#agAsked')) return;
+    const x = state().asks.last[id]; $('#agAsked').innerHTML = askedHtml(x); if (x?.state === 'asked') waitAsk(x.id); }); };
+
   // --- its test, and then the question: accept it or not. Until somebody accepts, it has no level and sees no alert.
   let trial;
   const test = (name, instructions, instead) => go(api('ai/builds/' + built.id, {name, instructions, ...(instead ? {instead} : {})})).then(async r => {
@@ -323,13 +353,14 @@ export default kit => {
     model: n => dialog(L('Cambiar modelo', 'Change model'), s().connections.length ? `<form id="agModelForm" data-n="${n}"><div class="field"><label for="agConn">${L('Modelo', 'Model')}</label><select id="agConn">${s().connections.map(c => `<option value="${c.id}" ${c.id === inst(+n).connection_id ? 'selected' : ''}>${esc(c.name)} · ${esc(c.model)}</option>`).join('')}</select></div><p class="cap">${L('Con otro modelo hay que probarlo otra vez.', 'With another model it must be tried again.')}</p><button class="btn sm">${L('Guardar', 'Save')}</button></form>` : empty(L('Conecta un modelo primero.', 'Connect a model first.'))),
     report: n => dialog(L('Avisar de un problema', 'Report a problem'), `<form id="agReport" data-n="${n}"><p class="cap">${L('Lo lee el equipo de Ontagio. No escribas datos personales.', 'The staff of Ontagio reads it. Write no personal data.')}</p><div class="field"><label for="agWhat">${L('Qué pasa', 'What is wrong')}</label><textarea id="agWhat" maxlength="1000" required></textarea></div><button class="btn sm">${L('Enviar', 'Send')}</button></form>`),
     copy: async id => { const el = $('#' + id); try { await navigator.clipboard.writeText(el.textContent); toast(L('Copiado', 'Copied')); } catch { getSelection().selectAllChildren(el); toast(L('Pulsa Ctrl+C para copiar', 'Press Ctrl+C to copy')); } },
-    duty: (l, b) => go(api('ai/duties', {level: l, ...(b.dataset.case ? {case: +b.dataset.case} : {})}), L('Preguntando…', 'Asking…')).then(r => { if (r) lookAgain(l); }), sentDuty: n => sent(n, 0, 'duties'),
+    duty: (l, b) => go(api('ai/duties', {level: l, ...(b.dataset.case ? {case: +b.dataset.case} : {})}), L('Preguntando…', 'Asking…')).then(r => { if (r) lookAgain(l); }), sentDuty: n => sent(n, 0, 'duties'), sentAsk: n => sent(n, 0, 'asks'),
     connect, settings: n => settings(inst(+n)), limits: limitsDialog, limit: n => limitDialog(conn(+n)), sent, mcp: () => kit.go('guia'),
     unplug: n => dialog(L('Quitar modelo', 'Remove model'), `<p><b>${esc(conn(+n).name)}</b>: ${L('se borra su clave. Los agentes que lo usan se paran y sus alertas las tiene una persona. Borra también la clave en la página del proveedor si ya no la usas.', 'its key is deleted. Agents that use it stop, and a person has their alerts. Delete the key on the page of the provider too if you no longer use it.')}</p>${B('unplugYes', n, L('Quitar', 'Remove'), '')}`),
     unplugYes: n => go(api('ai/connections/' + n, {action: 'remove'}), L('Quitado', 'Removed')).then(closeDialog),
     use: (n, b) => { const p = state().incidents.find(c => c.number === +b.dataset.case).proposals[+n], f = $(`#f_${p.field}`) || $(`#d_${p.field}`); if (f.id[0] === 'd') $('#dora').open = true; f.value = [f.value.trim(), plain(p.text, p.names)].filter(Boolean).join('\n'); f.focus(); toast(L('Copiado al borrador. Revísalo y guarda.', 'Copied to the draft. Check it and save.')); },
   };
   const FORM = {
+    agAsk: () => askNow(),
     agBuild: () => ask({title: $('#agTitle').value, level: $('#agPost').value, wish: $('#agWish').value, connection: +$('#agConn').value}),
     agMake: () => test($('#agMyName').value, $('#agText').value, trial.n),
     agOfferForm: () => go(api('ai/catalog', {url: $('#agLink').value.trim()})).then(r => { if (r) toast(r.state === 'waiting' ? L('Enviado: espera la revisión', 'Sent: it waits for the review') : L('Las comprobaciones lo han rechazado: ', 'The checks rejected it: ') + r.note); }),
@@ -361,7 +392,7 @@ export default kit => {
     // For the SOC page.
     of: l => ({choices: s().installs.filter(i => v(i.version_id).level === l && i.tried_at && i.state === 'active' && stateOf(i) !== 'disabled'), chosen: s().assigned[l], name: i => esc(v(i.version_id).name), state: i => pill(STATE, stateOf(i)), install: inst,
       cost: s().cost[l] ? (s().cost[l].money ? usd(s().cost[l].money) : tokens(s().cost[l].tokens)) : '—'}),
-    warnings: () => warnings().length, jobs, where, tile: i => pill(STATE, stateOf(i)), all: () => s().installs, title: i => v(i.version_id).name, level: i => place(v(i.version_id).level), place, position, tryButtons,
+    warnings: () => warnings().length, jobs, where, tile: i => pill(STATE, stateOf(i)), all: () => s().installs, title: i => v(i.version_id).name, level: i => place(v(i.version_id).level), place, position, tryButtons, canAsk, askAbout,
     why: code => why(code), real: (text, n, id) => real(text, (s().runs[n] || []).find(r => r.id === id)?.names),
     onClick(e, q) { const b = q('[data-ag]'); if (!b) return false; b.disabled = true; Promise.resolve(ACT[b.dataset.ag](b.dataset.n, b)).finally(() => { b.disabled = false; }); return true; },
     onChange(el) { if (!el.closest?.('#agConnect')) return false; consent(); return true; },

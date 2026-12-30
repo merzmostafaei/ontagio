@@ -551,6 +551,7 @@ class Runner:
             await con.execute("DELETE FROM agent_texts x USING agent_runs r WHERE x.org_id=%s AND x.ts<%s AND r.org_id=x.org_id AND r.id=x.run_id "
                               "AND NOT EXISTS(SELECT 1 FROM incidents i WHERE i.org_id=r.org_id AND i.ticket_id=r.ticket_id)", (org, old))
             await con.execute("UPDATE agent_builds SET wish='',answer=NULL WHERE org_id=%s AND asked_at<%s AND wish<>''", (org, old))
+            await con.execute("UPDATE widget_asks SET question='',sent='',names='{}',answer=NULL WHERE org_id=%s AND asked_at<%s AND sent<>''", (org, old))
             await con.execute("DELETE FROM unknown_words WHERE org_id=%s AND day<%s", (org, old))
             await con.execute("UPDATE agent_texts SET sent='' WHERE org_id=%s AND ts<%s AND sent<>''", (org, old))
             await con.execute("UPDATE ai_calls SET sent=%s WHERE org_id=%s AND asked_at<%s AND sent<>%s", ((empty := '{"messages":[{"content":"{}"}]}'), org, old, empty))

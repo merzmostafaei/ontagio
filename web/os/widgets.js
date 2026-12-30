@@ -105,7 +105,7 @@ export function createWidgets(c) {
   function build(id) {
     const el = document.createElement('section');
     el.className = 'w'; el.dataset.w = id;
-    el.innerHTML = `<header tabindex="0" id="wh-${id}"><span class="grip" aria-hidden="true"></span><b></b><button type="button" data-os="wfull" data-v="${id}"></button><button type="button" data-os="wrm" data-v="${id}">${icon('x')}</button></header><div class="wb"></div>${RZ}`;
+    el.innerHTML = `<header tabindex="0" id="wh-${id}"><span class="grip" aria-hidden="true"></span><b></b>${c.canAsk(id) ? `<button type="button" data-os="wask" data-v="${id}">✦</button>` : ''}<button type="button" data-os="wfull" data-v="${id}"></button><button type="button" data-os="wrm" data-v="${id}">${icon('x')}</button></header><div class="wb"></div>${RZ}`;
     layer.append(el); els.set(id, el);
     return el;
   }
@@ -125,7 +125,8 @@ export function createWidgets(c) {
       const title = head.children[1];
       if (title.textContent !== name) title.textContent = name;
       if (b.app && c.canOpen(b.app)) { title.dataset.os = 'open'; title.dataset.v = b.app; title.title = L('Abrir', 'Open'); }
-      const [max, rm] = head.querySelectorAll('button');
+      const max = head.querySelector('[data-os=wfull]'), rm = head.querySelector('[data-os=wrm]'), ask = head.querySelector('[data-os=wask]');
+      if (ask) { ask.title = L('Preguntar a la IA', 'Ask AI'); ask.setAttribute('aria-label', `${ask.title}: ${name}`); }
       max.setAttribute('aria-label', `${big ? L('Reducir', 'Shrink') : L('Ampliar', 'Expand')} ${name}`); max.title = big ? L('Reducir', 'Shrink') : L('Ampliar', 'Expand');
       if (max.dataset.ic !== String(big)) { max.innerHTML = icon(big ? 'rest' : 'max'); max.dataset.ic = String(big); }
       rm.setAttribute('aria-label', `${L('Quitar', 'Remove')} ${name}`); rm.title = L('Quitar', 'Remove');

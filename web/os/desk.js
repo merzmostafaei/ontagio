@@ -27,7 +27,7 @@ export function createDesk(kit) {
   let swallow = false;
   const eat = () => { swallow = true; setTimeout(() => { swallow = false; }, 0); };          // the click that ends a drag
   const bodies = kit.bodies;
-  const widgets = createWidgets({L, esc, $, panels, bodies, lang: kit.lang, eat, undo: (m, f) => offerUndo(m, f), canOpen: id => shown(app(id))});
+  const widgets = createWidgets({L, esc, $, panels, bodies, lang: kit.lang, eat, undo: (m, f) => offerUndo(m, f), canOpen: id => shown(app(id)), canAsk: id => kit.agents.canAsk(id)});
   const mine = createMine({L, esc, panels, bodies, agents: kit.agents, allowed: kit.allowed});
   const exporter = createExport({L, api: kit.api, dialog: kit.dialog, dlg: kit.dlg, toast: kit.toast, fail: kit.fail, lang: kit.lang, kept: () => state().export.kept});
 
@@ -305,6 +305,7 @@ export function createDesk(kit) {
     netmode: v => { bodies.net.mode(v); widgets.draw(); },
     netzoom: v => bodies.net.zoom(v),
     wfull: v => widgets.toggleFull(v),
+    wask: v => kit.agents.askAbout(v, L(...bodies[v].name)),
     // Closing from a widget: a moment to take it back, then the same request as a click in Equipo. Serious ones are never offered.
     wclose: v => offerClose(+v),
     tabdup: v => { menu = null; panels.duplicate(+v); },

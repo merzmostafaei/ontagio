@@ -85,6 +85,15 @@ It has the same closed form and the same limits as every other agent: only the f
 Writing one counts towards the same limits (one Claude Code question of the day, or its cost), at most 10 an hour. The wish and the unused text are deleted after 30 days.
 Nobody at Ontagio reads such an agent, neither before nor after. To change its text, make a new one and remove the old one.
 
+## Ask AI, on a widget
+
+The **✦** in the title of a widget asks your model what this widget shows: what is unusual, the likely reason, and what to do. You can add a question in your own words (`server/ontagio/asks.py`).
+
+- It needs no agent and never runs by itself: one press is one question. It counts towards the same limits, at most 30 an hour and one at a time.
+- The model gets numbers that Ontagio counted for this widget, with stand-ins for servers, addresses, programs and disks, and no line of a log. "Ver qué se envió" shows it letter for letter. **Your own question goes as you write it**, so put no personal data in it.
+- It only explains. It can be wrong, and nothing changes because of it. Question, answer and what was sent are deleted after 30 days.
+- Only the person who manages the company (role customer) has the button. The widget "Nota" has none.
+
 ## What no agent can do
 
 Close, block, delete, change settings, send a report, decide that something is a breach, start the 72 hours, see another alert or another company.

@@ -31,6 +31,7 @@ CHANGES = {
     f"/api/incidents/{N}/dora": ("incidents/1/dora", {"fields": {"cause": "x"}}),
     f"/api/ai/connections/{N}": ("ai/connections/1", {"action": "limit", "limit": 500000}),
     "/api/ai/duties": ("ai/duties", {"level": "LEAD"}),
+    "/api/ai/asks": ("ai/asks", {"widget": "tk", "connection": 1}),
     "/api/ai/limits": ("ai/limits", {"passes_hour": 3}),
     "/api/ai/builds": ("ai/builds", {"level": "L1", "wish": "watch the night", "connection": 1}),
     f"/api/ai/builds/{N}": ("ai/builds/1", {"name": "Mine", "instructions": "x" * 50}),

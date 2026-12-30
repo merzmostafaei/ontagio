@@ -779,6 +779,11 @@ async function team(browser) {
   await pic('widgets');
   await p.locator(`${W('lead')} [data-ag=duty]`).scrollIntoViewIfNeeded(); await p.click(`${W('lead')} [data-ag=duty]`); await until('asked again on the button, or told to wait', async () => /Preguntando|Espera un poco/.test(await box('#toast')));
   await p.locator(`${W('badip')} [data-ticket]`).first().press('Enter'); check('an alert says that its address is listed', await p.locator('#dlg [data-known-bad]').count() === 1); await p.click('#dlg [data-act=close]');
+  check('the button Ask AI is on the widgets', await p.locator(`${W('badip')}>header [data-os=wask]`).count() === 1);
+  await p.locator(`${W('badip')}>header [data-os=wask]`).press('Enter'); await p.waitForSelector('#agAsk'); await p.fill('#agQuestion', '¿Es <b>peligroso</b>?'); await p.click('#agAsk button.btn');
+  await until('a widget is explained, with the question as text', async () => /«¿Es <b>peligroso<\/b>\?»[^]*INVENTADO/.test(await box('#agAnswer[data-state=answered]')), 20000); await p.locator('#dlg').screenshot({path: join(shots, 'team-ask.png')});
+  await p.click('#agAnswer [data-ag=sentAsk]'); await until('and what was sent can be read, without the real address', async () => { const t = await box('#dlg'); return /bad_addresses/.test(t) && t.includes('ADDRESS-1'); }); await p.click('#dlg [data-act=close]');
+  await p.locator(`${W('badip')}>header [data-os=wask]`).press('Enter'); check('the last answer is there again', /INVENTADO/.test(await box('#agAnswer'))); await p.click('#dlg [data-act=close]');
   await app('team'); await app('mine'); await p.click('[data-os=minetab][data-v=agents]'); check('Mis cosas has the agents', await p.locator('#mineAgents [data-my-agent]').count() === 4 && /Investigar[^]*voz-demo/.test(await box('#mineAgents'))); await pic('mine');
   for (const width of [1100, 760, 390]) {
     await p.setViewportSize({width, height: 800}); await p.waitForTimeout(150);
@@ -825,6 +830,7 @@ async function team(browser) {
   await d1.click('#svcDone [data-svc=new]'); await d1.click('[data-svc=otherWay]'); await d1.waitForSelector('#svcForm'); check('the way with a command is still there', true);
   await d1.context().close();
   const a = await as(s => { s.user.role = 'analyst'; s.catalog.limits.warn = {month: 100, day: 100}; });
+  check('an analyst has no button Ask AI', await a.locator('[data-os=wask]').count() === 0);
   await a.click('#ostart'); check('an analyst sees no agents, costs or warnings of them', await a.locator('#osagents, #osal .aidot').count() === 0); await a.context().close();
 }
 const guard = async f => { const b = await chrome(![cases, soc, agents, desktop, team].includes(f)); browsers.push(b); try { await f(b); } catch (e) { check(f.name, false, e.stack); } await b.close(); };
