@@ -85,6 +85,24 @@ It has the same closed form and the same limits as every other agent: only the f
 Writing one counts towards the same limits (one Claude Code question of the day, or its cost), at most 10 an hour. The wish and the unused text are deleted after 30 days.
 Nobody at Ontagio reads such an agent, neither before nor after. To change its text, make a new one and remove the old one.
 
+## Apps: what an agent may look up
+
+An agent has no internet. A person can give one of L1, L2 or L3 an **app**: on the Equipo page, drag it onto the agent, or press **+ App**. Without the app it cannot look anything up, whatever its text says. In its text or its note you say when ("if ADDRESS-1 got in, look it up in Shodan").
+
+| App | Asks | The model reads | Only you see |
+|---|---|---|---|
+| Shodan | Shodan's InternetDB, no account | open ports, known weaknesses (CVE numbers), kind of machine | names of the machine |
+| Address owner | the official registry (RDAP: RIPE, ARIN, APNIC, LACNIC, AFRINIC), no account | country, large hosting company or not, since when | names of the owner |
+
+- The agent names an app and `ADDRESS-1`; Ontagio does the look-up (`server/ontagio/lookups.py`) and asks the agent a second time. So one alert can cost two questions, and both count towards the limits.
+- Only a public address of that alert leaves, never one of your own network, and no name of a service or person. The site also sees the internet address of your Ontagio, as with any visit.
+- Names that come from outside never reach the model: whoever owns an address can write orders into them.
+- At most 4 look-ups for one alert and 200 a day; an answer is used again for 24 hours and deleted after 30 days.
+- If nothing answers or a limit is reached, the agent's first answer counts. The alert always stays with you.
+- "Try it" and the demo send nothing; there the look-ups are invented and find nothing.
+
+**InternetDB is free for non-commercial use only.** Whoever sells Ontagio needs a paid plan of Shodan or must take this app out.
+
 ## Ask AI, on a widget
 
 The **✦** in the title of a widget asks your model what this widget shows: what is unusual, the likely reason, and what to do. You can add a question in your own words (`server/ontagio/asks.py`).

@@ -9,10 +9,10 @@ A module may define:
 """
 import logging
 
-from . import alerts, asks, badlist, billing, builder, catalog, claude_code, desk, duties, export, mcp, people, response, runner, search, services, soc, triage, wazuh
+from . import alerts, asks, badlist, billing, builder, catalog, claude_code, desk, duties, export, lookups, mcp, people, response, runner, search, services, soc, triage, wazuh
 
 log = logging.getLogger("ontagio")
-ALL = {"services": services, "wazuh": wazuh, "alerts": alerts, "soc": soc, "runner": runner, "claude_code": claude_code, "catalog": catalog, "builder": builder, "duties": duties, "asks": asks, "badlist": badlist, "triage": triage, "mcp": mcp, "response": response, "billing": billing, "people": people, "desk": desk, "search": search, "export": export}
+ALL = {"services": services, "wazuh": wazuh, "alerts": alerts, "soc": soc, "lookups": lookups, "runner": runner, "claude_code": claude_code, "catalog": catalog, "builder": builder, "duties": duties, "asks": asks, "badlist": badlist, "triage": triage, "mcp": mcp, "response": response, "billing": billing, "people": people, "desk": desk, "search": search, "export": export}
 
 
 def defaults():

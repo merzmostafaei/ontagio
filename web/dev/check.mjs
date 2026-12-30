@@ -481,6 +481,19 @@ async function widgetsCheck(p, pic, inicio) {
   await p.waitForSelector(`${win('team')} [data-lvl=${tried.level}] [data-chip^="p:"]`);
   await p.selectOption(`${win('team')} [data-team-level=${tried.level}]`, `a:${tried.id}`); await until('the menu does the same without dragging', async () => await assigned(tried.level) === tried.id);
   await p.waitForSelector(`${win('team')} [data-lvl=${tried.level}] [data-chip="a:${tried.id}"]`);
+  const lowCard = async sel => (await boxOf(p, sel)).height < 90;
+  // its apps: dragged onto the level, given only with a yes, and taken away again
+  const lvl = `${win('team')} [data-lvl=${tried.level}]`, appsNow = async () => (await p.evaluate(async n => (await (await fetch('/api/state')).json()).catalog.installs.find(i => i.id === n).apps, tried.id)).join();
+  await move(`${win('team')} .avail [data-chip="app:shodan"]`, `${win('team')} [data-lvl=${other}]`); await until('an app does not go to a person', async () => (await p.textContent('#toast')).includes('trabaja una persona'));
+  await move(`${win('team')} .avail [data-chip="app:shodan"]`, lvl); await p.waitForSelector('#agAppForm');
+  await p.click('#agAppForm button.btn'); await until('an app needs a yes', async () => (await p.textContent('#toast')).includes('de acuerdo') && await appsNow() === '');
+  await p.locator('#dlg').screenshot({path: join(shots, 'os-app-yes.png')}); await p.check('#agAppYes'); await p.click('#agAppForm button.btn'); await until('dragged onto the agent: it has the app', async () => await appsNow() === 'shodan');
+  await p.waitForSelector(`${lvl} [data-chip="app:shodan"]`); check('the card of an app is as low as the others', await lowCard(`${lvl} [data-chip="app:shodan"]`) && await lowCard(`${win('team')} .avail [data-chip="app:owner"]`)); await pic('team-apps');
+  await p.click(`${lvl} [data-ag=apps]`); await p.click('#dlg [data-ag=appOn][data-app=owner]'); await p.check('#agAppYes'); await p.click('#agAppForm button.btn'); await until('a button does the same', async () => await appsNow() === 'shodan,owner');
+  await p.waitForSelector(`${lvl} [data-chip="app:owner"]`); await p.click(`${lvl} [data-ag=appOff][data-app=owner]`); await until('✕ takes it away', async () => await appsNow() === 'shodan');
+  await until('the page shows it', async () => await p.locator(`${lvl} [data-chip="app:owner"]`).count() === 0);
+  await move(`${lvl} [data-chip="app:shodan"]`, `${win('team')} .avail`); await until('and dragging it back too', async () => await appsNow() === '');
+  await p.waitForSelector(`${lvl} [data-chip="a:${tried.id}"]`);
   await move(`${win('team')} [data-lvl=${tried.level}] [data-chip="a:${tried.id}"]`, `${win('team')} .avail`); await until('dragged back to the available', async () => await assigned(tried.level) === 0);
   await p.click(`${win('team')} [data-os=close]`);
   // Mis cosas
@@ -745,6 +758,7 @@ async function team(browser) {
   await p.check('#agSettings label:has-text("voz-demo") input'); await p.uncheck('#agDraft'); await p.fill('#agNote', 'Sé <b>breve</b>.'); await p.locator('#dlg').screenshot({path: join(shots, 'team-settings.png')}); await p.click('#agSettings button.btn');
   await until('job, services and note are saved', async () => /Investigar[^]*voz-demo[^]*con nota/.test(await box('[data-install="2"] [data-jobs]')) && !(await box('[data-install="2"] [data-jobs]')).includes('Borrador'));
   await p.click('[data-install="2"] [data-ag=settings]'); check('the note comes back as text', await p.inputValue('#agNote') === 'Sé <b>breve</b>.' && await p.isChecked('#agSettings label:has-text("voz-demo") input')); await p.click('#dlg [data-act=close]');
+  await p.click('[data-install="2"] [data-ag=apps]'); await p.click('#dlg [data-ag=appOn][data-app=shodan]'); await p.check('#agAppYes'); await p.click('#agAppForm button.btn'); await until('its card names its apps', async () => /Apps: Shodan/.test(await box('[data-install="2"] [data-jobs]')));
   await p.click('[data-install="2"] [data-ag=try]'); await until('tried with its note', () => p.locator('[data-install="2"] [data-ag=assign]').count(), 20000);
   await p.click('#agLimits [data-ag=limits]'); await p.fill('#liMoney', '7.5'); await p.fill('#liHour', '1'); await p.locator('#dlg').screenshot({path: join(shots, 'team-limits.png')}); await p.click('#agLimitsForm button.btn');
   await until('the limits are saved', async () => /7,50 USD[^]*0 \/ 50[^]*0 \/ 1[^]*0 \/ 30/.test(await box('#agLimits'))); await p.evaluate(() => document.querySelector('#agLimits').scrollIntoView({block: 'center'})); await pic('cost');
@@ -755,6 +769,15 @@ async function team(browser) {
   await p.reload(); await p.waitForSelector(`${win('team')} [data-lvl=L2]`);
   const ticket = async n => { await p.keyboard.press('Control+k'); await p.fill('#osq', '#' + n); await p.waitForSelector(`#osres [data-os=ticket][data-v="${n}"]`); await p.click(`#osres [data-os=ticket][data-v="${n}"]`); await p.waitForSelector('#socBox'); };
   await ticket(kept); check('the other one says why it stayed', (await box('#socBox')).includes('quería pasarla de nivel') && (await box('#dlg')).includes('L2')); await p.click('#dlg [data-act=close]');
+  // what an agent looked up, with an answer as a real site gives it: the names from outside stay text
+  const looked = [{app: 'shodan', address: '8.8.8.8', state: 'found', invented: false, again: false, known: {open_ports: [22, 443], known_weaknesses: 2, newest_weaknesses: ['CVE-2024-6387'], kind_of_machine: ['tor']}, shown: {names: ['<img src=x onerror=boom>']}},
+    {app: 'owner', address: '8.8.8.8', state: 'found', invented: false, again: false, known: {country: 'NL', large_hosting_or_cloud_company: true, registered_since: 2015}, shown: {names: ['Hetzner']}}, {app: 'owner', address: '8.8.4.4', state: 'failed', invented: false, again: false, known: {}, shown: {}}];
+  const withLook = await p.evaluate(async () => +(Object.entries((await (await fetch('/api/state')).json()).catalog.runs).find(([, l]) => l.some(r => r.looked_up.length)) || [0])[0]);
+  await ticket(withLook); check('the demo says that a look-up is invented', /Shodan[^]*INVENTADO/.test(await box('#agentBox [data-looked]'))); await p.click('#dlg [data-act=close]');
+  await p.route('**/api/state', async r => { const a = await r.fetch(), s = await a.json(); for (const x of s.catalog?.runs?.[up] || []) x.looked_up = looked; await r.fulfill({response: a, json: s}); });
+  await p.reload(); await p.waitForSelector(`${win('team')} [data-lvl=L2]`); await ticket(up);
+  check('what it looked up, each app by itself', /Shodan[^]*22, 443[^]*CVE-2024-6387[^]*<img[^]*NL[^]*2015[^]*Hetzner[^]*no respondió/.test(await box('#agentBox [data-looked]')) && await p.locator('#agentBox img').count() === 0); await p.locator('#dlg').screenshot({path: join(shots, 'team-looked.png')});
+  await p.unroute('**/api/state'); await p.reload(); await p.waitForSelector(`${win('team')} [data-lvl=L2]`);
   await ticket(up); await p.click('#socSteps summary'); check('who passed it up, with which model and why', /L2 → L3[^]*Ontagio L2 · inventado · #\d+: Respuesta inventada/.test(await box('#socSteps')));
   await p.click('#socBox details:has(#socPass) summary'); await p.selectOption('#socWho', 'back'); await p.locator('#dlg').screenshot({path: join(shots, 'team-back.png')}); await p.fill('#socWhy', 'Era una prueba mía'); await p.click('#socPass button.btn');
   await until('a person sends it back, and no agent takes it again', async () => p.evaluate(async n => { const s = await (await fetch('/api/state')).json(), t = s.tickets.find(t => t.number === n); return t.stage === 'L2' && s.soc.tickets[n].reason === 'Era una prueba mía' && !s.soc.tickets[n].back; }, up));

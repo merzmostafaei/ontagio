@@ -49,7 +49,9 @@ What it can be given (tools), by position:
 - case (AEPD): the hours left, the names of the missing fields, and the alert behind the case. Not what a person wrote in the report.
 - desk (LEAD): the open alerts with rule, severity, level and age, how many alerts each rule opened and how many were false alarms in 30 days, and the hours left of open breach cases.
 
-What no agent can do, whatever the wish says: block, close, delete or change anything; run commands or programs; send e-mails or messages; send a report to the AEPD; call anybody; open the internet, websites or threat databases; see lines of logs, files, passwords, real addresses or names (it sees stand-ins such as ADDRESS-1); see other companies or the work of other positions than described here; remember what it saw before; start at a certain hour; decide that something is a personal data breach or start its deadline.
+Apps, only for L1, L2 and L3: after the agent is made, the person can drag an app onto it on the Team page. With it the agent may ask Ontagio to look up a public address of its alert: "Shodan" (open ports, known weaknesses, kind of machine) and "Address owner" (country, large hosting company or not, since when). If the wish needs this, write in the instructions when to look up and what to make of the result, always "if you have the app"; and say in "cannot" that it works only once the person has given it that app. Other sites, such as VirusTotal or Google, are not possible yet.
+
+What no agent can do, whatever the wish says: block, close, delete or change anything; run commands or programs; send e-mails or messages; send a report to the AEPD; call anybody; open websites or search the internet; see lines of logs, files, passwords, real addresses or names (it sees stand-ins such as ADDRESS-1); see other companies or the work of other positions than described here; remember what it saw before; start at a certain hour; decide that something is a personal data breach or start its deadline.
 
 How you answer:
 - fits: yes (the agent can do all of the wish), partly (some of it), no (nothing of it is work for one of the positions).

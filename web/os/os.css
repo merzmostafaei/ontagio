@@ -167,6 +167,8 @@ body:has(#os:not([hidden])) #toast{bottom:90px}body:has(#osundo.on) #toast{botto
 #os .chip[tabindex]{cursor:grab}#os .chip>span:last-child,#oschip>span:last-child{min-width:0}#os .chip b,#oschip b{display:block;font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}#os .chip small,#oschip small{display:block;color:var(--mut);font-size:11.5px}
 #os .face,#oschip .face{width:30px;height:30px;border-radius:9px;background:#c09bff;color:#14062a;display:grid;place-items:center;flex:none;font-weight:700}#os .face .i{width:19px;height:19px}#os .face.hu,#oschip .face.hu{border-radius:50%;background:#e9f1f4;color:#0b1218}
 #oschip{position:fixed;z-index:95;pointer-events:none}#oschip .i{width:19px;height:19px;fill:none;stroke:currentColor;stroke-width:1.7}#oschip .pill2{font-size:11px}
+#os .face.apface,#oschip .face.apface{background:#7fd0ff;color:#04202f}#os .apps{display:flex;flex-wrap:wrap;align-items:center;gap:8px;flex-basis:100%;font-size:12.5px}#os .appx{display:flex;align-items:center;gap:4px;min-width:0}
+#os .avail .chip.apchip small{white-space:normal}
 #os .dok{border-color:var(--teal);background:#0f2523}
 #os .team{display:grid;grid-template-columns:minmax(0,1fr) 250px;gap:14px;align-items:start;margin-bottom:14px}
 #os .avail{border:1px solid var(--line);border-radius:12px;padding:12px;display:flex;flex-direction:column;gap:8px}#os .avail h3{margin:0;font-size:13px}#os .avail p{font-size:12px;margin:0}

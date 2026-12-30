@@ -50,4 +50,4 @@ Most important first. "Untested" means: written, but never run in the real thing
 30. A few errors of the server that no page knows show their code after "It could not be done".
 31. **Not built: alerts about backups** of the services (a backup that failed or did not come). Ontagio's own backup tells the operator. Also not built: bad links (Ontagio collects no links) and vulnerabilities.
 32. **Untested: the agents for compliance and the SOC manager with a real model.** They ran only against a stand-in.
-33. **Not built: asking VirusTotal, Shodan, AbuseIPDB or similar about an address.** It would send the address to another company, so it needs a key and a yes for each.
+33. **Look-ups: only Shodan InternetDB and the address registry are built** (docs/agents.md, Apps), never tried with a real model. InternetDB is free for non-commercial use only: before Ontagio is sold, get a paid plan or remove it. Not built: VirusTotal and AbuseIPDB (each needs a key), a page that a person adds, web search.

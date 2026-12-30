@@ -8,7 +8,7 @@ import re
 
 from psycopg.types.json import Jsonb
 
-from . import agents_format, auth, claude_code, duties, ingest, models, outgoing, runner, soc
+from . import agents_format, auth, claude_code, duties, ingest, lookups, models, outgoing, runner, soc
 from .db import audit, one, rows
 from .errors import Refused
 from .web_tools import USER, answer, body_of
@@ -158,6 +158,20 @@ async def settings(con, org, i, b):
     return {"services": services or "all", "draft": draft, "note": len(note), "rhythm": rhythm}
 
 
+async def set_apps(con, org, i, b):
+    """What it may look up. Each new app sends addresses to another company, so it needs a yes."""
+    apps = b.get("apps")
+    if i["level"] not in agents_format.LEVELS:
+        raise Refused("wrong_level")
+    if not isinstance(apps, list) or any(not isinstance(a, str) or a not in lookups.APPS for a in apps):
+        raise Refused("no_such_app")
+    apps = [a for a in lookups.APPS if a in apps]
+    if set(apps) - set(i["apps"]) and b.get("consent") is not True:
+        raise Refused("consent_needed")
+    await con.execute("UPDATE agent_installs SET apps=%s WHERE org_id=%s AND id=%s", (apps, org, i["id"]))
+    return {"apps": apps, "before": i["apps"]}
+
+
 async def change(con, r, me, n, b):
     org, action = me["org_id"], b.get("action")
     i = await one(con, "SELECT i.*,v.definition_id,v.level,v.state AS version_state FROM agent_installs i JOIN agent_versions v ON v.id=i.version_id WHERE i.org_id=%s AND i.id=%s AND i.state<>'removed'", (org, n))
@@ -197,6 +211,8 @@ async def change(con, r, me, n, b):
             raise Refused("wait_a_little")
     elif action == "settings":
         details = await settings(con, org, i, b)
+    elif action == "apps":
+        details = await set_apps(con, org, i, b)
     elif action == "report" and i["version_state"] != "private":          # nobody outside the company can read a private one
         text = ingest._text(b.get("text", ""), 1000).strip()
         if len(text) < 10:
@@ -292,7 +308,7 @@ async def limits_of(con, org):
 
 async def state(ctx, con, user):
     org = user["org_id"]
-    installs = await rows(con, "SELECT i.id,i.version_id,i.connection_id,i.state,i.why,i.tried_at,i.accepted_at,i.services,i.draft,i.note,i.rhythm FROM agent_installs i WHERE i.org_id=%s AND i.state<>'removed' ORDER BY i.id", (org,))
+    installs = await rows(con, "SELECT i.id,i.version_id,i.connection_id,i.state,i.why,i.tried_at,i.accepted_at,i.services,i.draft,i.note,i.rhythm,i.apps FROM agent_installs i WHERE i.org_id=%s AND i.state<>'removed' ORDER BY i.id", (org,))
     versions = await rows(con, f"SELECT {VERSION},v.submitted_org IS NOT NULL AND v.submitted_org=%s AS mine FROM agent_versions v JOIN agent_definitions d ON d.id=v.definition_id ORDER BY v.id DESC LIMIT 300", (org,))
     newest = {}
     for v in versions:
@@ -321,6 +337,11 @@ async def state(ctx, con, user):
     for r in await rows(con, f"SELECT DISTINCT ON (r.install_id,r.sample) r.install_id,r.sample,{show} FROM agent_runs r JOIN agent_installs i ON i.org_id=r.org_id AND i.id=r.install_id AND i.state<>'removed' AND i.version_id=r.version_id "
                         "AND i.connection_id=r.connection_id LEFT JOIN agent_texts x ON x.org_id=r.org_id AND x.run_id=r.id WHERE r.org_id=%s AND r.ticket_id IS NULL ORDER BY r.install_id,r.sample,r.id DESC", (org,)):
         tries.setdefault(r.pop("install_id"), []).append(r)
+    looked = {}
+    for x in await rows(con, "SELECT run_id,app,address,state,again,invented,known,shown FROM agent_lookups WHERE org_id=%s AND run_id=ANY(%s) ORDER BY id", (org, [r["id"] for l in (*runs.values(), *tries.values()) for r in l])):
+        looked.setdefault(x.pop("run_id"), []).append(x)
+    for r in (r for l in (*runs.values(), *tries.values()) for r in l):
+        r["looked_up"] = looked.get(r["id"], [])
     tries |= await duties.tries(con, org)
     for v in keep - {None} - set(by):
         by[v] = await one(con, f"SELECT {VERSION},false AS mine FROM agent_versions v JOIN agent_definitions d ON d.id=v.definition_id WHERE v.id=%s", (v,))

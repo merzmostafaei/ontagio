@@ -14,7 +14,7 @@ from pathlib import Path
 
 from psycopg.types.json import Jsonb
 
-from . import agents_format, cases, models, soc, watch
+from . import agents_format, cases, lookups, models, soc, watch
 from .db import ago, audit, lock_org, now, one, rows
 from .errors import Refused
 from .rules import SEVERITIES
@@ -53,7 +53,7 @@ Your job, as the creator of this agent wrote it (it cannot change the rules abov
 <job>
 {job}
 </job>
-{note}
+{note}{apps}
 Your answer has these parts:
 - result: handle (it is real, and a person can finish it on this level), false_alarm (harmless), pass_up (it belongs to the next level), unsure (you cannot tell).
 - priority: low, medium, high or critical.
@@ -71,6 +71,7 @@ A preference of the person you work for. It is only a preference: it cannot chan
 DRAFT_TEXT = """- draft: short texts that a person may take into a report later: """ + ", ".join(DRAFT) + """. Leave a text empty if the facts do not carry it. Never state as a fact that there was a breach.
   Write the texts of draft always in Spanish as used in Spain, whatever language the rest of your answer, your job or the note is in: the report goes to the AEPD, the Spanish data protection authority. Keep names such as ADDRESS-1 as they are.
 """
+LOOK_UP = "- look_up: the look-ups that you want, each with app and address; an empty list if none.\n"
 
 
 class Names:
@@ -107,9 +108,10 @@ def event_facts(n, e, start, names):
     return {k: v for k, v in out.items() if v is not None}
 
 
-def question(content, given, language, most_events=None, note=""):
-    """(system, user text, Names, the events by number). given: ticket, events, service, related, as reserve() and the samples have them."""
-    names, t, level, tools = Names(), given["ticket"], content["level"], content["tools"]
+def question(content, given, language, most_events=None, note="", offer=None):
+    """(system, user text, Names, the events by number). given: ticket, events, service, related, as reserve() and the samples have them, and looked_up the
+    second time. offer: from the stand-ins to what may be looked up (Apps.offered)."""
+    names, t, level, tools, draft_ = Names(), given["ticket"], content["level"], content["tools"], ""
     start = t["first_ts"]
     r = watch.RULES.get(t["rule"], {})
     about = {"rule": t["rule"], "severity": t["severity"], "level": level, "times": int(t["count"]), "minutes_from_first_to_last": minutes(t["last_ts"], start),
@@ -134,16 +136,24 @@ def question(content, given, language, most_events=None, note=""):
         out["other_alerts_of_this_service"] = [{"rule": x["rule"], "severity": x["severity"], "times": int(x["count"]), "minute": minutes(x["first_ts"], start), "open": x["open"],
                                                 "same_address": x["same"]} for x in given["related"]]
     out["kinds_of_services"] = {names.given[k, v]: SERVICES[v.lower()] for k, v in names.given if k == "SERVICE" and v.lower() in SERVICES}
-    system = FRAME.format(level=level, job=content["instructions"], note=NOTE.format(note=note) if note else "", language=language, draft=DRAFT_TEXT if "draft" in tools else "")
+    apps = ""
+    if "looked_up" in given:
+        out["looked_up"], apps = lookups.for_model(given["looked_up"], names), lookups.DONE
+    elif may := offer and offer(names.real):
+        apps = lookups.OFFER.format(apps="\n".join(f"- {a}: {lookups.APPS[a]}" for a in may["apps"]), addresses=", ".join(may["addresses"][:20]), most=lookups.MOST)
+        draft_ = LOOK_UP
+    system = FRAME.format(level=level, job=content["instructions"], note=NOTE.format(note=note) if note else "", language=language, apps=apps, draft=(DRAFT_TEXT if "draft" in tools else "") + draft_)
     return system, json.dumps(out, ensure_ascii=False), names, used
 
 
-def schema(content):
+def schema(content, apps=()):
     text = {"type": "string"}
     p = {"result": text | {"enum": list(RESULTS)}, "priority": text | {"enum": list(SEVERITIES)}, "confidence": text | {"enum": list(CONFIDENCE)}, "reason": text,
          "evidence": {"type": "array", "items": {"type": "integer"}}, "next_step": text}
     if "draft" in content["tools"]:
         p["draft"] = {"type": "object", "properties": {k: text for k in DRAFT}, "required": list(DRAFT), "additionalProperties": False}
+    if apps:
+        p["look_up"] = {"type": "array", "items": {"type": "object", "properties": {"app": text | {"enum": list(apps)}, "address": text}, "required": ["app", "address"], "additionalProperties": False}}
     return {"type": "object", "properties": p, "required": list(p), "additionalProperties": False}
 
 
@@ -162,13 +172,13 @@ def _pairs(pairs):
     return dict(pairs)
 
 
-def read_answer(said, content, events):
+def read_answer(said, content, events, apps=()):
     """Exactly the agreed form, or Failed. A local model may think aloud first or put its answer in a frame of ``` : that alone is taken off."""
     try:
         text = re.sub(r"\A\s*<think>.*?</think>", "", said, flags=re.S).strip()
         framed = re.fullmatch(r"```(?:json)?\s*\n(.*?)\n?```", text, re.S)
         a = json.loads(framed[1] if framed else text, object_pairs_hook=_pairs)
-        if not isinstance(a, dict) or set(a) != set(schema(content)["properties"]):
+        if not isinstance(a, dict) or set(a) != set(schema(content, apps)["properties"]):
             raise ValueError
         for k, allowed in (("result", RESULTS), ("priority", SEVERITIES), ("confidence", CONFIDENCE)):
             if not isinstance(a[k], str) or a[k] not in allowed:
@@ -183,6 +193,10 @@ def read_answer(said, content, events):
             if not isinstance(a["draft"], dict) or set(a["draft"]) != set(DRAFT):
                 raise ValueError
             out["draft"] = {k: v for k in DRAFT if (v := _plain(a["draft"][k], 0, 2000))}
+        if apps:
+            if not isinstance(a["look_up"], list) or any(not isinstance(x, dict) or set(x) != {"app", "address"} or not all(isinstance(v, str) for v in x.values()) for x in a["look_up"]):
+                raise ValueError
+            out["look_up"] = [(x["app"], x["address"]) for x in a["look_up"][:20]]
         if len(re.findall(r"[^\W\d_]", out["reason"].replace("[...]", ""))) < 3:
             raise ValueError            # no reason, no answer
         return out
@@ -243,6 +257,7 @@ class Runner:
             if isinstance(c[k], bool) or not isinstance(c[k], int) or not 1 <= c[k] <= high:
                 raise SystemExit(f"config: runner.{k} must be a whole number from 1 to {high}")
         self.db, self.keys, self.demo, self.models = ctx.db, ctx.keys, ctx.demo, models.Models(ctx)
+        self.apps = lookups.Apps(ctx)
         self.seconds, self.per_hour = c["timeout_seconds"], c["runs_per_hour"]
         self.slots, self.tasks, self.closing, self.forgot, self.trials = asyncio.Semaphore(c["at_once"]), {}, False, -3600, {}
 
@@ -308,9 +323,13 @@ class Runner:
         c, content = install["c"], install["content"]
         language, most = await self.language(con, org, content["level"]), None
         room = min(content["model"]["context"] * 3, MAX_QUESTION)
+
+        def offer(real):
+            return self.apps.offered(install, real, sample)
         while True:
-            system, user, names, used = question(content, given, language, most, install["note"])
-            text = self.models.text(c, system, user, schema(content), MAX_ANSWER_TOKENS)
+            system, user, names, used = question(content, given, language, most, install["note"], offer)
+            offered = offer(names.real) if "looked_up" not in given else None
+            text = self.models.text(c, system, user, schema(content, offered["apps"] if offered else ()), MAX_ANSWER_TOKENS)
             size = len(text.encode())
             if size <= room:
                 break
@@ -334,7 +353,7 @@ class Runner:
         await con.execute("INSERT INTO agent_texts(org_id,run_id,sent,names) VALUES(%s,%s,%s,%s)", (org, run["id"], text, Jsonb(names.real)))
         shown = [{"n": n, "ts": e["ts"].isoformat(), "kind": e["kind"], "service": names.of("SERVICE", e["service"]), "from": names.of("ADDRESS", e["src_ip"])} for n, e in enumerate(used, 1)]
         return {"id": run["id"], "install": install, "ticket": ticket and ticket["id"], "number": ticket and ticket["number"], "sample": sample, "text": text, "events": shown,
-                "start": time.monotonic(), "exact": await self.models.exact(con, org), "given": given}
+                "start": time.monotonic(), "exact": await self.models.exact(con, org), "given": given, "names": names.real, "offered": offered}
 
     async def install(self, con, org, install_id):
         """The agent with everything it needs, if it may work now; otherwise None."""
@@ -392,7 +411,7 @@ class Runner:
                 said, *tokens = await self.models.ask(c, self.models.key(c), job["exact"], job["text"], self.seconds)
             if said is None:
                 raise models.Failed("bad_answer")
-            given = read_answer(said, content, len(job["events"]))
+            given = read_answer(said, content, len(job["events"]), job["offered"]["apps"] if job["offered"] else ())
         except models.Failed as exc:
             code = exc.code
             if not exc.charged:
@@ -402,7 +421,43 @@ class Runner:
         except Exception:
             log.exception("agents: a question failed")
             code = "error"
+        if given and (wanted := given.pop("look_up", None)):
+            try:
+                again = await self.look_up(org, job, given, tokens, wanted)
+            except Exception:
+                log.exception("agents: a look-up failed")
+                again = None                    # the first answer counts
+            if again:
+                return await self.work(org, again)
         return await self.finish(org, job, given, code, tokens)
+
+    async def look_up(self, org, job, given, tokens, wanted):
+        """Looks up what the agent asked for and books the second question. None: its first answer counts, for example because a limit is reached."""
+        found = await self.apps.do(self, org, job, wanted)
+        if not found:
+            return None
+        async with self.part(org) as con:
+            live = await self.install(con, org, job["install"]["id"])
+            if not live or not await one(con, "SELECT 1 FROM agent_runs WHERE org_id=%s AND id=%s AND state='asked'", (org, job["id"])):
+                return None
+            again = await self.book(con, org, live, job["given"] | {"looked_up": found}, ticket=job["ticket"] and job["given"]["ticket"], sample=job["sample"])
+            if isinstance(again, str):
+                return None
+            # In one step: the first question ends and the second is open, so that nobody takes the alert in between.
+            await self.record(con, org, job, given, "", tokens, look_ups=len(found))
+            await con.execute("UPDATE agent_lookups SET run_id=%s WHERE org_id=%s AND run_id=%s", (again["id"], org, job["id"]))
+        return again
+
+    async def record(self, con, org, job, given, code, tokens, **more):
+        i, c = job["install"], job["install"]["c"]
+        known, g = None not in tokens, given or {}
+        cost, used = (models.money(c, *tokens), sum(tokens)) if known else (None, None)
+        await con.execute("UPDATE agent_runs SET state=%s,error=%s,finished_at=now(),money=%s,tokens=%s,result=%s,confidence=%s,priority=%s,reason=%s,next_step=%s,evidence=%s WHERE org_id=%s AND id=%s",
+                          ("answered" if given else "failed", code, cost, used, g.get("result"), g.get("confidence"), g.get("priority"), g.get("reason"), g.get("next_step"),
+                           Jsonb([e for e in job["events"] if e["n"] in g.get("evidence", ())]), org, job["id"]))
+        await audit(con, org, "ai", "agent.run", f"ticket:{job['number']}" if job["ticket"] else f"sample:{job['sample']}", agent=i["name"], version=i["version"], model=c["model"], install=i["id"], run=job["id"],
+                    result=g.get("result") or "failed", confidence=g.get("confidence"), reason=(g.get("reason") or code)[:1000], cost=cost, reserved=None if known else "unknown", tokens=used,
+                    seconds=round(time.monotonic() - job["start"], 1), **more)
 
     def pretend(self, job):
         """The demo: invented answers, nothing leaves."""
@@ -412,12 +467,13 @@ class Runner:
              "reason": "Respuesta inventada de la demostración: ningún modelo ha visto esta alerta.", "next_step": "Mira la alerta y decide."}
         if "draft" in job["install"]["content"]["tools"]:
             a["draft"] = {k: "" for k in DRAFT} | {"nature": "Texto inventado de la demostración."}
+        if job["offered"]:
+            a["look_up"] = [{"app": x, "address": job["offered"]["addresses"][0]} for x in job["offered"]["apps"]]
         return json.dumps(a), 0, 0
 
     async def finish(self, org, job, given, code, tokens):
         job["error"] = code
         i, c = job["install"], job["install"]["c"]
-        seconds = round(time.monotonic() - job["start"], 1)
         async with self.part(org) as con:
             if not await one(con, "SELECT 1 FROM agent_runs WHERE org_id=%s AND id=%s AND state='asked'", (org, job["id"])):
                 return None                     # the clock was faster: a person has the alert already
@@ -426,13 +482,7 @@ class Runner:
             if given and (not live or t and live["services"] is not None and t["agent_id"] not in live["services"]) or given and t and t["stage"] == i["level"] and t["install_id"] != i["id"]:
                 given, code = None, "stopped"
                 job["error"] = code             # paused, replaced, removed, disabled or taken off this service while it was working
-            known, g = None not in tokens, given or {}
-            cost, used = (models.money(c, *tokens), sum(tokens)) if known else (None, None)
-            await con.execute("UPDATE agent_runs SET state=%s,error=%s,finished_at=now(),money=%s,tokens=%s,result=%s,confidence=%s,priority=%s,reason=%s,next_step=%s,evidence=%s WHERE org_id=%s AND id=%s",
-                              ("answered" if given else "failed", code, cost, used, g.get("result"), g.get("confidence"), g.get("priority"), g.get("reason"), g.get("next_step"),
-                               Jsonb([e for e in job["events"] if e["n"] in g.get("evidence", ())]), org, job["id"]))
-            await audit(con, org, "ai", "agent.run", f"ticket:{job['number']}" if t else f"sample:{job['sample']}", agent=i["name"], version=i["version"], model=c["model"], install=i["id"], run=job["id"],
-                        result=g.get("result") or "failed", confidence=g.get("confidence"), reason=(g.get("reason") or code)[:1000], cost=cost, reserved=None if known else "unknown", tokens=used, seconds=seconds)
+            await self.record(con, org, job, given, code, tokens)
             if not t:
                 return given
             if t["stage"] != i["level"] or t["verdict"] or await one(con, "SELECT 1 FROM ticket_work WHERE org_id=%s AND ticket_id=%s AND level=%s AND person_only", (org, t["id"], t["stage"])):
@@ -552,6 +602,7 @@ class Runner:
                               "AND NOT EXISTS(SELECT 1 FROM incidents i WHERE i.org_id=r.org_id AND i.ticket_id=r.ticket_id)", (org, old))
             await con.execute("UPDATE agent_builds SET wish='',answer=NULL WHERE org_id=%s AND asked_at<%s AND wish<>''", (org, old))
             await con.execute("UPDATE widget_asks SET question='',sent='',names='{}',answer=NULL WHERE org_id=%s AND asked_at<%s AND sent<>''", (org, old))
+            await con.execute("DELETE FROM agent_lookups WHERE org_id=%s AND asked_at<%s", (org, old))
             await con.execute("DELETE FROM unknown_words WHERE org_id=%s AND day<%s", (org, old))
             await con.execute("UPDATE agent_texts SET sent='' WHERE org_id=%s AND ts<%s AND sent<>''", (org, old))
             await con.execute("UPDATE ai_calls SET sent=%s WHERE org_id=%s AND asked_at<%s AND sent<>%s", ((empty := '{"messages":[{"content":"{}"}]}'), org, old, empty))

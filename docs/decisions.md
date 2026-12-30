@@ -470,6 +470,9 @@ history keeps it with name and time. The clock and the reminders keep following 
 | P.20 | The helper leaves `ANTHROPIC_API_KEY` and login tokens of the environment out | Otherwise a question could be paid by a key without the person noticing | `PASS_ON` |
 | P.21 | The helper is connected with a short code that the person allows in the console; the key goes to the helper only | Copying a key by hand went wrong, and a page that shows no key cannot leak one | `Helpers.pair()`, `connect()` |
 | P.22 | The computer of Ontagio can be a service itself, over 127.0.0.1 and without a tunnel or Wazuh | Decided by the owner. Whoever takes over that computer also holds Ontagio, so it does not replace a separate one | `services.py` (`here`), migration 0027 |
+| P.23 | An agent looks things up only with an app that a person gave it, and names only the app and a stand-in; Ontagio asks a fixed site | An agent that may choose links or words could be made to send data out | `lookups.py`, trigger `lookup_allowed` in 0032 |
+| P.24 | Of a look-up the model reads numbers and words from fixed lists; names go to the person only | The owner of an address chooses its names | `read_shodan()`, `read_owner()` |
+| P.25 | One agent with several apps, not one agent for each site | Several agents would each cost a question and none would see the whole | `agent_installs.apps` |
 
 Known limits: the count of tokens before a question is the number of its bytes, so a small limit stops earlier than it would have to. A model may still be fooled by the choice of event types and numbers that
 an attacker causes; it can then only suggest something wrong. The same person can hold two staff accounts, which "two people" cannot see.
