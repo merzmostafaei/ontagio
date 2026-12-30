@@ -2,7 +2,7 @@
 
 Everything is in one file: [web/watch.json](../web/watch.json). The server and the web pages read it. To add an item, an event type or a rule, change
 this file, add nothing to the program, and run `./run.sh test test_watch.py`: each optional rule is tested automatically with a matching and a normal event.
-A mistake in the file stops the start with the name of the rule. Texts are always `[Spanish, English]`. Only the English one is shown (`web/lang.js`).
+A mistake in the file stops the start with the name of the rule. Texts are always `[Spanish, English]`.
 
 - **`groups` → `items`**: the checklist. `id` (never change it later: it is stored), `name`, `why` (one line).
 - **`events`**: types that a service may send itself ([docs/events.md of the agent](../agent/docs/events.md)). `suspicious`: shown in amber. `shows`: which
@@ -23,6 +23,17 @@ A mistake in the file stops the start with the name of the rule. Texts are alway
 | `after` | only after so many events of another kind from the same address |
 | `code: true` | the rule itself is in `rules.py`; only its texts are here |
 | `what`, `why`, `next` | what happened, why it matters, what to do |
+
+## Known bad addresses
+
+Once a day Ontagio downloads a public list and compares it here with the addresses that the services report (`server/ontagio/badlist.py`). **No address of yours is sent anywhere**, and no AI is involved.
+
+- **It got in** (SSH or a sign-in that worked): a serious alert, "Sign-in from a known bad address". If another serious alert already speaks of that sign-in, that one gets the remark instead.
+- **It only tried:** no alert of its own, because such addresses knock on every server all day. It is counted in the widget "Direcciones peligrosas", and an alert that another rule opens says that the address is listed and is at least medium.
+
+The list is [IPsum](https://github.com/stamparm/ipsum) (public domain), addresses that stand on at least three public lists, about 20 000. It can be wrong. If a download fails, the last good list stays in use and it is tried again every hour.
+Settings, in `config/ontagio.local.json`: `"badlist": {"on": true, "url": "https://…", "hours": 24}`; any `https` list with one address per line works. Only addresses, no links: Ontagio does not collect links.
+What came before the address was listed is not searched again.
 
 ## Promises, each with a test
 

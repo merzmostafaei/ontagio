@@ -241,7 +241,8 @@ async def change(m, con, me, n, b):
 
 # Every question that costs something: about alerts and samples (runner.py), and for writing an agent (builder.py).
 SPENDING = ("(SELECT org_id,connection_id,month,asked_at,money,reserved_money,tokens,reserved_tokens FROM agent_runs "
-            "UNION ALL SELECT org_id,connection_id,month,asked_at,money,reserved_money,tokens,reserved_tokens FROM agent_builds)")
+            "UNION ALL SELECT org_id,connection_id,month,asked_at,money,reserved_money,tokens,reserved_tokens FROM agent_builds "
+            "UNION ALL SELECT org_id,connection_id,month,asked_at,money,reserved_money,tokens,reserved_tokens FROM agent_duties)")
 USED = (f"(SELECT COALESCE(sum(COALESCE(r.money,r.reserved_money)),0)::bigint FROM {SPENDING} r WHERE r.org_id=c.org_id AND r.connection_id=c.id AND r.month=date_trunc('month',now() AT TIME ZONE 'UTC')::date) AS money,"
         f"(SELECT COALESCE(sum(COALESCE(r.tokens,r.reserved_tokens)),0)::bigint FROM {SPENDING} r WHERE r.org_id=c.org_id AND r.connection_id=c.id AND r.month=date_trunc('month',now() AT TIME ZONE 'UTC')::date) AS tokens")
 

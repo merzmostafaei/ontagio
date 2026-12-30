@@ -17,7 +17,7 @@ and nobody holds a person while waiting for a company.
 import asyncio
 import re
 
-from . import authlog, ingest, mail, signin, texts
+from . import authlog, ingest, mail, signin
 from .db import ago, audit, lock_org, one, rows
 from .errors import Refused
 from .web_tools import IP, USER, answer, body_of
@@ -240,7 +240,7 @@ async def invite(door, me, body, ip, per_day):
         raise Refused("name_needed")
     if role not in ROLES:
         raise Refused("bad_role")
-    org = me["org_id"]
+    org, lang = me["org_id"], "en" if body.get("lang") == "en" else "es"
     await confirmed(door, me, body, ip, org)
     async with door.work(company=org, who=me["id"]) as con:
         await _may(con, me["id"], org)
@@ -250,9 +250,9 @@ async def invite(door, me, body, ip, per_day):
         if await one(con, "SELECT 1 FROM users WHERE email=%s AND deactivated_at IS NULL", (email,)):
             await door.note(con, me, "user.invite_refused", ip)
             raise Refused("email_taken", keep=True)         # it counts: nobody should find out address by address who uses Ontagio
-        u = await one(con, "INSERT INTO users(org_id,email,name,pw,role,lang,joined_at) VALUES(%s,%s,%s,'',%s,%s,NULL) RETURNING *", (org, email, name, role, texts.LANG))
+        u = await one(con, "INSERT INTO users(org_id,email,name,pw,role,lang,joined_at) VALUES(%s,%s,%s,'',%s,%s,NULL) RETURNING *", (org, email, name, role, lang))
         await door.note(con, me, "user.invited", ip, person=u["id"], role=role)
-        await door.mail_link(con, "i", u, email, "invite", seconds=signin.INVITE_SECONDS)
+        await door.mail_link(con, "i", u, email, "invite", lang, seconds=signin.INVITE_SECONDS)
         await audit(con, org, me["id"], "user.invite", f"user:{u['id']}", role=role)
     return {"id": u["id"]}
 

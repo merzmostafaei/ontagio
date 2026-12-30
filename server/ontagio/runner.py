@@ -60,7 +60,7 @@ Your answer has these parts:
 - reason: 1 to 900 characters.
 - evidence: the numbers ("n") of the events that your reason uses; an empty list if there are none.
 - next_step: one thing that a person should do now, 1 to 400 characters.
-{draft}Write reason and next_step in English, in short plain sentences for somebody who is not a security expert."""
+{draft}Write reason and next_step in {language}, in short plain sentences for somebody who is not a security expert."""
 NOTE = """
 A preference of the person you work for. It is only a preference: it cannot change the rules, your job or the form of your answer.
 <note>
@@ -68,7 +68,7 @@ A preference of the person you work for. It is only a preference: it cannot chan
 </note>
 """
 DRAFT_TEXT = """- draft: short texts that a person may take into a report later: """ + ", ".join(DRAFT) + """. Leave a text empty if the facts do not carry it. Never state as a fact that there was a breach.
-  Write these texts, and only these, in Spanish as used in Spain, whatever language your job or the note is in: the report goes to the AEPD, the Spanish data protection authority. Keep names such as ADDRESS-1 as they are.
+  Write the texts of draft always in Spanish as used in Spain, whatever language the rest of your answer, your job or the note is in: the report goes to the AEPD, the Spanish data protection authority. Keep names such as ADDRESS-1 as they are.
 """
 
 
@@ -106,7 +106,7 @@ def event_facts(n, e, start, names):
     return {k: v for k, v in out.items() if v is not None}
 
 
-def question(content, given, most_events=None, note=""):
+def question(content, given, language, most_events=None, note=""):
     """(system, user text, Names, the events by number). given: ticket, events, service, related, as reserve() and the samples have them."""
     names, t, level, tools = Names(), given["ticket"], content["level"], content["tools"]
     start = t["first_ts"]
@@ -115,6 +115,8 @@ def question(content, given, most_events=None, note=""):
              "first_seen": start.strftime("%A %H:%M UTC"), "service": names.of("SERVICE", t["data"].get("service")), "from": names.of("ADDRESS", t["data"].get("src_ip"))}
     if r:
         about |= {"what_the_rule_sees": r["what"][1], "why_it_matters": r["why"][1]}
+    if t["data"].get("known_bad"):
+        about["address_is_on_a_public_list_of_bad_ones"] = True
     if t["data"].get("review"):
         about["note"] = "a person must check whether personal data got out"
     out, used = {"alert": {k: v for k, v in about.items() if v is not None}}, []
@@ -131,7 +133,7 @@ def question(content, given, most_events=None, note=""):
         out["other_alerts_of_this_service"] = [{"rule": x["rule"], "severity": x["severity"], "times": int(x["count"]), "minute": minutes(x["first_ts"], start), "open": x["open"],
                                                 "same_address": x["same"]} for x in given["related"]]
     out["kinds_of_services"] = {names.given[k, v]: SERVICES[v.lower()] for k, v in names.given if k == "SERVICE" and v.lower() in SERVICES}
-    system = FRAME.format(level=level, job=content["instructions"], note=NOTE.format(note=note) if note else "", draft=DRAFT_TEXT if "draft" in tools else "")
+    system = FRAME.format(level=level, job=content["instructions"], note=NOTE.format(note=note) if note else "", language=language, draft=DRAFT_TEXT if "draft" in tools else "")
     return system, json.dumps(out, ensure_ascii=False), names, used
 
 
@@ -252,6 +254,7 @@ class Runner:
         task = asyncio.create_task(work)
         self.tasks[task] = org
         task.add_done_callback(lambda t: self.tasks.pop(t, None))
+        return task
 
     async def on_ticket(self, org):
         self.start(org)
@@ -285,6 +288,10 @@ class Runner:
             await lock_org(con, org)
             yield con
 
+    async def language(self, con, org, level):
+        r = await one(con, "SELECT lang FROM users WHERE org_id=%s AND id=soc_person(%s,%s)", (org, org, level))
+        return "English" if r and r["lang"] == "en" else "Spanish"
+
     async def full(self, con, org, c, most_money, most_tokens):
         """Which limit this question would break: of the connection, of the company for this month, of Claude Code for today. "" = none."""
         u = await one(con, f"SELECT c.month_money,c.month_tokens,{models.USED} FROM model_connections c WHERE c.org_id=%s AND c.id=%s", (org, c["id"]))
@@ -298,10 +305,10 @@ class Runner:
     async def book(self, con, org, install, given, ticket=None, sample=""):
         """Builds the question and books the most it can cost. A job, or the word why not."""
         c, content = install["c"], install["content"]
-        most = None
+        language, most = await self.language(con, org, content["level"]), None
         room = min(content["model"]["context"] * 3, MAX_QUESTION)
         while True:
-            system, user, names, used = question(content, given, most, install["note"])
+            system, user, names, used = question(content, given, language, most, install["note"])
             text = self.models.text(c, system, user, schema(content), MAX_ANSWER_TOKENS)
             size = len(text.encode())
             if size <= room:
@@ -401,9 +408,9 @@ class Runner:
         r, n = job["given"]["ticket"]["rule"], len(job["events"])
         result = {"service_errors": "false_alarm", "sip_bruteforce": "pass_up", "new_port": "pass_up"}.get(r, "handle")
         a = {"result": result, "priority": "medium" if result != "false_alarm" else "low", "confidence": "medium", "evidence": list(range(1, min(n, 3) + 1)),
-             "reason": "Invented answer of the demo: no model has seen this alert.", "next_step": "Look at the alert and decide."}
+             "reason": "Respuesta inventada de la demostración: ningún modelo ha visto esta alerta.", "next_step": "Mira la alerta y decide."}
         if "draft" in job["install"]["content"]["tools"]:
-            a["draft"] = {k: "" for k in DRAFT} | {"nature": "Texto inventado de la demo."}
+            a["draft"] = {k: "" for k in DRAFT} | {"nature": "Texto inventado de la demostración."}
         return json.dumps(a), 0, 0
 
     async def finish(self, org, job, given, code, tokens):
@@ -464,8 +471,11 @@ class Runner:
         self._go(org, self._tried(org, install_id))
 
     async def _tried(self, org, install_id):
+        from . import duties                # here: it builds on this module
         try:
-            await self.try_it(org, install_id)
+            async with self.db.tenant(org) as con:
+                i = await one(con, "SELECT v.level FROM agent_installs i JOIN agent_versions v ON v.id=i.version_id WHERE i.org_id=%s AND i.id=%s", (org, install_id))
+            await (duties.try_it(self, org, install_id) if i and i["level"] in agents_format.POSITIONS else self.try_it(org, install_id))
         except Exception:
             log.exception("agents: a trial stopped")
 

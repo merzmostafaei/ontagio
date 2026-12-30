@@ -13,7 +13,7 @@ import time
 import zipfile
 from datetime import datetime, timezone
 
-from . import texts
+from . import badlist
 from .db import EVERYBODY, ago, audit, one, rows
 from .watch import RULES
 from .errors import Refused
@@ -258,6 +258,21 @@ async def gather(ctx, con, user, widgets, since, lang):
             out = [[a["name"], L("abierto", "open") if each.get(a["id"], {}).get("tunnel") else L("sin respuesta", "no answer"), ", ".join(each.get(a["id"], {}).get("endpoints") or [])] for a in s["agents"] if not each.get(a["id"], {}).get("here")] if s["services"]["tunnel"] else []
             r.add(k, L("Túneles VPN", "VPN tunnels"), [SERVER, (("túnel", "tunnel"), ("abierto o sin respuesta", "open or no answer")), (("direcciones", "addresses"), ("Dónde escucha este equipo", "Where this computer listens"))], out,
                   note="" if s["services"]["tunnel"] else L("En esta instalación no hay túnel.", "There is no tunnel in this installation."))
+        elif k == "badip":
+            found = await badlist.seen(con, org, since)
+            yes = L("sí", "yes")
+            r.add(k, L("Direcciones peligrosas", "Bad addresses"), [SERVER, SOURCE, (("entró", "got in"), ("Si llegó a entrar", "Whether it got in")), COUNT, FIRST, LAST, NUMBER],
+                  [[x["agent"], x["address"], yes if x["entered"] else "no", x["n"], stamp(x["first_ts"]), stamp(x["last_ts"]), x["ticket"] or ""] for x in found], "range", found[0]["total"] if found else 0,
+                  note=L("Direcciones de los eventos que están en una lista pública. La lista puede equivocarse.", "Addresses in the events that are on a public list. The list can be wrong."))
+        elif k in ("comply", "lead"):
+            p = next(x for x in s["duties"]["positions"] if x["level"] == ("AEPD" if k == "comply" else "LEAD"))
+            r.add(k, L("Cumplimiento / AEPD", "Compliance / AEPD") if k == "comply" else L("Responsable del SOC", "SOC manager"),
+                  [(("dato", "fact"), ("De qué se trata", "What it is about")), (("valor", "value"), ("Cómo está", "How it is"))], [
+                  [L("Responsable", "Person in charge"), people.get(p["person"], "")],
+                  *([[L("Caso", "Case") + f" #{i['number']}", L("faltan", "missing") + f": {len(i['missing'])} · {stamp(i['deadline'])}"] for i in s["incidents"] if i["status"] in ("open", "approved")] if k == "comply" else
+                    [[L("Alertas que esperan demasiado", "Alerts that wait too long"), " ".join(f"#{n}" for n in s["duties"]["slow"])], *([L("Regla con muchas falsas alarmas", "Rule with many false alarms"), rule(x["rule"])] for x in s["duties"]["noisy"])]),
+                  *([(L("INVENTADA (demostración): ", "INVENTED (demo): ") if x["simulated"] else "") + L("Agente", "Agent") + f" {x['name']}",
+                     re.sub(r"\b(?:ADDRESS|SERVICE|PROGRAM|DISK)-\d{1,3}\b", lambda m: str(x["names"].get(m.group(0), m.group(0))), " · ".join([x["answer"]["summary"], *(q["text"] for q in x["answer"]["points"])]))] for x in p["last"] if x["state"] == "answered")])
         elif k == "note":
             r.add(k, L("Nota", "Note"), [(("texto", "text"), ("Lo que escribiste", "What you wrote"))], [[w.get("text", "")]] if w.get("text") else [])
     return r.sections, s
@@ -324,8 +339,8 @@ def setup(app, ctx):
 
     async def export(request):
         user, body, now = request[USER], await body_of(request), time.monotonic()
-        panel, span, fmt, hidden, lang = body.get("panel"), body.get("range"), body.get("format"), body.get("hide"), texts.LANG
-        if not isinstance(panel, int) or isinstance(panel, bool) or not 0 < panel < 2**62 or span not in RANGES or fmt not in FORMATS or not isinstance(hidden, bool):
+        panel, span, fmt, lang, hidden = body.get("panel"), body.get("range"), body.get("format"), body.get("lang"), body.get("hide")
+        if not isinstance(panel, int) or isinstance(panel, bool) or not 0 < panel < 2**62 or span not in RANGES or fmt not in FORMATS or lang not in ("es", "en") or not isinstance(hidden, bool):
             raise Refused("bad_export")
         recent = [t for t in made.pop(user["id"], ()) if t > now - PER]
         made[user["id"]] = recent if len(recent) >= EXPORTS else [*recent, now]

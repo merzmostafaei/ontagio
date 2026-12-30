@@ -1,7 +1,7 @@
 // Opens the console in Chrome (BROWSER=firefox: in Firefox): demo mode first, then a real server with the real agent and an invented log.
-//   node web/dev/check.mjs        pictures go to web/dev/shots/. One part only: check.mjs board/cases/soc/agents/real/staff/os/team/english
+//   node web/dev/check.mjs        pictures go to web/dev/shots/. One part only: check.mjs board/cases/soc/agents/real/staff/os/team
 // The parts before "os" use the classic dashboard: the pages are the same ones that the windows of the new interface show.
-// Eleven servers share one throw-away PostgreSQL cluster. CHECK_PORT: first of the eleven ports (18091).
+// Nine servers share one throw-away PostgreSQL cluster. CHECK_PORT: first of the nine ports (18091).
 // Whatever happens, everything that it starts is stopped and its folder removed; after LIMIT seconds it gives up.
 import {spawn, spawnSync} from 'node:child_process';
 import {createHmac} from 'node:crypto';
@@ -14,8 +14,8 @@ import {chromium, firefox} from 'playwright-core';
 const root = fileURLToPath(new URL('../..', import.meta.url)), shots = join(root, 'web/dev/shots'), py = join(root, '.venv/bin/python');
 mkdirSync(shots, {recursive: true});
 const tmp = mkdtempSync(join(existsSync('/dev/shm') ? '/dev/shm' : tmpdir(), 'ontagio-check-')), kids = [], browsers = [], LIMIT = 300;
-const BOARD = +(process.env.CHECK_PORT || 18091), REAL = BOARD + 1, CASES = BOARD + 2, STAFF = BOARD + 3, INSIDE = BOARD + 4, SOC = BOARD + 5, AGENTS = BOARD + 6, OS = BOARD + 7, TEAM = BOARD + 8, ENGLISH = BOARD + 9;
-const own = {ONTAGIO_DATA: join(tmp, 'data'), ONTAGIO_CONFIG: join(tmp, 'settings.local.json'), ONTAGIO_PG_FAST: '1'};
+const BOARD = +(process.env.CHECK_PORT || 18091), REAL = BOARD + 1, CASES = BOARD + 2, STAFF = BOARD + 3, INSIDE = BOARD + 4, SOC = BOARD + 5, AGENTS = BOARD + 6, OS = BOARD + 7, TEAM = BOARD + 8;
+const own = {ONTAGIO_DATA: join(tmp, 'data'), ONTAGIO_CONFIG: join(tmp, 'settings.local.json'), ONTAGIO_PG_FAST: '1', ONTAGIO_NO_DOWNLOADS: '1'};
 const ended = k => k.exitCode !== null || k.signalCode !== null;
 let ending;
 function finish(code) {             // once: browsers, programs (10 seconds each before force), the database, the folder
@@ -41,18 +41,8 @@ const until = async (n, fn, ms = 12000) => { const end = Date.now() + ms; let v;
 const FIREFOX = process.env.BROWSER === 'firefox';
 const chrome = map => FIREFOX ? firefox.launch() : chromium.launch({executablePath: process.env.CHROME || '/usr/bin/google-chrome', args: map ? ['--use-angle=swiftshader', '--enable-unsafe-swiftshader'] : ['--disable-gpu']});
 const problems = [];
-// Ontagio is in English only. These checks were written with the Spanish texts, which the code still holds: they get them through this one file.
-// The part "english" opens the pages as they are, and looks for a word of Spanish on each of them.
-const words = readFileSync(join(root, 'web/lang.js'), 'utf8').replace("lang = 'en'", "lang = localStorage.getItem('check-lang') || 'es'");
-if (!words.includes('check-lang')) throw new Error('web/lang.js looks different now');
-async function tongue(p, l) {
-  const sec = await p.evaluate(x => { localStorage.setItem('check-lang', x); return document.querySelector('#nav .on')?.dataset.sec; }, l);
-  await p.reload(); await p.waitForSelector('#app:not([hidden]), #os:not([hidden]), #email:visible, #enter:visible');
-  if (sec && await p.isVisible('#app')) await p.click(`#nav [data-sec=${sec}]`);
-}
-async function open(browser, port, size, map = true, ui = 'classic', enter = true, asShipped = false) {
+async function open(browser, port, size, map = true, ui = 'classic', enter = true) {
   const ctx = await browser.newContext({viewport: size, reducedMotion: 'reduce', acceptDownloads: true}), p = await ctx.newPage();
-  if (!asShipped) await ctx.route('**/static/lang.js', r => r.fulfill({contentType: 'text/javascript', body: words}));
   if (ui === 'classic') await p.addInitScript(() => { localStorage.setItem('ontagio-ui', 'classic'); });
   if (!map) await p.addInitScript(() => { const get = HTMLCanvasElement.prototype.getContext; HTMLCanvasElement.prototype.getContext = function (kind, ...a) { return /webgl/.test(kind) ? null : get.call(this, kind, ...a); }; });
   p.on('pageerror', e => problems.push('page: ' + e.message));
@@ -130,7 +120,7 @@ async function cases(browser) {
   await p.click('[data-r=paid]'); await p.waitForSelector('#done'); await p.click('a[href="/"]'); await p.waitForSelector('#app:not([hidden])'); await p.click('[data-sec=planes]');
   check('paid: the plan changed', /Plan actual\s*DORA/.test(await p.textContent('#billing')) && (await p.textContent('#billing')).includes('activa') && (await p.textContent('#billingHistory')).includes('Pago recibido'));
   await p.click('[data-bill=cancel]'); await p.fill('#acPw', pw); await p.click('#billForm button.btn'); await until('cancelled at the end of the period', async () => (await p.textContent('#billing')).includes('Sigue activa hasta'));
-  await tongue(p, 'en'); check('the plans in English', /DORA deadlines \(not legally checked\)\s*planned/.test(await p.textContent('#content')) && /Current plan\s*DORA/.test(await p.textContent('#billing')) && (await p.textContent('#content')).includes('Payment received')); await p.screenshot({path: join(shots, 'billing-en.png')}); await tongue(p, 'es');
+  await p.click('#lang [data-l=en]'); check('the plans in English', /DORA deadlines \(not legally checked\)\s*planned/.test(await p.textContent('#content')) && /Current plan\s*DORA/.test(await p.textContent('#billing')) && (await p.textContent('#content')).includes('Payment received')); await p.screenshot({path: join(shots, 'billing-en.png')}); await p.click('#lang [data-l=es]');
   await p.click('[data-sec=guia]'); await p.click('[data-mcp=new]'); await p.fill('#mcpName', 'IA <b>x</b>'); await p.fill('#acPw', pw); await p.click('#mcpForm button.btn'); await p.waitForSelector('#mcpToken');
   const key = await p.textContent('#mcpToken'), ask = () => fetch(`http://localhost:${CASES}/mcp`, {method: 'POST', headers: {'Content-Type': 'application/json', Authorization: 'Bearer ' + key, 'MCP-Protocol-Version': '2025-11-25'},
     body: JSON.stringify({jsonrpc: '2.0', id: 1, method: 'tools/call', params: {name: 'get_overview'}})});
@@ -153,6 +143,12 @@ async function cases(browser) {
   dl = p.waitForEvent('download'); await p.click('[data-cact=pdf]');
   const file = readFileSync(await (await dl).path()); writeFileSync(join(shots, 'case.pdf'), file);
   check('PDF', file.subarray(0, 5).toString() === '%PDF-');
+  await p.click('[data-act=close]'); await p.click('[data-l=en]'); await p.click('.card [data-case="1"]'); check('in English too, the PDF is in Spanish unless a person changes it', await p.inputValue('#pdfLang') === 'es' && (await p.textContent('#dlg')).includes('GDPR Art. 33 draft'));
+  const report = async code => { await p.selectOption('#pdfLang', code); const d = p.waitForEvent('download'); await p.click('[data-cact=pdf]'); return readFileSync(await (await d).path()).toString('latin1'); };
+  const inSpanish = await report('es'), inEnglish = await report('en'); await p.locator('#dlg').screenshot({path: join(shots, 'case-language.png')});
+  check('the PDF of a case in Spanish', inSpanish.includes('Aprobado por') && inSpanish.includes('Posibles consecuencias') && !/Approved by|PENDING|Nature of/.test(inSpanish));
+  check('the PDF of a case in English', inEnglish.includes('Approved by') && inEnglish.includes('Nature of the breach') && !/Aprobado|PENDIENTE|Naturaleza/.test(inEnglish));
+  await p.selectOption('#pdfLang', 'es'); await p.click('[data-cact=pdf]'); await p.click('[data-act=close]'); await p.click('[data-l=es]'); await p.click('.card [data-case="1"]');
   const pdfState = async () => { const d = p.waitForEvent('download'); await p.click('[data-cact=pdf]'); return readFileSync(await (await d).path()).toString('latin1'); };
   await p.click('summary:has-text("No hay que notificar")'); await p.fill('#reason', 'Era una prueba nuestra'); await p.click('[data-cact=dismiss]');
   await until('a case is dismissed', async () => p.locator('#reopen').count()); check('the PDF says that it is not notified', (await pdfState()).includes('NO SE NOTIFICA'));
@@ -171,16 +167,16 @@ async function cases(browser) {
   await p.fill('#acPw', pw); await p.click('[data-rsd=approve]'); await until('approved is only simulated', async () => /simulada/.test(await p.textContent('#dlg .pill2')) && (await p.textContent('#dlg')).includes('No se ha cambiado nada'));
   await p.click('[data-act=close]'); await p.click('[data-sec=respuesta]'); await until('the response page', async () => (await p.textContent('#content')).includes('Bloquear una dirección'));
   await p.screenshot({path: join(shots, 'response-page.png')});
-  await tongue(p, 'en'); await p.click('[data-rsopen]'); await p.waitForSelector('#rsWhat');
+  await p.click('#lang [data-l=en]'); await p.click('[data-rsopen]'); await p.waitForSelector('#rsWhat');
   check('the response in English', (await p.textContent('#dlg')).includes('SIMULATION') && (await p.textContent('#rsWhat')).includes('would be blocked')); await p.screenshot({path: join(shots, 'response-en.png')});
-  await p.click('[data-act=close]'); await tongue(p, 'es');
+  await p.click('[data-act=close]'); await p.click('#lang [data-l=es]');
   await people(p, pw, mails);
   await p.click('[data-sec=dispositivos]'); await until('my devices', async () => (await p.textContent('#content')).includes(FIREFOX ? 'Firefox' : 'Chrome'));
   await p.screenshot({path: join(shots, 'devices.png')});
   await p.click('[data-sec=ajustes]'); await p.selectOption('#alMail', '1'); await p.selectOption('#alMin', 'medium');
   await until('a choice not saved yet survives a refresh', async () => { await p.waitForResponse(r => r.url().endsWith('/api/state')); await p.waitForTimeout(200); return await p.inputValue('#alMin') === 'medium'; });
   await p.click('#alertForm button.btn:not([type=button])'); await until('alerts are switched on', async () => (await p.textContent('#toast')).includes('Guardado'));
-  await p.click('[data-alert=test]'); await until('a test alert arrives in the invented mailbox', async () => (await mails()).includes('Test message') && (await p.textContent('#alerts')).includes('enviado'), 15000);
+  await p.click('[data-alert=test]'); await until('a test alert arrives in the invented mailbox', async () => (await mails()).includes('Mensaje de prueba') && (await p.textContent('#alerts')).includes('enviado'), 15000);
   check('no Telegram without a bot', (await p.textContent('#alerts')).includes('aún no tiene bot'));
   await p.locator('#alerts').screenshot({path: join(shots, 'alerts.png')});
   await p.click('[data-acct=totp-start]'); await p.fill('#acPw', pw); await p.click('#acctForm button.btn'); await p.waitForSelector('#dlg img');
@@ -189,7 +185,7 @@ async function cases(browser) {
   await p.fill('#acCode', totp(await p.textContent('#secret'))); await p.fill('#acPw', pw); await p.click('#acctForm button.btn'); await p.waitForSelector('#recovery');
   check('ten recovery codes', (await p.textContent('#recovery')).trim().split('\n').length === 10);
   const spare = (await p.textContent('#recovery')).trim().split('\n');
-  await p.click('[data-act=close]'); await p.click('[data-sec=incidentes]'); await tongue(p, 'en');
+  await p.click('[data-act=close]'); await p.click('[data-sec=incidentes]'); await p.click('#lang [data-l=en]');
   check('English', (await p.textContent('#nav')).includes('Settings') && (await p.textContent('#content')).includes('Open cases'));
   await p.context().close();
   p = await open(browser, CASES, {width: 390, height: 800}, false); await first(p, 'demo@example.com', pw); await p.waitForSelector('#codeForm');
@@ -212,13 +208,13 @@ async function soc(browser) {
   await p.fill('#socWhy', 'Muchos <b>errores</b>'); await p.locator('#dlg').screenshot({path: join(shots, 'soc-pass.png')}); await p.click('#socPass button.btn');
   await until('L1 passes it to L2', async () => p.locator('.kcol:nth-child(2) .kc:has-text("Errores repetidos")').count());
   await p.click('.kc:has-text("Errores repetidos")'); check('with the reason and the way it went', /<b>errores<\/b>[^]*demo@example.com · L1 → L2/.test(await p.textContent('#socBox'))); await p.click('[data-act=close]');
-  await tongue(p, 'en'); await p.click('[data-sec=soc]'); check('the SOC page in English', (await p.textContent('#soc')).includes('Investigates, connects related events')); await p.screenshot({path: join(shots, 'soc-en.png'), fullPage: true});
+  await p.click('#lang [data-l=en]'); await p.click('[data-sec=soc]'); check('the SOC page in English', (await p.textContent('#soc')).includes('Investigates, connects related events')); await p.screenshot({path: join(shots, 'soc-en.png'), fullPage: true});
   await p.setViewportSize({width: 390, height: 800}); await p.waitForTimeout(100); check('SOC: no sideways scroll on a phone', await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth)); await p.context().close();
 }
 // AI agents with an invented model: try, give a level, what it said, pause; the forms for a model; a draft for a case.
 async function agents(browser) {
   const {pw, mails} = await demoServer(AGENTS), p = await open(browser, AGENTS, wide, false), text = async (s = '#content') => p.textContent(s), pic = (n, full = true) => p.screenshot({path: join(shots, `agents-${n}.png`), fullPage: full});
-  await login(p, 'demo@example.com', pw, mails); await p.click('[data-sec=ia]'); check('two agents of ours, not tried yet', await p.locator('[data-install]').count() === 2 && /sin probar[^]*sin probar/.test(await text())); await pic('start');
+  await login(p, 'demo@example.com', pw, mails); await p.click('[data-sec=ia]'); check('four agents of ours, not tried yet', await p.locator('[data-install]').count() === 4 && /sin probar[^]*sin probar/.test(await text())); await pic('start');
   check('no level before the trial', await p.locator('[data-ag=assign]').count() === 0);
   await p.click('[data-install="1"] [data-ag=try]'); await until('the trial shows its answers', async () => await p.locator('[data-install="1"] [data-ag=assign]').count() && /Se esperaba/.test(await text('[data-install="1"]')), 20000); await pic('tried');
   check('invented answers say so', (await text('[data-tries="1"]')).includes('INVENTADO'));
@@ -230,15 +226,20 @@ async function agents(browser) {
   await p.click('[data-soc-confirm]'); await until('one click closes it', async () => p.locator('.kcol:nth-child(4) .kc:has-text("Errores repetidos")').count());
   await p.click('[data-sec=ia]'); await p.click('[data-install="1"] [data-ag=pause]'); await until('paused', async () => (await text('[data-install="1"]')).includes('en pausa')); await p.click('[data-install="1"] [data-ag=resume]'); await until('and at work again', async () => (await text('[data-install="1"]')).includes('trabajando'));
   await p.click('#agCatalog [data-ag=about]'); check('creator, version, permissions, review date and the honest sentence', /Creador[^]*Versión[^]*Revisado[^]*Qué puede ver[^]*no garantiza/.test(await text('#dlg'))); await p.locator('#dlg').screenshot({path: join(shots, 'agents-about.png')}); await p.click('[data-act=close]');
-  await p.click('[data-install="1"] [data-ag=remove]'); await p.click('[data-ag=removeYes]'); await until('removed', async () => await p.locator('[data-install]').count() === 1);
+  await p.click('[data-install="1"] [data-ag=remove]'); await p.click('[data-ag=removeYes]'); await until('removed', async () => await p.locator('[data-install]').count() === 3);
   await p.click('[data-sec=soc]'); check('the level is mine again', (await text('#soc tr[data-level=L1]')).includes('una persona')); await p.click('[data-sec=incidentes]'); await p.click('#content [data-case]:visible'); await p.click('#dora summary'); check('DORA: not legally checked, no deadline', /no revisado por un abogado/.test(await text('#dora')) && !(await p.locator('#dora [data-deadline]').count()));
   await p.fill('#d_cause', 'Una <b>clave</b>'); await p.click('#doraForm button'); await until('DORA notes are saved', async () => (await text('#toast')).includes('Guardado')); await p.locator('#dlg').screenshot({path: join(shots, 'agents-dora.png')}); await p.click('[data-act=close]');
   // an own agent for L3: the wish, what it cannot do, the text, and the trial
-  await p.click('[data-sec=ia]'); await p.click('[data-ag=build]'); await p.selectOption('#agPost', 'L3'); await p.fill('#agWish', 'Mira los casos graves y bloquea <b>al atacante</b>'); await p.locator('#dlg').screenshot({path: join(shots, 'agents-build.png')}); await p.click('#agBuild button');
-  await p.waitForSelector('#agMake', {timeout: 15000}); check('it says what the agent cannot do', /en parte[^]*no podrá hacer[^]*block/.test(await text('#agWritten'))); await p.locator('#dlg').screenshot({path: join(shots, 'agents-written.png')});
-  await p.fill('#agMyName', 'Guardia <i>propia</i>'); await p.click('#agMake button.btn:not([type=button])'); await until('made and tried on the spot', async () => await p.locator('[data-install="3"] [data-ag=assign]').count() && /Guardia <i>propia<\/i>[^]*tu empresa[^]*salieron muchos datos/.test(await text('[data-install="3"]')), 20000);
-  check('nothing to report to Ontagio about an own agent', !(await p.locator('[data-install="3"] [data-ag=report]').count())); await p.click('[data-install="3"] [data-ag=assign]'); await until('it has level L3', async () => (await text('[data-install="3"]')).includes('trabajando')); await pic('own');
-  await tongue(p, 'en'); await p.click('[data-sec=ia]'); check('the page in English', (await text()).includes('It cannot close, block, change or send anything')); await pic('en');
+  await p.click('[data-sec=ia]'); await p.click('#agMaker [data-ag=build]'); await p.fill('#agTitle', 'Guardia <i>propia</i>'); await p.selectOption('#agPost', 'L3'); await p.fill('#agWish', 'Mira los casos graves y bloquea <b>al atacante</b>'); await p.locator('#dlg').screenshot({path: join(shots, 'agents-build.png')}); await p.click('#agBuild button');
+  const over = () => p.waitForSelector('#agTrial[data-over] [data-ag=accept]', {timeout: 30000});
+  await over(); const asked = await text('#dlg'); check('written and tested, then it says what it can and cannot do and asks', /Guardia <i>propia<\/i>[^]*Prueba pasada[^]*Qué puede hacer[^]*✓[^]*Qué no puede hacer en L3[^]*✗[^]*bloquear[^]*¿Lo aceptas para L3\?/.test(asked), asked.slice(0, 600)); await p.locator('#dlg').screenshot({path: join(shots, 'agents-written.png')});
+  check('nothing works before the yes', !(await text('[data-install="5"]')).includes('trabajando'));
+  await p.click('#dlg summary:has-text("cambiar su texto")'); await p.fill('#agMyName', 'Guardia <i>dos</i>'); await p.click('#agMake button'); await until('the changed one is tested', async () => await p.isVisible('#agTrial[data-over] [data-ag=accept]') && (await text('#dlg')).includes('Guardia <i>dos</i>'), 30000);
+  check('a changed text is tested again, in the place of the first', await p.locator('[data-install="5"]').count() === 0 && /Guardia <i>dos<\/i>[^]*tu empresa/.test(await text('[data-install="6"]')));
+  await p.click('#dlg [data-ag=accept]'); await until('accepted: it has L3', async () => !(await p.isVisible('#dlg')) && (await text('[data-install="6"]')).includes('trabajando'));
+  check('nothing to report to Ontagio about an own agent', !(await p.locator('[data-install="6"] [data-ag=report]').count())); await pic('own');
+  await p.click('[data-sec=soc]'); check('the level has it', (await text('#soc tr[data-level=L3]')).includes('Guardia <i>dos</i>')); await p.click('[data-sec=ia]');
+  await p.click('#lang [data-l=en]'); await p.click('[data-sec=ia]'); check('the page in English', (await text()).includes('It cannot close, block, change or send anything')); await pic('en');
   await p.setViewportSize({width: 390, height: 800}); await p.waitForTimeout(100); check('agents: no sideways scroll on a phone', await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth)); await pic('phone'); await p.context().close();
 }
 // Inviting a colleague, who chooses a password in another browser; then the account is deactivated.
@@ -254,7 +255,7 @@ async function people(p, pw, mails) {
   await until('and is active after choosing a password', async () => /Eva[^]*solo mira[^]*activa/.test(await p.textContent('#people tr:nth-child(2)')));
   await p.click('#people tr:nth-child(2) [data-people=end]'); await p.locator('#dlg').screenshot({path: join(shots, 'person-end.png')});
   await p.fill('#acPw', pw); await p.click('#personEnd button.btn'); await until('deactivated', async () => /Eva[^]*desactivada/.test(await p.textContent('#people')));
-  await tongue(p, 'en'); check('people in English', /deactivated/.test(await p.textContent('#people'))); await p.screenshot({path: join(shots, 'people.png')}); await tongue(p, 'es');
+  await p.click('#lang [data-l=en]'); check('people in English', /deactivated/.test(await p.textContent('#people'))); await p.screenshot({path: join(shots, 'people.png')}); await p.click('#lang [data-l=es]');
 }
 async function real(browser) {
   const mail = 'check@ontagio.local', pass = 'only for this check', env = {ONTAGIO_DB: 'ontagio_check'};
@@ -344,7 +345,7 @@ c.stop_if_idle()`], env);
   await p.click('[data-ag=connect][data-n=openai]'); await fill({agName: 'x', agUrl: 'http://192.168.7.7:11434/v1', agModel: 'tiny', agLimit: '100000', acPw: pass}); await p.check('#agYes'); check('own model: the exact address, a limit in tokens', (await p.textContent('#agTo')) === '192.168.7.7:11434' && (await p.textContent('#agUnit')) === 'tokens' && await p.isChecked('#agYes'));
   await p.fill('#agUrl', 'http://127.0.0.1:8090/v1'); await p.click('#agModel'); check('another address needs another yes', !(await p.isChecked('#agYes'))); await p.check('#agYes'); await p.click('#agConnect button.btn:not([type=button])'); await toast('an address of Ontagio itself is refused', 'no está permitida'); await p.locator('#dlg').screenshot({path: join(shots, 'agents-connect-own.png')}); await p.click('[data-act=close]');
   await p.click('#agOffer summary'); await p.fill('#agLink', 'https://example.com/a/b'); await p.click('#agOfferForm button'); await toast('only links to GitHub', 'https://github.com/persona');
-  await tongue(p, 'en'); await p.click('[data-sec=agentes]'); await p.click('#content [data-svc=new]'); check('the guide in English', (await p.textContent('#svcForm')).includes('What do you want to watch?')); await p.setViewportSize({width: 390, height: 800}); await p.waitForTimeout(200); await p.screenshot({path: join(shots, 'service-form-phone.png'), fullPage: true});
+  await p.click('#app [data-l=en]'); await p.click('[data-sec=agentes]'); await p.click('#content [data-svc=new]'); check('the guide in English', (await p.textContent('#svcForm')).includes('What do you want to watch?')); await p.setViewportSize({width: 390, height: 800}); await p.waitForTimeout(200); await p.screenshot({path: join(shots, 'service-form-phone.png'), fullPage: true});
 }
 // Staff app: password, then the setup code from the server, then the authenticator app. Gives the recovery codes.
 async function enrol(p, mail, pw, setup, shot) {
@@ -357,9 +358,9 @@ async function enrol(p, mail, pw, setup, shot) {
 async function staff(browser) {
   const d = start(['-m', 'ontagio', 'serve-staff', '--demo', '--port', String(STAFF)], {ONTAGIO_DB: `ontagio_demo_${STAFF}`}), text = async (p, s = '#content') => p.textContent(s), pic = (p, n) => p.screenshot({path: join(shots, `staff-${n}.png`)});
   await until('the staff demo starts', async () => (await fetch(`http://localhost:${STAFF}/healthz`)).ok, 30000);
-  const pw = /password for all three: (\S+)/.exec(d.out)[1], setup = r => new RegExp(`${r}@example\\.com\\s+(\\S+)`).exec(d.out)[1], en = p => tongue(p, 'en'), es = p => tongue(p, 'es');
+  const pw = /password for all three: (\S+)/.exec(d.out)[1], setup = r => new RegExp(`${r}@example\\.com\\s+(\\S+)`).exec(d.out)[1], en = p => p.click('#app [data-l=en]'), es = p => p.click('#app [data-l=es]');
   // operator
-  let p = await open(browser, STAFF, wide); await pic(p, 'login'); await tongue(p, 'en'); check('staff sign-in in English', (await text(p, '#login')).includes('Only for')); await tongue(p, 'es');
+  let p = await open(browser, STAFF, wide); await pic(p, 'login'); await p.click('#login [data-l=en]'); check('staff sign-in in English', (await text(p, '#login')).includes('Only for')); await p.click('#login [data-l=es]');
   await enrol(p, 'operator@example.com', pw, setup('operator'), true); await pic(p, 'operator');
   check('operator: all companies, with the 72 h clock', /Demo Norte[^]*Demo Sur/.test(await text(p, '#companies')) && await p.locator('#companies [data-deadline]').count() === 2 && !(await p.isVisible('[data-sec=empresas]')));
   await en(p); check('operator in English', (await text(p)).includes('72 h clocks') && (await text(p, '#nav')).includes('My account')); await pic(p, 'operator-en'); await es(p);
@@ -367,7 +368,7 @@ async function staff(browser) {
   await p.click('#cases [data-act=case]'); check('a case is read only', (await text(p, '#dlg')).includes('solo lectura') && await p.locator('#dlg input, #dlg textarea, #dlg form').count() === 0 && await p.locator('#dlg button').count() === 1); await pic(p, 'case'); await p.click('#dlg [data-act=close]');
   await p.click('.kan .kc:not(:has-text("brecha")) >> nth=0'); await p.fill('#text', 'Visto <b>x</b>'); await p.click('#commentForm button'); await until('comment', async () => (await text(p, '#comments')).includes('Visto <b>x</b>')); await pic(p, 'ticket');
   await p.click('[data-do=resolved]'); await until('closed', async () => (await text(p, '#toast')).includes('Hecho') && (await p.locator('.kcol:nth-child(4) .kc:has-text("✎ 1")').count()) === 1);
-  await en(p); await p.click('tr:has-text("Demo Norte") [data-act=open]'); await p.click('.kan .kc:has-text("breach")'); check('a breach cannot be closed here', !(await p.isVisible('[data-do=resolved]')) && (await text(p, '#dlg')).includes('only the company can close it')); await pic(p, 'breach-en'); await p.click('#dlg [data-act=close]'); await p.context().close();
+  await en(p); await p.click('.kan .kc:has-text("breach")'); check('a breach cannot be closed here', !(await p.isVisible('[data-do=resolved]')) && (await text(p, '#dlg')).includes('only the company can close it')); await pic(p, 'breach-en'); await p.click('#dlg [data-act=close]'); await p.context().close();
   // staff
   p = await open(browser, STAFF, wide); await enrol(p, 'staff@example.com', pw, setup('staff'));
   check('staff: only the assigned company, no clock', !(await text(p)).includes('Demo Sur') && (await text(p, '#companies')).includes('Demo Norte') && !(await text(p)).includes('72')); await pic(p, 'staff');
@@ -382,9 +383,9 @@ async function staff(browser) {
   await p.click('tr:has-text("Demo Norte") [data-act=members]'); await p.waitForSelector('#members'); await p.click('[data-act=endcompany]'); check('open cases are shown first', /sin terminar: [1-9]/.test(await text(p, '#casesLeft'))); await p.locator('#dlg').screenshot({path: join(shots, 'staff-end-company.png')}); await p.click('#dlg [data-act=close]');
   await p.click('[data-sec=equipo]'); await p.click('#staff tr:has-text("operator@") [data-act=endperson]'); const n = /deactivate user (\d+)/.exec(await text(p, '#dlg'))[1]; await p.fill('#typed', `deactivate user ${n}`); await prove(); await p.locator('#dlg').screenshot({path: join(shots, 'staff-end-person.png')}); await p.click('#endPersonForm button.btn');
   await until('a colleague is deactivated', async () => /operator@[^]*desactivada/.test(await text(p, '#staff')));
-  await p.click('[data-sec=agentes]'); await p.waitForSelector('#versions'); check('one agent waits for a review', /Lookout \(demo\)[^]*por revisar/.test(await text(p, '#versions'))); await p.click('#versions tr:has-text("Lookout") [data-act=review]'); check('with all its instructions', (await text(p, '#job')).length > 100);
-  await p.fill('#note', 'Leído entero'); await p.check('#creator'); await prove(); await p.locator('#dlg').screenshot({path: join(shots, 'staff-review.png')}); await p.click('#reviewForm button'); await until('approved, and that it was the creator is kept', async () => /Lookout \(demo\)[^]*aprobado/.test(await text(p, '#versions'))); await pic(p, 'agents');
-  await p.click('#versions tr:has-text("Lookout") [data-act=review]'); check('the decision can be read', (await text(p, '#dlg')).includes('es su creador')); await p.fill('#note', 'Prueba de parada'); await prove(); await p.click('#reviewForm button'); await until('disabled for everybody', async () => /Lookout \(demo\)[^]*desactivado/.test(await text(p, '#versions')));
+  await p.click('[data-sec=agentes]'); await p.waitForSelector('#versions'); check('one agent waits for a review', /Vigía \(demo\)[^]*por revisar/.test(await text(p, '#versions'))); await p.click('#versions tr:has-text("Vigía") [data-act=review]'); check('with all its instructions', (await text(p, '#job')).length > 100);
+  await p.fill('#note', 'Leído entero'); await p.check('#creator'); await prove(); await p.locator('#dlg').screenshot({path: join(shots, 'staff-review.png')}); await p.click('#reviewForm button'); await until('approved, and that it was the creator is kept', async () => /Vigía \(demo\)[^]*aprobado/.test(await text(p, '#versions'))); await pic(p, 'agents');
+  await p.click('#versions tr:has-text("Vigía") [data-act=review]'); check('the decision can be read', (await text(p, '#dlg')).includes('es su creador')); await p.fill('#note', 'Prueba de parada'); await prove(); await p.click('#reviewForm button'); await until('disabled for everybody', async () => /Vigía \(demo\)[^]*desactivado/.test(await text(p, '#versions')));
   await en(p); await pic(p, 'people-en'); await p.click('[data-sec=avisos]'); check('notices in English', (await text(p)).includes('Nothing can be changed from here')); await pic(p, 'notices-en'); await p.click('[data-sec=empresas]'); check('admin in English', (await text(p)).includes('An admin gives and takes access'));
   await p.setViewportSize({width: 390, height: 800}); await p.waitForTimeout(100); await pic(p, 'phone'); check('staff app: no sideways scroll on a phone', await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
 }
@@ -433,8 +434,8 @@ async function widgetsCheck(p, pic, inicio) {
   await inicio(); await p.locator('#osres [data-wid=vpn]').scrollIntoViewIfNeeded(); const card = await boxOf(p, '#osres [data-wid=vpn]');
   await drag(p, [card.x + 40, card.y + 30], [1150, 300]); await p.waitForSelector(W('vpn')); c = await boxOf(p, W('vpn'));
   check('a widget dragged from Inicio lands under the mouse', c.x <= 1150 && c.x + c.width >= 1150 && c.y <= 320 && c.y + c.height >= 300 && !(await p.isVisible('#osq')), JSON.stringify(c));
-  for (const id of ['analytics', 'stats', 'threat', 'detect', 'aepd', 'queue', 'bulk', 'ai', 'tree', 'find', 'logs']) { await inicio(); await p.click(`#osres [data-wid=${id}]`); await p.keyboard.press('Escape'); await p.waitForSelector(W(id)); }
-  check('every widget can be put on the panel', await p.locator('#os .w').count() === 15 || await p.locator('#os .w').count() === 16, String(await p.locator('#os .w').count()));
+  for (const id of ['analytics', 'stats', 'threat', 'detect', 'aepd', 'queue', 'bulk', 'ai', 'tree', 'find', 'logs', 'badip', 'comply', 'lead']) { await inicio(); await p.click(`#osres [data-wid=${id}]`); await p.keyboard.press('Escape'); await p.waitForSelector(W(id)); }
+  check('every widget can be put on the panel', [18, 19].includes(await p.locator('#os .w').count()), String(await p.locator('#os .w').count()));
   await pic('all-widgets');
   await p.click('#osfindb'); await p.fill('#osq', 'plazo'); await p.click('#osres [data-os=wadd]'); check('the search finds widgets', await p.locator(W('aepd')).count() === 1);
   const search = async q => { await p.click('#osfindb'); await p.fill('#osq', q); };
@@ -472,7 +473,7 @@ async function widgetsCheck(p, pic, inicio) {
   const move = async (from, to) => { const x = await boxOf(p, from), y = await boxOf(p, to); await drag(p, [x.x + 20, x.y + 15], [y.x + y.width / 2, y.y + 20]); };
   await p.waitForSelector(`${win('team')} .avail [data-chip="a:${tried.id}"] .pill2`);
   await move(`${win('team')} .avail [data-chip="a:${tried.id}"]`, `${win('team')} [data-lvl=${other}]`);
-  await until('an agent of another level is refused, with the reason', async () => (await p.textContent('#toast')).includes('otro nivel') && await assigned(other) === 0);
+  await until('an agent of another level is refused, with the reason', async () => (await p.textContent('#toast')).includes('otro puesto') && await assigned(other) === 0);
   await move(`${win('team')} .avail [data-chip="a:${tried.id}"]`, `${win('team')} [data-lvl=${tried.level}]`);
   await until('dragged onto its level: it works there', async () => await assigned(tried.level) === tried.id);
   await p.waitForSelector(`${win('team')} [data-lvl=${tried.level}] .decides`); check('and a person still decides', true); await pic('team-agent');
@@ -538,12 +539,12 @@ async function exportCheck(p, pic) {
   copyFileSync(join(shots, 'os-export.pdf'), join(shots, 'os-export-letters.pdf'));
   await get('png'); copyFileSync(join(shots, 'os-export.png'), join(shots, 'os-export-letters.png'));
   await get('pdf', true);
-  check('export: the notice inside the PDF', words().includes('free text') && !words().includes('Привет'));
+  check('export: the notice inside the PDF', words().includes('texto libre') && !words().includes('Привет'));
   await p.click(`${W('note')} [data-os=wrm]`);
   const b = await get('png');
   check('export: a PNG', b.name.endsWith('.png') && b.data.subarray(1, 4).toString() === 'PNG' && b.data.length > 20000);
   const c = await get('zip', true);
-  check('export: a zip with the data', c.name.endsWith('.zip') && c.data.subarray(0, 2).toString() === 'PK' && c.data.includes('README.txt') && c.data.includes('-tk.csv'));
+  check('export: a zip with the data', c.name.endsWith('.zip') && c.data.subarray(0, 2).toString() === 'PK' && c.data.includes('LEEME.txt') && c.data.includes('-tk.csv'));
   await p.click('#ostart'); await p.click('#osres .apg [data-v=mine]'); await p.click(`${win('mine')} [data-v=panels]`); await p.click(`${win('mine')} [data-os=minemenu] >> nth=0`);
   check('and in Mis cosas too', await p.locator('.pop [data-os=tabexport]').count() === 1); await p.keyboard.press('Escape'); await p.click(`${win('mine')} [data-os=close]`);
 }
@@ -574,8 +575,8 @@ async function landingCheck() {
     check(`${name}: and shows nothing of anybody`, !/demo|voz|web-|192\.0|\d{2,}/.test(await p.textContent('#landing .landgo')) && await p.locator('#landing .lab:visible').count() === 0);
     check(`${name}: nothing sticks out`, await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
     await p.screenshot({path: join(shots, `${name}.png`)});
-    await tongue(p, 'en'); check(`${name}: in English`, (await p.textContent('#enter')) === 'Sign in' && (await p.textContent('#landing h1')).startsWith('Security'));
-    await tongue(p, 'es');
+    await p.click('#landing [data-l=en]'); check(`${name}: in English`, (await p.textContent('#enter')) === 'Sign in' && (await p.textContent('#landing h1')).startsWith('Security'));
+    await p.click('#landing [data-l=es]');
     await p.focus('#enter'); await p.keyboard.press('Enter'); await p.waitForSelector('#email:visible'); check(`${name}: the button, also by keyboard, leads to the same sign-in`, !(await p.isVisible('#landing')));
     await p.reload(); await p.waitForSelector('#email:visible'); check(`${name}: and a reload stays on the sign-in`, !(await p.isVisible('#landing')));
     await p.context().close();
@@ -637,6 +638,11 @@ async function desktop(browser) {
   check('the console says it is a simulation', (await p.textContent(`${win('console')} h2`)).includes('simulación') && (await p.textContent(`${win('console')} .bd`)).includes('SIMULACIÓN'));
   await p.click('#dk-team'); await p.waitForSelector(`${win('team')} #soc`); await p.click(`${win('team')} [data-os=apptab][data-v=ia]`);
   await p.waitForSelector(`${win('team')} #agModels`); check('Equipo: the posts, and the model and its cost', true); await pic('team');
+  // one language everywhere, kept on the server
+  await inicio(); await p.click('#osfoot [data-os=lang]'); await p.keyboard.press('Escape');
+  check('in English', (await p.textContent(`${win('vpn')} h2`)) === 'VPN' && (await p.textContent(`${win('hosts')} h2`)) === 'Devices' && (await p.textContent('#osfindb')).includes('Search Ontagio') && await p.getAttribute('#ostart', 'aria-label') === 'Start');
+  await until('the server keeps the language', () => p.evaluate(async () => (await (await fetch('/api/state')).json()).desk.lang === 'en'));
+  await inicio(); await p.click('#osfoot [data-os=lang]'); await p.keyboard.press('Escape');
   await inicio(); await p.click('#osfoot [data-os=peek]'); check('show the desktop', await p.locator('#os .win:visible').count() === 0);
   await inicio(); await p.click('#osfoot [data-os=peek]'); await p.keyboard.press('Escape'); check('and the windows come back', await p.locator('#os .win:visible').count() === 10);
   await p.reload(); await p.waitForSelector(`${win('team')} .bd>.sec, ${win('devices')} .bd>.sec`); check('the address opens the window again', await p.locator('#os .win').count() === 1);
@@ -729,8 +735,8 @@ async function team(browser) {
   // --- jobs, notes, limits, and the way back
   const p = await as(), pic = n => p.screenshot({path: join(shots, `team-${n}.png`)}), box = s => p.textContent(s);
   const app = async id => { if (!(await p.isVisible('#osq'))) await p.click('#ostart'); await p.click(`#osres .apg [data-v=${id}]`); await p.waitForSelector(`${win(id)} .bd>.sec`); };
-  await p.click('#ostart'); await p.waitForSelector('#osagents .item'); check('Inicio shows the agents', await p.locator('#osagents .item').count() === 2 && /Ontagio L1[^]*Clasificar/.test(await box('#osagents'))); await pic('inicio');
-  await p.fill('#osq', 'clasif'); await p.fill('#osq', 'agente'); await p.waitForSelector('#osres [data-os=agents]'); check('and the search finds them', await p.locator('#osres [data-os=agents]').count() === 2);
+  await p.click('#ostart'); await p.waitForSelector('#osagents .item'); check('Inicio shows the agents', await p.locator('#osagents .item').count() === 4 && /Ontagio L1[^]*Clasificar/.test(await box('#osagents'))); await pic('inicio');
+  await p.fill('#osq', 'clasif'); await p.fill('#osq', 'agente'); await p.waitForSelector('#osres [data-os=agents]'); check('and the search finds them', await p.locator('#osres [data-os=agents]').count() === 4);
   await p.click('#osres [data-os=agents]:has-text("Ontagio L2")'); await p.waitForSelector(`${win('team')} [data-install="2"]`); check('a click opens them in Equipo', true);
   await p.click('[data-install="2"] [data-ag=settings]'); await p.waitForSelector('#agSettings'); await p.check('[name=agWhere][value=some]'); await p.click('#agSettings button.btn');
   await until('no service is not a choice', async () => (await box('#toast')).includes('al menos un servicio'));
@@ -747,10 +753,30 @@ async function team(browser) {
   await p.reload(); await p.waitForSelector(`${win('team')} [data-lvl=L2]`);
   const ticket = async n => { await p.keyboard.press('Control+k'); await p.fill('#osq', '#' + n); await p.waitForSelector(`#osres [data-os=ticket][data-v="${n}"]`); await p.click(`#osres [data-os=ticket][data-v="${n}"]`); await p.waitForSelector('#socBox'); };
   await ticket(kept); check('the other one says why it stayed', (await box('#socBox')).includes('quería pasarla de nivel') && (await box('#dlg')).includes('L2')); await p.click('#dlg [data-act=close]');
-  await ticket(up); await p.click('#socSteps summary'); check('who passed it up, with which model and why', /L2 → L3[^]*Ontagio L2 · invented · #\d+: Invented answer/.test(await box('#socSteps')));
+  await ticket(up); await p.click('#socSteps summary'); check('who passed it up, with which model and why', /L2 → L3[^]*Ontagio L2 · inventado · #\d+: Respuesta inventada/.test(await box('#socSteps')));
   await p.click('#socBox details:has(#socPass) summary'); await p.selectOption('#socWho', 'back'); await p.locator('#dlg').screenshot({path: join(shots, 'team-back.png')}); await p.fill('#socWhy', 'Era una prueba mía'); await p.click('#socPass button.btn');
   await until('a person sends it back, and no agent takes it again', async () => p.evaluate(async n => { const s = await (await fetch('/api/state')).json(), t = s.tickets.find(t => t.number === n); return t.stage === 'L2' && s.soc.tickets[n].reason === 'Era una prueba mía' && !s.soc.tickets[n].back; }, up));
-  await app('mine'); await p.click('[data-os=minetab][data-v=agents]'); check('Mis cosas has the agents', await p.locator('#mineAgents [data-my-agent]').count() === 2 && /Investigar[^]*voz-demo/.test(await box('#mineAgents'))); await pic('mine');
+  // the two positions beside the levels: tried, given their place, asked on a button; the widgets show the facts and what was said
+  await p.click(`${win('team')} [data-os=apptab][data-v=ia]`);
+  for (const [n, l] of [[3, 'AEPD'], [4, 'LEAD']]) {
+    await p.click(`[data-install="${n}"] [data-ag=try]`); await until(`the agent for ${l} is tried`, () => p.locator(`[data-install="${n}"] [data-ag=assign]`).count(), 20000);
+    if (l === 'LEAD') { check('the trial shows the answers of a position, and leads to no real alert', /Vio lo importante/.test(await box('[data-install="4"] [data-tries]')) && await p.locator('[data-install="4"] [data-tries] [data-ticket]').count() === 0); await p.locator('[data-install="4"]').screenshot({path: join(shots, 'team-position-trial.png')});
+      await p.click('[data-install="4"] [data-ag=settings]'); await p.selectOption('#agRhythm', 'weekly'); check('it has no choice of services', await p.locator('[name=agWhere]').count() === 0); await p.locator('#dlg').screenshot({path: join(shots, 'team-rhythm.png')}); await p.click('#agSettings button.btn');
+      await until('how often it looks is saved', async () => /una vez a la semana/.test(await box('[data-install="4"] [data-jobs]'))); }
+    await p.click(`[data-install="${n}"] [data-ag=assign]`); await until(`it has the position ${l}`, async () => (await box(`[data-install="${n}"]`)).includes('trabajando'));
+  }
+  await p.click(`${win('team')} [data-os=apptab][data-v=soc]`); check('Equipo shows the two positions', /Cumplimiento \/ AEPD[^]*Ontagio AEPD[^]*Decide/.test(await box(`${win('team')} [data-lvl=AEPD]`)) && /Responsable del SOC[^]*Ontagio SOC manager/.test(await box(`${win('team')} [data-lvl=LEAD]`)));
+  await p.locator(`${win('team')} [data-lvl=LEAD]`).scrollIntoViewIfNeeded(); await pic('positions');
+  await until('both have looked by themselves', async () => p.evaluate(async () => { const s = await (await fetch('/api/state')).json(); return s.duties.positions.every(x => x.last[0]?.state === 'answered'); }), 45000);
+  await p.click(`${win('team')} [data-os=close]`); await p.waitForSelector(win('team'), {state: 'detached'});
+  for (const id of ['badip', 'comply', 'lead']) { await p.click('#ostart'); await p.click(`#osres [data-wid=${id}]`); await p.keyboard.press('Escape'); await p.waitForSelector(W(id)); await p.locator(W(id)).screenshot({path: join(shots, `team-w-${id}.png`)}); }
+  const inside = id => box(W(id));
+  await until('widget: the manager, with the facts and what the agent said', async () => /Responsable[^]*Últimos 7 días[^]*Ontagio SOC manager[^]*INVENTADO/.test(await inside('lead')));
+  check('widget: compliance, with the clock and what is missing', /Caso #1[^]*Faltan[^]*Ontagio AEPD[^]*INVENTADO/.test(await inside('comply'))); check('widget: listed addresses that came', /2 direcciones en la lista[^]*203\.0\.113\.45[^]*solo lo intentó/.test(await inside('badip')) && (await inside('badip')).includes('198.51.100.23'));
+  await pic('widgets');
+  await p.locator(`${W('lead')} [data-ag=duty]`).scrollIntoViewIfNeeded(); await p.click(`${W('lead')} [data-ag=duty]`); await until('asked again on the button, or told to wait', async () => /Preguntando|Espera un poco/.test(await box('#toast')));
+  await p.locator(`${W('badip')} [data-ticket]`).first().press('Enter'); check('an alert says that its address is listed', await p.locator('#dlg [data-known-bad]').count() === 1); await p.click('#dlg [data-act=close]');
+  await app('team'); await app('mine'); await p.click('[data-os=minetab][data-v=agents]'); check('Mis cosas has the agents', await p.locator('#mineAgents [data-my-agent]').count() === 4 && /Investigar[^]*voz-demo/.test(await box('#mineAgents'))); await pic('mine');
   for (const width of [1100, 760, 390]) {
     await p.setViewportSize({width, height: 800}); await p.waitForTimeout(150);
     const fits = () => p.evaluate(() => document.documentElement.scrollWidth <= innerWidth && [...document.querySelectorAll('#os .win:not([hidden]) .bd')].every(b => b.scrollWidth <= b.clientWidth + 1));
@@ -794,45 +820,8 @@ async function team(browser) {
   const a = await as(s => { s.user.role = 'analyst'; s.catalog.limits.warn = {month: 100, day: 100}; });
   await a.click('#ostart'); check('an analyst sees no agents, costs or warnings of them', await a.locator('#osagents, #osal .aidot').count() === 0); await a.context().close();
 }
-// Every page as it is shipped: no word of Spanish in a text, a label or a hint, and nothing to change the language with.
-async function english(browser) {
-  const SPANISH = /[áéíóúñ¿¡«»]|\b(el|los|las|del|una|con|para|por|sin|que|está|esta|este|tus?|alertas?|servicios?|equipos?|agentes|caso|casos|panel nuevo|guardar|cerrar|abrir|entrar|añadir|quitar|cambiar|nuevo|nueva|hoy|ahora|personas?|gravedad|puerto|clave|inventad[oa])\b/i;
-  const look = async (p, name) => {
-    const found = await p.evaluate(source => { const re = new RegExp(source, 'i'), out = [];
-      const seen = e => { const s = e?.closest('[hidden]'); return e && !s && !['SCRIPT', 'STYLE'].includes(e.tagName); };
-      const walk = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT); while (walk.nextNode()) { const t = walk.currentNode; if (seen(t.parentElement) && re.test(t.data.replace(/Demo Este|demo-este/g, ''))) out.push(t.data.trim().slice(0, 90)); }
-      for (const e of document.querySelectorAll('[aria-label],[title],[placeholder]')) for (const k of ['aria-label', 'title', 'placeholder']) { const v = e.getAttribute(k); if (v && seen(e) && re.test(v)) out.push(`${k}: ${v.slice(0, 90)}`); }
-      if (document.querySelector('[data-l], .langseg, [data-os=lang]')) out.push('a language switch'); if (document.documentElement.lang !== 'en') out.push('html lang'); return [...new Set(out)]; }, SPANISH.source);
-    check(`English only: ${name}`, !found.length, found.slice(0, 12).join(' | '));
-  };
-  const {pw, mails} = await demoServer(ENGLISH), p = await open(browser, ENGLISH, wide, false, 'classic', false, true);
-  await p.waitForSelector('#enter:visible'); await look(p, 'first page'); await p.click('#enter'); await p.waitForSelector('#email:visible'); await look(p, 'sign-in');
-  await login(p, 'demo@example.com', pw, async () => { const m = await mails(); check('English only: the e-mail', !SPANISH.test(m), m.slice(0, 200)); return m; });
-  for (const sec of await p.$$eval('#nav [data-sec]', all => all.map(e => e.dataset.sec))) { await p.click(`#nav [data-sec=${sec}]`); await p.waitForTimeout(150); await look(p, sec); }
-  await p.click('#nav [data-sec=tickets]'); await p.click('#content .kc >> nth=0'); await p.waitForSelector('#dlg[open]'); await look(p, 'a ticket'); await p.click('#dlg [data-act=close]');
-  await p.click('#nav [data-sec=incidentes]'); await p.click('#content [data-case]:visible'); await p.waitForSelector('#dlg[open]'); await look(p, 'a breach case');
-  check('the PDF is in Spanish unless a person changes it', await p.inputValue('#pdfLang') === 'es');
-  const report = async code => { await p.selectOption('#pdfLang', code); const d = p.waitForEvent('download'); await p.click('[data-cact=pdf]'); return readFileSync(await (await d).path()).toString('latin1'); };
-  const inEnglish = await report('en'), inSpanish = await report('es'); await p.locator('#dlg').screenshot({path: join(shots, 'case-language.png')}); writeFileSync(join(shots, 'case-es.pdf'), inSpanish, 'latin1');
-  check('the PDF of a case in English', inEnglish.includes('DRAFT, NOT APPROVED') && inEnglish.includes('Nature of the breach') && !/BORRADOR|PENDIENTE|inventados/.test(inEnglish));
-  check('the PDF of a case in Spanish', inSpanish.includes('BORRADOR SIN APROBAR') && inSpanish.includes('Posibles consecuencias') && inSpanish.includes('DEMO: datos inventados') && !/DRAFT|PENDING|Nature of/.test(inSpanish)); await p.click('#dlg [data-act=close]');
-  await p.click('#nav [data-sec=agentes]'); await p.click('#content [data-svc=new]'); await p.waitForTimeout(200); await look(p, 'a new service');
-  await p.click('#nav [data-sec=ia]'); await p.click('[data-install="1"] [data-ag=try]'); await until('English only: the trial ends', async () => await p.locator('[data-install="1"] [data-ag=assign]').count(), 20000); await look(p, 'answers of an agent');
-  await p.click('[data-ag=build]'); await look(p, 'a wish'); await p.fill('#agWish', 'Watch the sign-ins at night'); await p.click('#agBuild button'); await p.waitForSelector('#agMake', {timeout: 15000}); await look(p, 'a written agent'); await p.click('#dlg [data-act=close]');
-  await p.evaluate(() => localStorage.setItem('ontagio-ui', 'os')); const q = await p.context().newPage(); await q.addInitScript(() => localStorage.setItem('ontagio-ui', 'os'));
-  await q.goto(`http://localhost:${ENGLISH}`); await q.waitForSelector('#ostabs .ptab'); await look(q, 'the desktop'); await q.screenshot({path: join(shots, 'english.png')}); await q.click('#ostart'); await q.waitForSelector('#osres'); await look(q, 'Start');
-  const apps = await q.$$eval('#osres .apg [data-v]', all => all.map(e => e.dataset.v)); await q.keyboard.press('Escape');
-  for (const id of apps) { await q.click('#ostart'); await q.click(`#osres .apg [data-v=${id}]`); await q.waitForSelector(`${win(id)} .bd`); await q.waitForTimeout(150); await look(q, `window ${id}`); if (await q.isVisible(`${win(id)} [data-os=close]`)) await q.click(`${win(id)} [data-os=close]`); }
-  await p.context().close();
-  // the app of the staff
-  const d = start(['-m', 'ontagio', 'serve-staff', '--demo', '--port', String(ENGLISH + 1)], {ONTAGIO_DB: `ontagio_demo_${ENGLISH + 1}`}); await until('the staff demo starts, in English', async () => (await fetch(`http://localhost:${ENGLISH + 1}/healthz`)).ok, 30000);
-  const secret = /password for all three: (\S+)/.exec(d.out)[1], a = await open(browser, ENGLISH + 1, wide, false, 'classic', true, true); await look(a, 'staff sign-in');
-  await enrol(a, 'admin@example.com', secret, /admin@example\.com\s+(\S+)/.exec(d.out)[1]);
-  for (const sec of await a.$$eval('#nav [data-sec]', all => all.map(e => e.dataset.sec))) { await a.click(`#nav [data-sec=${sec}]`); await a.waitForTimeout(400); await look(a, `staff ${sec}`); }
-  await a.context().close();
-}
-const guard = async f => { const b = await chrome(![cases, soc, agents, desktop, team, english].includes(f)); browsers.push(b); try { await f(b); } catch (e) { check(f.name, false, e.stack); } await b.close(); };
-const parts = {board, cases, soc, agents, real, staff, os: desktop, team, english}, only = process.argv[2];
+const guard = async f => { const b = await chrome(![cases, soc, agents, desktop, team].includes(f)); browsers.push(b); try { await f(b); } catch (e) { check(f.name, false, e.stack); } await b.close(); };
+const parts = {board, cases, soc, agents, real, staff, os: desktop, team}, only = process.argv[2];
 await Promise.all(Object.entries(parts).filter(([k]) => !only || k === only).map(async ([k, f]) => { const t = Date.now(); await guard(f); console.log(`     ${k}: ${((Date.now() - t) / 1000).toFixed(1)} s`); }));
 check('no page errors and no outside requests', !problems.length, problems.slice(0, 6).join(' | '));
 await finish(failed ? 1 : 0);

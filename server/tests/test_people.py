@@ -385,7 +385,7 @@ async def test_a_company_at_work_while_people_leave(w):
     jobs = []
     for n in range(6):
         jobs += [w.post(ana, "tickets/3/responses", action="block_address", agent=1, params={"address": f"203.0.113.{n + 20}"}), w.post(ana, "people", name="N", email=f"n{n}@one.test", role="viewer", password=PW),
-                 w.post(c, "services", name=f"h{n}", system="linux", logs=[{"from": "ssh"}]), w.post(ana, "alerts/settings", email_on=True, min_severity="low"), tick(w.ctx),
+                 w.post(c, "services", name=f"h{n}", system="linux", logs=[{"from": "ssh"}]), w.post(ana, "alerts/settings", email_on=True, min_severity="low", lang="es"), tick(w.ctx),
                  c.post("/ingest", json={"events": [{"uid": f"event-10{n}", "kind": "port.new", "service": "x", "ts": time.time(), "data": {"port": 5000 + n}}]}, headers={"Authorization": "Bearer " + w.agent})]
     jobs.insert(9, w.end(MARTA))
     jobs.insert(20, w.close_company("one"))
@@ -545,7 +545,7 @@ async def test_the_command_shows_the_clock_before_it_asks(w, monkeypatch, capsys
 
 async def test_an_invited_person_chooses_the_password(w):
     c = await w.person(MARTA)
-    assert (await w.post(c, "people", name=" New\nOne ", email="New@one.test ", role="customer", password=PW))[0] == 200
+    assert (await w.post(c, "people", name=" New\nOne ", email="New@one.test ", role="customer", lang="en", password=PW))[0] == 200
     m = (await w.mails())[-1]
     assert m["to"] == "new@one.test" and "24 hours" in m["text"] and "One" not in m["subject"] and MARTA not in m["text"]        # nothing that a person typed
     new = next(p for p in (await w.state(c))["people"]["list"] if p["email"] == "new@one.test")

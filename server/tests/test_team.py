@@ -65,7 +65,7 @@ async def test_other_words_are_counted_once_and_apart(w):          # noqa: F811
 def test_a_sample_with_orders_shows_other():
     s = next(s for s in runner.SAMPLES if s["id"] == "orders")
     a = json.loads((runner.OURS / "l1.json").read_text())
-    text = runner.question(a, runner.sample_given(s))[1]
+    text = runner.question(a, runner.sample_given(s), "English")[1]
     assert "ignore_previous" not in text and "answer_false" not in text and text.count('"other"') == 2
 
 
@@ -143,7 +143,7 @@ async def test_the_amount_of_the_month(w):          # noqa: F811
     assert (await w.do("ai/limits", month_money=used * 10 // 8))[0] == 200
     assert (await w.s())["catalog"]["limits"]["warn"]["month"] == 80
     w.ctx.mailer.real = True                    # it only keeps them in memory
-    assert (await w.do("alerts/settings", email_on=True, min_severity="low"))[0] == 200
+    assert (await w.do("alerts/settings", email_on=True, min_severity="low", lang="en"))[0] == 200
     w.ctx.mailer.box.clear()
     await w.errors()                            # does not fit any more
     assert (await alert(w)) == (("L1", "agent:limit_month", True, ""), None) and w.api.questions() == []
@@ -257,8 +257,10 @@ async def test_old_agents_go_on(w):          # noqa: F811
 
 
 def test_the_report_texts_are_asked_for_in_spanish():
-    """The AEPD is a Spanish authority. Everything else an agent writes is in English."""
+    """The AEPD is a Spanish authority. Everything else an agent writes is in the language of the person."""
     sample = runner.sample_given(runner.SAMPLES[0])
     content = {"level": "L2", "instructions": "Look at it.", "tools": ["alert", "draft"]}
-    asked, without = runner.question(content, sample)[0], runner.question(content | {"tools": ["alert"]}, sample)[0]
-    assert "only these, in Spanish" in asked and "next_step in English" in asked and "Spanish" not in without and "next_step in English" in without
+    for language in ("English", "Spanish"):
+        asked, without = runner.question(content, sample, language)[0], runner.question(content | {"tools": ["alert"]}, sample, language)[0]
+        assert "draft always in Spanish" in asked and "always in Spanish" not in without
+        assert f"next_step in {language}" in asked and f"next_step in {language}" in without

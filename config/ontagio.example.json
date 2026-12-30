@@ -12,6 +12,8 @@
   "runner": {"timeout_seconds": 60, "at_once": 4, "runs_per_hour": 60},
   "_catalog": "docs/agents.md. second_approval: true means that two people of the staff must approve an agent, and its creator does not count. Must be true before the first real customer.",
   "catalog": {"second_approval": false, "submissions_per_day": 10},
+  "_badlist": "docs/watch.md. A public list of bad addresses, downloaded every so many hours and compared here; nothing is sent. on: false switches it off.",
+  "badlist": {"on": true, "url": "https://raw.githubusercontent.com/stamparm/ipsum/master/levels/3.txt", "hours": 24},
   "_response": "own_addresses: the public addresses or networks of this Ontagio server; nobody may ask to block them. minutes: how long a request waits for approval.",
   "response": {"own_addresses": [], "minutes": 30},
   "_mcp": "docs/mcp.md. per_minute: requests per key. origins: other web pages that may send requests, for example https://ai.your-domain.es; normally none.",

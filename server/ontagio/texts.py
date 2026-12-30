@@ -1,6 +1,4 @@
-"""Texts of the e-mails. Ontagio speaks English only: LANG. The Spanish texts are kept, and nothing uses them."""
-
-LANG = "en"
+"""Texts of the e-mails, in Spanish and English."""
 
 FOOT = {"es": "\n\nOntagio. Nadie de Ontagio te pedirá nunca un código ni tu contraseña.\n",
         "en": "\n\nOntagio. Nobody from Ontagio will ever ask you for a code or your password.\n"}
@@ -41,6 +39,7 @@ MAIL = {
 }
 
 
-def mail(kind, **values):
-    subject, text = MAIL[kind][LANG]
-    return subject, text.format(**values) + FOOT[LANG]
+def mail(kind, lang, **values):
+    lang = lang if lang in ("es", "en") else "es"
+    subject, text = MAIL[kind][lang]
+    return subject, text.format(**values) + FOOT[lang]

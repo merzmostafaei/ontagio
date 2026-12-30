@@ -9,10 +9,10 @@ A module may define:
 """
 import logging
 
-from . import alerts, billing, builder, catalog, claude_code, desk, export, mcp, people, response, runner, search, services, soc, triage, wazuh
+from . import alerts, badlist, billing, builder, catalog, claude_code, desk, duties, export, mcp, people, response, runner, search, services, soc, triage, wazuh
 
 log = logging.getLogger("ontagio")
-ALL = {"services": services, "wazuh": wazuh, "alerts": alerts, "soc": soc, "runner": runner, "claude_code": claude_code, "catalog": catalog, "builder": builder, "triage": triage, "mcp": mcp, "response": response, "billing": billing, "people": people, "desk": desk, "search": search, "export": export}
+ALL = {"services": services, "wazuh": wazuh, "alerts": alerts, "soc": soc, "runner": runner, "claude_code": claude_code, "catalog": catalog, "builder": builder, "duties": duties, "badlist": badlist, "triage": triage, "mcp": mcp, "response": response, "billing": billing, "people": people, "desk": desk, "search": search, "export": export}
 
 
 def defaults():
@@ -34,4 +34,6 @@ async def tick(ctx):
 
 
 async def state(ctx, con, user):
-    return {name: await m.state(ctx, con, user) for name, m in ALL.items() if hasattr(m, "state")}
+    # What the agents answered comes first: one that ends while we read must not show its answer without what follows from it (soc: "suggested").
+    names = sorted((n for n, m in ALL.items() if hasattr(m, "state")), key=lambda n: n != "catalog")
+    return {n: await ALL[n].state(ctx, con, user) for n in names}

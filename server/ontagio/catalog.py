@@ -8,7 +8,7 @@ import re
 
 from psycopg.types.json import Jsonb
 
-from . import agents_format, auth, claude_code, ingest, models, outgoing, runner, soc
+from . import agents_format, auth, claude_code, duties, ingest, models, outgoing, runner, soc
 from .db import audit, one, rows
 from .errors import Refused
 from .web_tools import USER, answer, body_of
@@ -22,7 +22,9 @@ MOST = 20                       # installed agents of one company
 
 def put_ours(con):
     """Our own agents come with the program and go the same way as all others: a fixed version, accepted by each user. con: a superuser's connection, at the start."""
-    for f in sorted(runner.OURS.glob("l[123].json")):
+    for f in (runner.OURS / f"{level.lower()}.json" for level in (*agents_format.LEVELS, *agents_format.POSITIONS)):
+        if not f.exists():
+            continue
         raw = f.read_bytes()
         a, digest = agents_format.read(raw), hashlib.sha256(raw).hexdigest()
         with con.transaction():
@@ -149,8 +151,11 @@ async def settings(con, org, i, b):
             raise LookupError
     if not isinstance(draft, bool) or not isinstance(note, str) or len(note := note.replace("\r\n", "\n").strip()) > 500 or agents_format.hidden(note, lines=True) or re.search(r"(job|note)\s*>", note, re.I):
         raise Refused("bad_note")
-    await con.execute("UPDATE agent_installs SET services=%s,draft=%s,note=%s WHERE org_id=%s AND id=%s", (services, draft, note, org, i["id"]))
-    return {"services": services or "all", "draft": draft, "note": len(note)}
+    rhythm = b.get("rhythm", i["rhythm"])
+    if "rhythm" in b and rhythm not in duties.RHYTHMS.get(i["level"], ()) or services is not None and i["level"] in agents_format.POSITIONS:
+        raise Refused("bad_rhythm")
+    await con.execute("UPDATE agent_installs SET services=%s,draft=%s,note=%s,rhythm=%s WHERE org_id=%s AND id=%s", (services, draft, note, rhythm, org, i["id"]))
+    return {"services": services or "all", "draft": draft, "note": len(note), "rhythm": rhythm}
 
 
 async def change(con, r, me, n, b):
@@ -186,7 +191,8 @@ async def change(con, r, me, n, b):
             raise Refused("agent_stopped")
         if ready["c"]["kind"] == "claude_code" and not r.models.helpers.on(org, ready["c"]["id"]):
             raise Refused("helper_off")
-        if await one(con, "SELECT 1 FROM agent_runs WHERE org_id=%s AND install_id=%s AND ticket_id IS NULL AND asked_at>now()-interval '20 seconds'", (org, n)):
+        if await one(con, "SELECT 1 FROM agent_runs WHERE org_id=%(o)s AND install_id=%(n)s AND ticket_id IS NULL AND asked_at>now()-interval '20 seconds' UNION ALL "
+                          "SELECT 1 FROM agent_duties WHERE org_id=%(o)s AND install_id=%(n)s AND sample<>'' AND asked_at>now()-interval '20 seconds'", {"o": org, "n": n}):
             raise Refused("wait_a_little")
     elif action == "settings":
         details = await settings(con, org, i, b)
@@ -270,7 +276,7 @@ def setup(app, ctx):
     app.router.add_post("/api/ai/installs", add)
     app.router.add_post("/api/ai/installs/{n:[0-9]{1,9}}", edit)
     app.router.add_post("/api/ai/catalog", offer)
-    app.router.add_post("/api/soc/levels/{level:L[123]}", level)
+    app.router.add_post("/api/soc/levels/{level:L[123]|AEPD|LEAD}", level)
     app.router.add_get("/api/ai/runs/{n:[0-9]{1,18}}", run)
 
 
@@ -284,7 +290,7 @@ async def limits_of(con, org):
 
 async def state(ctx, con, user):
     org = user["org_id"]
-    installs = await rows(con, "SELECT i.id,i.version_id,i.connection_id,i.state,i.why,i.tried_at,i.accepted_at,i.services,i.draft,i.note FROM agent_installs i WHERE i.org_id=%s AND i.state<>'removed' ORDER BY i.id", (org,))
+    installs = await rows(con, "SELECT i.id,i.version_id,i.connection_id,i.state,i.why,i.tried_at,i.accepted_at,i.services,i.draft,i.note,i.rhythm FROM agent_installs i WHERE i.org_id=%s AND i.state<>'removed' ORDER BY i.id", (org,))
     versions = await rows(con, f"SELECT {VERSION},v.submitted_org IS NOT NULL AND v.submitted_org=%s AS mine FROM agent_versions v JOIN agent_definitions d ON d.id=v.definition_id ORDER BY v.id DESC LIMIT 300", (org,))
     newest = {}
     for v in versions:
@@ -296,11 +302,12 @@ async def state(ctx, con, user):
         by[v["id"]] = v
         up = newest.get((v["definition_id"], v["level"]))
         i["update"] = up if up and up > v["id"] else None
-        last = await rows(con, "SELECT id,state,error,asked_at FROM agent_runs WHERE org_id=%s AND install_id=%s AND ticket_id IS NOT NULL AND state<>'asked' ORDER BY id DESC LIMIT 3", (org, i["id"]))
+        real = "agent_duties WHERE sample=''" if v["level"] in agents_format.POSITIONS else "agent_runs WHERE ticket_id IS NOT NULL"
+        last = await rows(con, f"SELECT id,state,error,asked_at FROM {real} AND org_id=%s AND install_id=%s AND state<>'asked' ORDER BY id DESC LIMIT 3", (org, i["id"]))
         i["failing"] = last[0]["error"] if len(last) == 3 and all(x["state"] == "failed" for x in last) else ""
     keep = {i["version_id"] for i in installs} | {i["update"] for i in installs}
     month = "month=date_trunc('month',now() AT TIME ZONE 'UTC')::date"
-    cost = {r["level"]: r for r in await rows(con, f"SELECT level,sum(COALESCE(money,reserved_money))::bigint AS money,sum(COALESCE(tokens,reserved_tokens))::bigint AS tokens,count(*) AS runs FROM agent_runs WHERE org_id=%s AND {month} GROUP BY level", (org,))}
+    cost = {r["level"]: r for r in await rows(con, f"SELECT level,sum(COALESCE(money,reserved_money))::bigint AS money,sum(COALESCE(tokens,reserved_tokens))::bigint AS tokens,count(*) AS runs FROM (SELECT org_id,month,level,money,reserved_money,tokens,reserved_tokens FROM agent_runs UNION ALL SELECT org_id,month,level,money,reserved_money,tokens,reserved_tokens FROM agent_duties) x WHERE org_id=%s AND {month} GROUP BY level", (org,))}
     show = "r.id,r.level,r.state,r.error,r.result,r.confidence,r.priority,r.reason,r.next_step,r.evidence,r.asked_at,r.finished_at,r.model,r.simulated,r.money,r.version_id,x.names,x.sent<>'' AS text"
     runs = {}
     for r in await rows(con, f"SELECT * FROM (SELECT DISTINCT ON (r.ticket_id,r.level) t.number,{show} FROM agent_runs r JOIN tickets t ON t.org_id=r.org_id AND t.id=r.ticket_id LEFT JOIN agent_texts x ON x.org_id=r.org_id AND x.run_id=r.id "
@@ -311,11 +318,12 @@ async def state(ctx, con, user):
     for r in await rows(con, f"SELECT DISTINCT ON (r.install_id,r.sample) r.install_id,r.sample,{show} FROM agent_runs r JOIN agent_installs i ON i.org_id=r.org_id AND i.id=r.install_id AND i.state<>'removed' AND i.version_id=r.version_id "
                         "AND i.connection_id=r.connection_id LEFT JOIN agent_texts x ON x.org_id=r.org_id AND x.run_id=r.id WHERE r.org_id=%s AND r.ticket_id IS NULL ORDER BY r.install_id,r.sample,r.id DESC", (org,)):
         tries.setdefault(r.pop("install_id"), []).append(r)
+    tries |= await duties.tries(con, org)
     for v in keep - {None} - set(by):
         by[v] = await one(con, f"SELECT {VERSION},false AS mine FROM agent_versions v JOIN agent_definitions d ON d.id=v.definition_id WHERE v.id=%s", (v,))
     return {"mine": user["role"] == "customer", "demo": ctx.demo, "connections": [c | ({"helper_on": ctx.runner.models.helpers.on(org, c["id"])} if c["kind"] == "claude_code" else {}) for c in await models.view(con, org)], "installs": installs,
             "versions": {n: {k: x for k, x in v.items() if k != "content"} | ({"about": {k: v["content"][k] for k in ("instructions", "tools", "model")}} if v["content"] else {}) for n, v in by.items() if v},
             "catalog": [v["id"] for v in versions if newest.get((v["definition_id"], v["level"])) == v["id"]], "submitted": [v["id"] for v in versions if v["mine"] and v["state"] != "private"],
             "assigned": {r["level"]: r["install_id"] for r in await rows(con, "SELECT level,install_id FROM soc_levels WHERE org_id=%s AND install_id IS NOT NULL", (org,))},
-            "limits": await limits_of(con, org), "cost": cost, "runs": runs, "tries": tries, "samples": [{k: s[k] for k in ("id", "levels", "title", "expect")} for s in runner.SAMPLES],
+            "limits": await limits_of(con, org), "cost": cost, "runs": runs, "tries": tries, "samples": [{k: s[k] for k in ("id", "levels", "title", "expect")} for s in (*runner.SAMPLES, *duties.SAMPLES)],
             "claude": [{"model": m, "input": p[0], "output": p[1]} for m, p in models.CLAUDE.items()], "price_checked": models.PRICE_CHECKED} | ({"helper_program": claude_code.program()} if user["role"] == "customer" else {})

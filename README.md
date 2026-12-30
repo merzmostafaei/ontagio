@@ -42,10 +42,10 @@ open ports and disk/CPU/memory use; never log lines, user names or session ids.
 
 ## Works now
 
-Two-step sign-in (e-mail approval with a number, code, or authenticator app), remembered devices, several companies kept apart, agents, ten detection rules, tickets L1/L2/L3 with a person for each level, breach cases with the 72 h clock,
-the separate app for Ontagio's own staff (`docs/staff.md`), alerts by e-mail and Telegram (off until you give them an account: `docs/alerts.md`), AEPD draft with approval and PDF, the dashboard with saved layout, English only, activity log.
+Two-step sign-in (e-mail approval with a number, code, or authenticator app), remembered devices, several companies kept apart, agents, detection rules, a daily public list of bad addresses compared on this computer (`docs/watch.md`), tickets L1/L2/L3 with a person for each level, breach cases with the 72 h clock,
+the separate app for Ontagio's own staff (`docs/staff.md`), alerts by e-mail and Telegram (off until you give them an account: `docs/alerts.md`), AEPD draft with approval and PDF, the dashboard with saved layout, ES/EN, activity log.
 
-Also built, but tried only with stand-ins (`docs/report.md`): AI agents for L1 to L3 with their catalog (`docs/agents.md`; everything also works without them), the MCP server, the Wazuh intake, WireGuard templates, the response
+Also built, but tried only with stand-ins (`docs/report.md`): AI agents for L1 to L3, compliance and the SOC manager with their catalog (`docs/agents.md`; everything also works without them), the MCP server, the Wazuh intake, WireGuard templates, the response
 console (simulation only), plans with a mock payment provider, and the files for a server (`docs/deploy.md`). AI, alerts and payments are off until you turn them on.
 
 ## Not done

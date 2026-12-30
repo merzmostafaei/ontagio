@@ -6,7 +6,7 @@ from datetime import timedelta
 
 from psycopg.types.json import Jsonb
 
-from . import watch
+from . import badlist, watch
 from .db import ago, audit, lock_org, next_number, now, one, rows
 from .watch import SEVERITIES
 
@@ -37,6 +37,8 @@ def mark(con):
 async def raise_ticket(con, org_id, agent_id, rule, key, severity, ts, count, data):
     """agent_id None: Ontagio itself opens the ticket. The caller holds lock_org. While a ticket is open the same thing only counts up on it;
     if it is more serious this time, the ticket becomes so. It never becomes less serious by itself."""
+    if badlist.is_known(data.get("src_ip")):           # on the public list: a remark, and never the lowest severity
+        data, severity = data | {"known_bad": True}, max(severity, "medium", key=SEVERITIES.index)
     dedupe = f"{rule}:{agent_id or 0}:{key}"
     old = await one(con, "UPDATE tickets SET count=count+1,last_ts=GREATEST(last_ts,%s),hint='' WHERE org_id=%s AND dedupe=%s AND stage<>'closed' RETURNING id,number,severity,stage",
                     (ts, org_id, dedupe))
@@ -101,6 +103,19 @@ async def _recent(con, org_id, agent_id, kind, ts, src_ip, service):
 
 async def on_event(con, org_id, agent_id, e):
     """e: a stored event as a dict (kind, ts, service, src_ip, data)."""
+    await _on_event(con, org_id, agent_id, e)
+    ip, ts = e["src_ip"], e["ts"]
+    if not badlist.is_known(ip) or e["kind"] == "test.event":
+        return
+    await badlist.note(con, org_id, agent_id, e)
+    # Trying alone opens nothing: listed addresses knock on every server all day, and the other rules count that. Getting in does, unless a serious alert says so already.
+    if e["kind"] in badlist.ENTERED and not await one(con, "SELECT 1 FROM tickets WHERE org_id=%s AND agent_id=%s AND rule<>'bad_address' AND data->>'src_ip'=%s AND stage<>'closed' AND severity IN ('high','critical') AND last_ts>=%s",
+                                                      (org_id, agent_id, ip, ts)):
+        severity, more = watch.weigh("bad_address", "high", await _has(con, org_id, agent_id))
+        await raise_ticket(con, org_id, agent_id, "bad_address", ip, severity, ts, 1, {"src_ip": ip, "service": e["service"], **more})
+
+
+async def _on_event(con, org_id, agent_id, e):
     kind, ts, ip, service = e["kind"], e["ts"], e["src_ip"], e["service"]
     if kind in watch.EVENTS or kind == watch.OWN:
         await _optional(con, org_id, agent_id, e, await _has(con, org_id, agent_id))
@@ -150,6 +165,7 @@ async def tick(con, org_id, retention_days):
     events hold IP addresses, and nothing else of its records may change any more."""
     await lock_org(con, org_id)
     await con.execute("DELETE FROM events WHERE org_id=%s AND ts<%s", (org_id, ago(retention_days * 86400)))
+    await con.execute("DELETE FROM bad_seen WHERE org_id=%s AND last_ts<%s", (org_id, ago(retention_days * 86400)))
     if not await one(con, "SELECT 1 FROM orgs WHERE id=%s AND deactivated_at IS NULL", (org_id,)):
         return
     for a in await rows(con, "SELECT * FROM agents WHERE org_id=%s AND revoked IS NULL AND last_seen IS NOT NULL", (org_id,)):

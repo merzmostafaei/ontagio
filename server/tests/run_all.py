@@ -33,7 +33,7 @@ def main():
     more = [a for a in sys.argv[1:] if not a.endswith(".py")]
     room = shutil.disk_usage("/dev/shm").free > 500 * 2**20 if os.path.isdir("/dev/shm") else False
     folder = Path(tempfile.mkdtemp(prefix="ontagio-test-", dir="/dev/shm" if room else None))
-    os.environ.update(ONTAGIO_CONFIG=str(folder / "settings.local.json"), ONTAGIO_DATA=str(folder), ONTAGIO_TEST_CLUSTER=str(folder))
+    os.environ.update(ONTAGIO_CONFIG=str(folder / "settings.local.json"), ONTAGIO_DATA=str(folder), ONTAGIO_TEST_CLUSTER=str(folder), ONTAGIO_NO_DOWNLOADS="1")
     from ontagio import pg
     cluster, running, bad = pg.Cluster(folder, fast=True), [], 0
     for s in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):

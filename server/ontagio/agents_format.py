@@ -8,10 +8,12 @@ import unicodedata
 FILE = "ontagio-agent.json"
 MAX_FILE = 32 * 1024
 ANSWER = "ontagio-1"
-LEVELS = ("L1", "L2", "L3")
+LEVELS = ("L1", "L2", "L3")             # one alert at a time (runner.py)
+POSITIONS = ("AEPD", "LEAD")             # the open breach cases, and the whole desk (duties.py)
 SIZES = ("small", "medium", "large")
 # What Ontagio puts into the question. An agent calls nothing by itself, so these are all its "tools"; none of them changes anything.
-TOOLS = {"alert": LEVELS, "events": LEVELS, "service": LEVELS, "related": ("L2", "L3"), "draft": ("L2", "L3")}
+TOOLS = {"alert": LEVELS, "events": LEVELS, "service": (*LEVELS, "AEPD"), "related": ("L2", "L3"), "draft": ("L2", "L3", "AEPD"), "case": ("AEPD",), "desk": ("LEAD",)}
+NEEDED = dict.fromkeys(LEVELS, "alert") | {"AEPD": "case", "LEAD": "desk"}           # without this there is nothing to look at
 FIELDS = {"format", "name", "creator", "version", "level", "instructions", "model", "tools", "answer"}
 VERSION = re.compile(r"(0|[1-9]\d{0,3})\.(0|[1-9]\d{0,3})\.(0|[1-9]\d{0,3})")
 LINK = re.compile(r"(?i)\b[a-z][a-z0-9+.-]{1,20}://|\bwww\.|\bdata:|\bmailto:")
@@ -63,8 +65,8 @@ def read(raw):
     _line(a["creator"], "creator", 2, 60)
     if not isinstance(a["version"], str) or not VERSION.fullmatch(a["version"]):
         raise Wrong("version: three numbers, for example 1.0.0")
-    if a["level"] not in LEVELS:
-        raise Wrong("level: L1, L2 or L3")
+    if a["level"] not in (*LEVELS, *POSITIONS):
+        raise Wrong("level: L1, L2, L3, AEPD or LEAD")
     _line(a["instructions"], "instructions", 40, 8000, lines=True)
     if "job>" in a["instructions"].lower().replace(" ", ""):           # Ontagio puts them between <job> and </job>
         raise Wrong("instructions: must not contain the mark job>")
@@ -72,8 +74,8 @@ def read(raw):
     if not isinstance(m, dict) or set(m) != {"size", "context"} or m["size"] not in SIZES or isinstance(m["context"], bool) or not isinstance(m["context"], int) or not 4000 <= m["context"] <= 200_000:
         raise Wrong("model: exactly size (small, medium or large) and context (a whole number from 4000 to 200000)")
     t = a["tools"]
-    if not isinstance(t, list) or not all(isinstance(x, str) for x in t) or len(set(t)) != len(t) or "alert" not in t:
-        raise Wrong("tools: a list with alert in it, each only once")
+    if not isinstance(t, list) or not all(isinstance(x, str) for x in t) or len(set(t)) != len(t) or NEEDED[a["level"]] not in t:
+        raise Wrong(f"tools: a list with {NEEDED[a['level']]} in it, each only once")
     for x in t:
         if x not in TOOLS:
             raise Wrong("tools: only " + ", ".join(TOOLS))
