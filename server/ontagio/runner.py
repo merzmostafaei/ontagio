@@ -29,6 +29,7 @@ EVENTS = {"L1": 30, "L2": 100, "L3": 100}
 RESULTS, CONFIDENCE = ("handle", "false_alarm", "pass_up", "unsure"), ("low", "medium", "high")
 DRAFT = ("nature", "data_types", "consequences", "measures", "impact", "cause")          # texts an agent may prepare for the AEPD and DORA drafts
 NEXT = {"L1": "L2", "L2": "L3"}
+ANSWERED = tuple("agent:" + x for x in ("done", "unsure", "passed", "wanted_up", "too_big"))          # an alert is with a person because of what the agent said, not because it could not work
 USABLE = ("approved", "private")          # states of a version that may work: from the catalog, or made by the company for itself (builder.py)
 OURS = Path(__file__).resolve().parent / "ours"
 SAMPLES = json.loads((OURS / "samples.json").read_text(encoding="utf-8"))
@@ -243,7 +244,7 @@ class Runner:
                 raise SystemExit(f"config: runner.{k} must be a whole number from 1 to {high}")
         self.db, self.keys, self.demo, self.models = ctx.db, ctx.keys, ctx.demo, models.Models(ctx)
         self.seconds, self.per_hour = c["timeout_seconds"], c["runs_per_hour"]
-        self.slots, self.tasks, self.closing, self.forgot = asyncio.Semaphore(c["at_once"]), {}, False, -3600
+        self.slots, self.tasks, self.closing, self.forgot, self.trials = asyncio.Semaphore(c["at_once"]), {}, False, -3600, {}
 
     # --- when to work
     def start(self, org):
@@ -414,6 +415,7 @@ class Runner:
         return json.dumps(a), 0, 0
 
     async def finish(self, org, job, given, code, tokens):
+        job["error"] = code
         i, c = job["install"], job["install"]["c"]
         seconds = round(time.monotonic() - job["start"], 1)
         async with self.part(org) as con:
@@ -422,7 +424,8 @@ class Runner:
             t = job["ticket"] and await one(con, "SELECT t.*,l.install_id FROM tickets t LEFT JOIN soc_levels l ON l.org_id=t.org_id AND l.level=t.stage WHERE t.org_id=%s AND t.id=%s", (org, job["ticket"]))
             live = given and await self.install(con, org, i["id"])
             if given and (not live or t and live["services"] is not None and t["agent_id"] not in live["services"]) or given and t and t["stage"] == i["level"] and t["install_id"] != i["id"]:
-                given, code = None, "stopped"               # paused, replaced, removed, disabled or taken off this service while it was working
+                given, code = None, "stopped"
+                job["error"] = code             # paused, replaced, removed, disabled or taken off this service while it was working
             known, g = None not in tokens, given or {}
             cost, used = (models.money(c, *tokens), sum(tokens)) if known else (None, None)
             await con.execute("UPDATE agent_runs SET state=%s,error=%s,finished_at=now(),money=%s,tokens=%s,result=%s,confidence=%s,priority=%s,reason=%s,next_step=%s,evidence=%s WHERE org_id=%s AND id=%s",
@@ -448,36 +451,74 @@ class Runner:
 
     # --- "Try it"
     async def try_it(self, org, install_id):
-        """All samples of its level, one after the other. Only if every answer has the right form the agent counts as tried."""
-        good = True
+        """All samples of its level, one after the other. Only if every answer has the right form the agent counts as tried. "" or the word why it does not."""
+        wrong = ""
         for s in SAMPLES:
             async with self.slots:
                 async with self.part(org) as con:
                     i = await self.install(con, org, install_id)
                     if not i:
-                        return
+                        return "stopped"
                     if i["level"] not in s["levels"]:
                         continue
                     job = await self.book(con, org, i, sample_given(s), sample=s["id"])
                     if isinstance(job, str):
-                        return
-                good = bool(await self.work(org, job)) and good
-        if good:
+                        return job
+                if not await self.work(org, job):
+                    wrong = wrong or job.get("error") or "error"
+            self.step(org, install_id)
+        if not wrong:
             async with self.db.tenant(org) as con:
                 await lock_org(con, org)
                 await con.execute("UPDATE agent_installs SET tried_at=now() WHERE org_id=%s AND id=%s AND state='active' AND (version_id,connection_id)=(%s,%s)", (org, install_id, i["version_id"], i["connection_id"]))
+        return wrong
 
-    def trying(self, org, install_id):
-        self._go(org, self._tried(org, install_id))
+    def step(self, org, install_id):
+        if t := self.trials.get((org, install_id)):
+            t["done"] += 1
 
-    async def _tried(self, org, install_id):
-        from . import duties                # here: it builds on this module
+    def trying(self, org, install_id, worker=None):
+        """worker: the person who also wants it to begin its work, if it passes and no other agent has the place."""
+        self.trials[org, install_id] = {"running": True, "done": 0, "error": ""}
+        self._go(org, self._tried(org, install_id, worker))
+
+    async def _tried(self, org, install_id, worker):
+        from . import catalog, duties                # here: they build on this module
+        trial, wrong = self.trials[org, install_id], "error"
         try:
             async with self.db.tenant(org) as con:
                 i = await one(con, "SELECT v.level FROM agent_installs i JOIN agent_versions v ON v.id=i.version_id WHERE i.org_id=%s AND i.id=%s", (org, install_id))
-            await (duties.try_it(self, org, install_id) if i and i["level"] in agents_format.POSITIONS else self.try_it(org, install_id))
+            wrong = await (duties.try_it(self, org, install_id) if i and i["level"] in agents_format.POSITIONS else self.try_it(org, install_id))
+            if not wrong:
+                async with self.db.acting(worker) if worker else self.db.tenant(org) as con:
+                    if worker and not await one(con, "SELECT 1 FROM soc_levels WHERE org_id=%s AND level=%s AND install_id IS NOT NULL", (org, i["level"])):
+                        await catalog.assign(con, worker, i["level"], install_id)
+                    await self.wake(con, org, install_id)
+        except Refused as exc:
+            wrong = exc.code
         except Exception:
             log.exception("agents: a trial stopped")
+            wrong = "error"
+        finally:
+            trial.update(running=False, error=wrong)
+        if not wrong:
+            self.start(org)
+
+    async def wake(self, con, org, install_id=None, only=None):
+        """Alerts of the last 7 days that went to a person only because the agent could not work: it may look at them now. Never one that a person took, or that the agent answered."""
+        await con.execute("UPDATE ticket_work w SET person_only=false FROM tickets t,soc_levels l WHERE w.org_id=%(org)s AND t.org_id=w.org_id AND t.id=w.ticket_id AND t.stage=w.level AND t.verdict='' AND l.org_id=w.org_id AND l.level=w.level "
+                          "AND l.install_id IS NOT NULL AND (%(i)s::bigint IS NULL OR l.install_id=%(i)s) AND w.person_only AND w.user_id IS NULL AND w.since>%(week)s AND w.reason LIKE 'agent:%%' AND w.reason<>ALL(%(said)s) "
+                          "AND (%(only)s::text IS NULL OR w.reason=%(only)s)", {"org": org, "i": install_id, "week": ago(7 * 86400), "said": list(ANSWERED), "only": only})
+
+    async def back(self, org):
+        """The helper of Claude Code is there again, for example after the computer was off: what came meanwhile is not lost for the agent."""
+        ids = [n for o, n in self.models.helpers.lines if o == org and self.models.helpers.on(org, n)]
+        if not ids:
+            return
+        async with self.db.tenant(org) as con:
+            await lock_org(con, org)
+            for i in await rows(con, "SELECT l.install_id FROM soc_levels l JOIN agent_installs i ON i.org_id=l.org_id AND i.id=l.install_id WHERE l.org_id=%s AND i.state='active' AND i.connection_id=ANY(%s)", (org, ids)):
+                await self.wake(con, org, i["install_id"], "agent:helper_off")
 
     # --- every 30 seconds
     async def late(self, org):
@@ -532,6 +573,7 @@ async def tick(ctx):
                 if o["late"]:
                     await r.late(o["id"])
                 await r.stopped(o["id"])
+                await r.back(o["id"])
                 if o["id"] not in r.tasks.values():
                     r.start(o["id"])
         except Exception:                   # one company must not hold up the others

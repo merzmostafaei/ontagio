@@ -199,6 +199,8 @@ async def add(m, door, me, b, ip):
                         limit if c["input_price"] is None else None, c["private_network"], me["id"], to)))["id"]
         if key:
             await con.execute("UPDATE model_connections SET key=%s,has_key=true WHERE org_id=%s AND id=%s", (m.keys.seal(key, f"model:{org}:{n}"), org, n))
+        # Agents that stopped because their model was removed go on with this one. They must be tried again first (agent_untried in 0019).
+        await con.execute("UPDATE agent_installs SET connection_id=%s,state='active',why='' WHERE org_id=%s AND state='paused' AND why='connection'", (n, org))
         await audit(con, org, me["id"], "ai.connection_add", f"connection:{n}", kind=kind, model=c["model"], consent_to=to, private_network=c["private_network"], limit=limit)
         more = await helper_key(con, org, n) if kind == "claude_code" else {}
     return {"id": n, "note": note} | more

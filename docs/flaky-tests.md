@@ -50,3 +50,10 @@ A test listed here is not to be trusted blindly, and not to be ignored: if it fa
 - **Error:** the alert showed the agent's answer, but not the button "Confirmar y cerrar" (`[data-soc-confirm]`).
 - **Cause:** found on 2026-12-30, when it failed a second time under load. The page read the suggestions before the agents' answers, so an answer that came in between was shown
   without its button. The answers are now read first (`features.state`).
+
+## 7. Browser check: the picture of an agent's card, just after its trial
+
+- **Name:** `web/dev/check.mjs`, part `team`, the picture `team-position-trial.png`.
+- **Seen:** 2026-12-30, once, with another part running beside it.
+- **Error:** `locator.screenshot: Element is not attached to the DOM`.
+- **Cause:** found. The page draws the card again when the trial ends, and the picture was being taken of the old one. It is now taken again (`cardShot`).

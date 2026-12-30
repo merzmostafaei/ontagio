@@ -171,6 +171,7 @@ async def change(con, r, me, n, b):
             raise Refused("agent_disabled")
         await _connection(con, org, i["connection_id"])
         await con.execute("UPDATE agent_installs SET state='active',why='' WHERE org_id=%s AND id=%s", (org, n))
+        await r.wake(con, org, n)
     elif action == "remove":
         await free_level(con, org, n, me["id"])
         await con.execute("UPDATE agent_installs SET state='removed',why='person' WHERE org_id=%s AND id=%s", (org, n))
@@ -191,7 +192,7 @@ async def change(con, r, me, n, b):
             raise Refused("agent_stopped")
         if ready["c"]["kind"] == "claude_code" and not r.models.helpers.on(org, ready["c"]["id"]):
             raise Refused("helper_off")
-        if await one(con, "SELECT 1 FROM agent_runs WHERE org_id=%(o)s AND install_id=%(n)s AND ticket_id IS NULL AND asked_at>now()-interval '20 seconds' UNION ALL "
+        if r.trials.get((org, n), {}).get("running") or await one(con, "SELECT 1 FROM agent_runs WHERE org_id=%(o)s AND install_id=%(n)s AND ticket_id IS NULL AND asked_at>now()-interval '20 seconds' UNION ALL "
                           "SELECT 1 FROM agent_duties WHERE org_id=%(o)s AND install_id=%(n)s AND sample<>'' AND asked_at>now()-interval '20 seconds'", {"o": org, "n": n}):
             raise Refused("wait_a_little")
     elif action == "settings":
@@ -240,7 +241,7 @@ def setup(app, ctx):
         async with ctx.db.acting(me) as con:
             out = await change(con, r, me, n, b)
         if b["action"] == "try":
-            r.trying(me["org_id"], n)
+            r.trying(me["org_id"], n, me if b.get("work") is True else None)
         elif b["action"] in ("resume", "settings"):
             r.start(me["org_id"])
         return answer(out)
@@ -253,6 +254,7 @@ def setup(app, ctx):
         async with ctx.db.acting(me) as con:
             if "agent" in b:
                 await assign(con, me, name, b["agent"])
+                await r.wake(con, me["org_id"], b["agent"])
             else:
                 await soc.set_person(con, me, name, b.get("user"))
         r.start(me["org_id"])
@@ -298,6 +300,7 @@ async def state(ctx, con, user):
             newest.setdefault((v["definition_id"], v["level"]), v["id"])
     by = {v["id"]: v for v in versions}
     for i in installs:
+        i["trial"] = ctx.runner.trials.get((org, i["id"]))
         v = by.get(i["version_id"]) or await one(con, f"SELECT {VERSION},false AS mine FROM agent_versions v JOIN agent_definitions d ON d.id=v.definition_id WHERE v.id=%s", (i["version_id"],))
         by[v["id"]] = v
         up = newest.get((v["definition_id"], v["level"]))
