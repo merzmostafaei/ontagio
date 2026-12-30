@@ -52,7 +52,7 @@ install_tailscale() {       # install_tailscale ID CODENAME, from /etc/os-releas
     rm -f -- "${t:?}"
     echo "deb [signed-by=/usr/share/keyrings/tailscale-archive-keyring.gpg] https://pkgs.tailscale.com/stable/${place% *} ${place#* } main" > /etc/apt/sources.list.d/tailscale.list
     if apt-get update -qq 2> /dev/null; DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=l apt-get install -y -qq --no-remove tailscale > /dev/null; then return 0; fi
-    rm -f -- /etc/apt/sources.list.d/tailscale.list
+    rm -f -- '/etc/apt/sources.list.d/tailscale.list'
     say "Tailscale could not be installed. Ontagio works without it."
 }
 
