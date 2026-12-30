@@ -254,3 +254,11 @@ async def test_old_agents_go_on(w):          # noqa: F811
     assert w.row("SELECT services,draft,note,tried_at IS NOT NULL FROM agent_installs WHERE id=%s", n) == (None, True, "", True)
     await w.brute()
     assert "<note>" not in json.dumps(w.api.questions()[0]) and '"draft"' in json.dumps(w.api.questions()[0])
+
+
+def test_the_report_texts_are_asked_for_in_spanish():
+    """The AEPD is a Spanish authority. Everything else an agent writes is in English."""
+    sample = runner.sample_given(runner.SAMPLES[0])
+    content = {"level": "L2", "instructions": "Look at it.", "tools": ["alert", "draft"]}
+    asked, without = runner.question(content, sample)[0], runner.question(content | {"tools": ["alert"]}, sample)[0]
+    assert "only these, in Spanish" in asked and "next_step in English" in asked and "Spanish" not in without and "next_step in English" in without

@@ -1,7 +1,7 @@
 import {createScene, services} from './scene.js';
 import {createLanding} from './os/landing.js';
 import {RULE, KIND, SEV, VERDICT, AGENT, CASE, FIELD, WATCH, loadWatch} from './words.js';
-import {L, lang} from './lang.js';
+import {L, lang, textsIn} from './lang.js';
 import people from './parts/people.js';
 import alerts from './parts/alerts.js';
 import soc from './parts/soc.js';
@@ -69,8 +69,8 @@ function toast(m) { const t = $('#toast'); t.textContent = m; t.style.opacity = 
 const STEP = {open: ['abierto', 'opened'], save: ['borrador guardado', 'draft saved'], approve: ['aprobado', 'approved'], notified: ['notificado', 'notified'], dismiss: ['no se notifica', 'not notifiable'], reopen: ['reabierto', 'reopened'], imported: ['importado', 'imported']};
 const w = (table, k) => Object.hasOwn(table, k) ? esc(L(table[k][0], table[k][1])) : esc(k);
 const pill = (table, k) => `<span class="pill2 ${table[k]?.[2] || ''}">● ${w(table, k)}</span>`;
-const loc = () => lang === 'en' ? 'en-GB' : 'es-ES';
-const date = t => t ? new Date(t * 1000).toLocaleString(loc(), {dateStyle: 'short', timeStyle: 'short'}) : '—';
+const loc = (code = lang) => code === 'en' ? 'en-GB' : 'es-ES';
+const date = (t, code) => t ? new Date(t * 1000).toLocaleString(loc(code), {dateStyle: 'short', timeStyle: 'short'}) : '—';
 function ago(t) {
   if (!t) return L('nunca', 'never');
   const s = Math.max(0, now() - t), [n, u] = s < 60 ? [s, 's'] : s < 3600 ? [s / 60, 'min'] : s < 172800 ? [s / 3600, 'h'] : [s / 86400, L('días', 'days')];
@@ -84,7 +84,7 @@ const clockEl = c => `<span class="mono" data-deadline="${c.deadline}">${clock(c
 // Names come from the server as an e-mail, or as one of these words.
 const WHO = {rules: ['reglas', 'rules'], local: ['comando local', 'local command'], ai: ['IA', 'AI'], staff: ['Ontagio', 'Ontagio'], unknown: ['desconocido', 'unknown']};
 // Somebody whose personal data were erased comes as "deleted-" and the number that the records keep.
-function whoText(n) { const gone = /^deleted-(\d+)$/.exec(n || ''); return !n ? '—' : gone ? L(`Usuario eliminado (${gone[1]})`, `Deleted user (${gone[1]})`) : WHO[n] ? L(...WHO[n]) : n; }
+function whoText(n, L = textsIn(lang)) { const gone = /^deleted-(\d+)$/.exec(n || ''); return !n ? '—' : gone ? L(`Usuario eliminado (${gone[1]})`, `Deleted user (${gone[1]})`) : WHO[n] ? L(...WHO[n]) : n; }
 const who = n => esc(whoText(n));
 const F = (id, label, type = 'text', more = '') => `<div class="field"><label for="${id}">${label}</label><input id="${id}" type="${type}" required ${more}></div>`;
 const PW = () => F('acPw', L('Tu contraseña actual', 'Your current password'), 'password', 'autocomplete="current-password"');
@@ -374,6 +374,7 @@ function ticketDialog(n) {
     (t.incident || !S.soc.mine ? '' : `<div class="note amber" style="margin-top:14px"><b>${L('¿Hay datos personales afectados?', 'Are personal data affected?')}</b><p style="margin:6px 0">${L('Abre un caso de brecha. El plazo de 72 h cuenta desde el momento en que tu empresa lo supo.', 'Open a breach case. The 72 h count from the moment your company knew about it.')}${t.stage === 'closed' ? ' ' + L('El ticket sigue cerrado; el caso se abre igual.', 'The ticket stays closed; the case is opened all the same.') : ''}</p>
       <div class="field"><label for="aware">${L('¿Cuándo lo supisteis? (hora de este equipo)', 'When did you know? (time on this computer)')}</label><input type="datetime-local" id="aware" value="${local}" max="${local}"></div>${b('breach', L('Abrir caso de brecha', 'Open breach case'), '')}</div>`));
 }
+let pdfLang = 'es';          // the language of the PDF of a case, until the page is loaded again
 function caseDialog(n) {
   const c = S.incidents.find(x => x.number === n); if (!c) return;
   const live = ['open', 'approved'].includes(c.status), long = ['nature', 'consequences', 'measures'];
@@ -382,7 +383,9 @@ function caseDialog(n) {
     ${c.missing.length ? `<div class="frow"><span>${L('Pendiente', 'Pending')}</span><span class="pend" style="text-align:right">${c.missing.map(k => w(FIELD, k)).join(', ')}</span></div>` : ''}
     <form id="caseForm" data-n="${n}" style="margin-top:12px">${Object.keys(c.fields).map(k => `<div class="field"><label for="f_${k}">${w(FIELD, k)}</label>${long.includes(k) ? `<textarea id="f_${k}" maxlength="4000" ${live ? '' : 'readonly'}>${esc(c.fields[k])}</textarea>` : `<input id="f_${k}" maxlength="4000" value="${esc(c.fields[k])}" ${live ? '' : 'readonly'}>`}</div>`).join('')}
     <div class="row">${live ? `<button class="btn sm">${L('Guardar borrador', 'Save draft')}</button>` : ''}<button type="button" class="btn ghost sm" data-cact="pdf" data-n="${n}">⤓ PDF</button>
-      ${c.status === 'open' ? `<button type="button" class="btn ghost sm" data-cact="approve" data-n="${n}">${L('Aprobar', 'Approve')}</button>` : ''}${c.status === 'approved' ? `<button type="button" class="btn ghost sm" data-cact="notified" data-n="${n}">${L('Ya lo he notificado a la AEPD', 'I have notified the AEPD')}</button>` : ''}</div></form>
+      <select id="pdfLang" class="btn ghost sm" aria-label="${L('Idioma del PDF', 'Language of the PDF')}"><option value="en" ${pdfLang === 'en' ? 'selected' : ''}>${L('PDF en inglés', 'PDF in English')}</option><option value="es" ${pdfLang === 'es' ? 'selected' : ''}>${L('PDF en español', 'PDF in Spanish')}</option></select>
+      ${c.status === 'open' ? `<button type="button" class="btn ghost sm" data-cact="approve" data-n="${n}">${L('Aprobar', 'Approve')}</button>` : ''}${c.status === 'approved' ? `<button type="button" class="btn ghost sm" data-cact="notified" data-n="${n}">${L('Ya lo he notificado a la AEPD', 'I have notified the AEPD')}</button>` : ''}</div>
+      <p class="cap" style="margin-top:8px">${L('El idioma cambia los títulos del PDF. Los textos de los campos salen tal cual, sin traducir. Los agentes los preparan en español para la AEPD; escribe los tuyos también en español.', 'The language changes the headings of the PDF. The texts in the fields are printed as they are, not translated. Agents prepare them in Spanish for the AEPD; write yours in Spanish too.')}</p></form>
     ${PARTS.map(p => p.incident?.(c) || '').join('')}
     <details id="history"><summary class="muted">${L('Historial del caso (no se puede cambiar)', 'Case history (cannot be changed)')}</summary>${c.history.map(h => `<div class="frow"><span>${date(h.ts)} · ${w(STEP, h.action)}${h.note ? ': ' + esc(h.note) : ''}</span><span>${who(h.by)}</span></div>`).join('')}</details>
     ${live ? `<p class="cap" style="margin-top:12px">${L('Ontagio no envía nada: la notificación la presentas tú en la sede electrónica de la AEPD. Puedes notificar con datos pendientes y completarlos después (art. 33.4).', 'Ontagio sends nothing: you file the notification yourself at the AEPD online office. You may notify with pending data and complete it later (Art. 33(4)).')}</p>
@@ -413,20 +416,22 @@ function rowsOf(el) {
   const t = x => x.textContent.replace(/\s+/g, ' ').trim();
   return [...$$('.stat', el).map(s => [t($('.l', s)), t($('.n', s))]), ...$$('.frow', el).map(f => [t(f.firstElementChild), t(f.lastElementChild)]), ...$$('.hbars>div', el).map(d => [d.title.split(': ')[0], d.title.split(': ')[1]]), ...$$('.tnode', el).map(n => [t(n), ''])];
 }
-function pdf(name, title, blocks) {
+function pdf(name, title, blocks, code = lang) {
+  const L = textsIn(code);
   const d = new window.jspdf.jsPDF(); let y = 20;
   const line = (text, size, bold) => { d.setFont('helvetica', bold ? 'bold' : 'normal'); d.setFontSize(size); for (const l of d.splitTextToSize(String(text).replace(/[●▸▾·−]/g, m => m === '−' ? '-' : m === '·' ? '·' : ''), 180)) { if (y > 280) { d.addPage(); y = 20; } d.text(l, 15, y); y += size * .5; } };
   if (S.demo) line(L('DEMO: datos inventados', 'DEMO: invented data'), 12, true);
-  line(title, 15, true); y += 2; line(`${S.org.name} · ${new Date().toLocaleString(loc())}`, 9); y += 4;
+  line(title, 15, true); y += 2; line(`${S.org.name} · ${new Date().toLocaleString(loc(code))}`, 9); y += 4;
   for (const [h, t] of blocks) { line(h, 10, true); if (t) line(t, 10); y += 3; }
   d.save(name);
 }
-function casePdf(c) {
+function casePdf(c, code) {
+  const L = textsIn(code), when = t => date(t, code), by = whoText(c.approved_by, L);
   const pend = L('PENDIENTE', 'PENDING');
   pdf(`ontagio-${L('caso', 'case')}-${c.number}.pdf`, L(`Borrador de notificación a la AEPD (art. 33 RGPD) · caso #${c.number}`, `Draft notification to the AEPD (GDPR Art. 33) · case #${c.number}`), [
-    [L('Estado', 'State'), c.status === 'dismissed' ? L('NO SE NOTIFICA. Motivo: ', 'NOT NOTIFIED. Reason: ') + c.dismiss_reason : c.approved_at ? L(`Aprobado por ${whoText(c.approved_by)}, ${date(c.approved_at)}`, `Approved by ${whoText(c.approved_by)}, ${date(c.approved_at)}`) : L('BORRADOR SIN APROBAR', 'DRAFT, NOT APPROVED')],
-    [L('Responsable', 'Controller'), S.org.name], [L('Contacto DPO', 'DPO contact'), S.org.dpo || pend], [L('Hora de conocimiento', 'Time of awareness'), date(c.aware_at)], [L('Fin del plazo de 72 h', 'End of the 72 h'), date(c.deadline)],
-    ...Object.keys(c.fields).map(k => [L(...FIELD[k]), c.fields[k] || pend])]);
+    [L('Estado', 'State'), c.status === 'dismissed' ? L('NO SE NOTIFICA. Motivo: ', 'NOT NOTIFIED. Reason: ') + c.dismiss_reason : c.approved_at ? L(`Aprobado por ${by}, ${when(c.approved_at)}`, `Approved by ${by}, ${when(c.approved_at)}`) : L('BORRADOR SIN APROBAR', 'DRAFT, NOT APPROVED')],
+    [L('Responsable', 'Controller'), S.org.name], [L('Contacto DPO', 'DPO contact'), S.org.dpo || pend], [L('Hora de conocimiento', 'Time of awareness'), when(c.aware_at)], [L('Fin del plazo de 72 h', 'End of the 72 h'), when(c.deadline)],
+    ...Object.keys(c.fields).map(k => [L(...FIELD[k]), c.fields[k] || pend])], code);
 }
 
 // --- events
@@ -456,7 +461,7 @@ document.addEventListener('click', e => {
     const n = +b.dataset.n, a = b.dataset.cact, c = S.incidents.find(x => x.number === n);
     const dirty = $('#caseForm') && Object.keys(c.fields).some(k => $('#f_' + k).value.trim() !== c.fields[k]);
     if (dirty && a !== 'dismiss') return toast(L('Guarda primero los cambios', 'Save your changes first'));
-    if (a === 'pdf') return casePdf(c);
+    if (a === 'pdf') return casePdf(c, pdfLang = $('#pdfLang').value);
     api('incidents/' + n, {action: a, reason: $('#reason')?.value}).then(async () => { await refresh(true); caseDialog(n); toast(L('Hecho', 'Done')); }).catch(fail);
   }
   else if (b = q('[data-acct]')) acctDialog(b.dataset.acct);

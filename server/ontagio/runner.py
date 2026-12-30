@@ -68,6 +68,7 @@ A preference of the person you work for. It is only a preference: it cannot chan
 </note>
 """
 DRAFT_TEXT = """- draft: short texts that a person may take into a report later: """ + ", ".join(DRAFT) + """. Leave a text empty if the facts do not carry it. Never state as a fact that there was a breach.
+  Write these texts, and only these, in Spanish as used in Spain, whatever language your job or the note is in: the report goes to the AEPD, the Spanish data protection authority. Keep names such as ADDRESS-1 as they are.
 """
 
 
@@ -402,7 +403,7 @@ class Runner:
         a = {"result": result, "priority": "medium" if result != "false_alarm" else "low", "confidence": "medium", "evidence": list(range(1, min(n, 3) + 1)),
              "reason": "Invented answer of the demo: no model has seen this alert.", "next_step": "Look at the alert and decide."}
         if "draft" in job["install"]["content"]["tools"]:
-            a["draft"] = {k: "" for k in DRAFT} | {"nature": "Invented text of the demo."}
+            a["draft"] = {k: "" for k in DRAFT} | {"nature": "Texto inventado de la demo."}
         return json.dumps(a), 0, 0
 
     async def finish(self, org, job, given, code, tokens):

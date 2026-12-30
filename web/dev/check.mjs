@@ -798,7 +798,12 @@ async function english(browser) {
   await login(p, 'demo@example.com', pw, async () => { const m = await mails(); check('English only: the e-mail', !SPANISH.test(m), m.slice(0, 200)); return m; });
   for (const sec of await p.$$eval('#nav [data-sec]', all => all.map(e => e.dataset.sec))) { await p.click(`#nav [data-sec=${sec}]`); await p.waitForTimeout(150); await look(p, sec); }
   await p.click('#nav [data-sec=tickets]'); await p.click('#content .kc >> nth=0'); await p.waitForSelector('#dlg[open]'); await look(p, 'a ticket'); await p.click('#dlg [data-act=close]');
-  await p.click('#nav [data-sec=incidentes]'); await p.click('#content [data-case]:visible'); await p.waitForSelector('#dlg[open]'); await look(p, 'a breach case'); await p.click('#dlg [data-act=close]');
+  await p.click('#nav [data-sec=incidentes]'); await p.click('#content [data-case]:visible'); await p.waitForSelector('#dlg[open]'); await look(p, 'a breach case');
+  check('the PDF is in Spanish unless a person changes it', await p.inputValue('#pdfLang') === 'es');
+  const report = async code => { await p.selectOption('#pdfLang', code); const d = p.waitForEvent('download'); await p.click('[data-cact=pdf]'); return readFileSync(await (await d).path()).toString('latin1'); };
+  const inEnglish = await report('en'), inSpanish = await report('es'); await p.locator('#dlg').screenshot({path: join(shots, 'case-language.png')}); writeFileSync(join(shots, 'case-es.pdf'), inSpanish, 'latin1');
+  check('the PDF of a case in English', inEnglish.includes('DRAFT, NOT APPROVED') && inEnglish.includes('Nature of the breach') && !/BORRADOR|PENDIENTE|inventados/.test(inEnglish));
+  check('the PDF of a case in Spanish', inSpanish.includes('BORRADOR SIN APROBAR') && inSpanish.includes('Posibles consecuencias') && inSpanish.includes('DEMO: datos inventados') && !/DRAFT|PENDING|Nature of/.test(inSpanish)); await p.click('#dlg [data-act=close]');
   await p.click('#nav [data-sec=agentes]'); await p.click('#content [data-svc=new]'); await p.waitForTimeout(200); await look(p, 'a new service');
   await p.click('#nav [data-sec=ia]'); await p.click('[data-install="1"] [data-ag=try]'); await until('English only: the trial ends', async () => await p.locator('[data-install="1"] [data-ag=assign]').count(), 20000); await look(p, 'answers of an agent');
   await p.click('[data-ag=build]'); await look(p, 'a wish'); await p.fill('#agWish', 'Watch the sign-ins at night'); await p.click('#agBuild button'); await p.waitForSelector('#agMake', {timeout: 15000}); await look(p, 'a written agent'); await p.click('#dlg [data-act=close]');

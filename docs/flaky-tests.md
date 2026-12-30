@@ -42,3 +42,10 @@ A test listed here is not to be trusted blindly, and not to be ignored: if it fa
 - **Seen:** 2026-12-29, once, in a full run while browser checks and other tests ran beside it. `test_backup.py` was also cut off after 170 s in that run. Both files passed right after.
 - **Error:** `AssertionError: did not ...` (the program was not up in time).
 - **Cause:** probably the load. Not proven.
+
+## 6. Browser check: the confirm button in an alert that an agent just answered
+
+- **Name:** `web/dev/check.mjs`, part `agents`, the step "a person decides".
+- **Seen:** 2026-12-30, once, while the full server tests ran at the same time. It passed when run again.
+- **Error:** the alert showed the agent's answer, but not the button "Confirmar y cerrar" (`[data-soc-confirm]`).
+- **Cause:** probably timing: the alert was opened in the moment the agent finished, and an open alert is not drawn again. Not proven. Opening the alert again should show the button.
