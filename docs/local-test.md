@@ -1,45 +1,64 @@
 # Testing on another computer
 
-For a separate computer with Ubuntu 24.04 or Parrot OS 7, or newer. Everything stays on that computer. This is the branch `soc-os`; it is not merged into `main`.
+For a separate computer with Ubuntu 24.04 or Parrot OS 7, or newer. Everything stays on that computer. This is the branch `main`.
 
 ## Install
 
-With Wazuh it needs 8 GB of memory and 40 GB free; without Wazuh 2 GB and 15 GB. Start without it.
+Full install, with Wazuh: 8 GB of memory (16 is better), 4 processor cores, 40 GB free.
 
 ```sh
 sudo apt update && sudo apt install -y git gh
 gh auth login
-gh repo clone merzmostafaei/ontagio -- --recurse-submodules --branch soc-os
+gh repo clone merzmostafaei/ontagio -- --recurse-submodules
 cd ontagio
-sudo ./deploy/laptop/install.sh --without-wazuh
+sudo ./deploy/laptop/install.sh
 ```
 
-It asks before each change and ends with `READY`. Then open http://localhost:8090; the sign-in e-mail is at http://localhost:8025.
+It asks before each change. Answer `y` to "Load Wazuh 4.14.12 (about 1.5 GB) and start it?"; that is the **Wazuh manager**, in Docker, reachable only inside the tunnel.
+It ends with `READY`. (Without Wazuh, 2 GB, 2 cores and 15 GB are enough: add `--without-wazuh`. Running the installer again without it adds Wazuh later and keeps all data.)
+ Then open http://localhost:8090; the sign-in e-mail is at http://localhost:8025.
 
 **Ontagio is already installed there** (it makes a backup first, and goes back by itself if the new version does not start):
 
 ```sh
 cd ~/ontagio
-git fetch && git checkout soc-os && git pull
+git fetch && git checkout main && git pull
 git submodule update --init
 sudo ./deploy/laptop/update.sh
 ```
 
+If Wazuh is not there yet, run `sudo ./deploy/laptop/install.sh` afterwards.
+
+## The Wazuh agent
+
+It goes on every machine that you connect, not on the computer of Ontagio: the installer refuses to connect that computer to itself. One more machine is needed: a server, another
+computer, or a virtual machine on the same PC (Ubuntu, 2 GB of memory).
+
+1. In Ontagio: Servicios → add a service, and copy the command.
+2. Paste it on that other machine. Its list must say "install the Wazuh agent". Answer `y`; it ends with `DONE`.
+3. If the list does not say it, Wazuh was not running when the service was made: see the manager below, then press "Conectar otra vez".
+
 ## Try, in this order
 
 1. **By hand, no AI.** Connect a service (Servicios). On that machine type a wrong SSH password ten times. An alert must appear. Give it a note, pass it up, close it.
-2. **Restart the computer.** Ontagio must come back by itself: `sudo ontagio-laptop status`.
-3. **Backup.** `sudo ontagio-laptop backup`, and copy the files to a USB disk.
-4. **Claude Code, last.** Equipo → Modelo y gasto → "Claude Code, con tu propia sesión". Follow the steps on the screen. `claude` must be installed and signed in for your normal user. Then add an agent, press Probar, and give it level L1.
+2. **Wazuh.** On the computer of Ontagio `sudo ontagio-laptop status` must show `ontagio-manager: active` and `ontagio-intake: active`; on the other machine `systemctl is-active wazuh-agent`.
+   Wait about 15 minutes for its first look at all files. Then on the other machine: `sudo touch /etc/ontagio-test.conf && sudo systemctl restart wazuh-agent`.
+   Within some minutes the alert "A system file of the server changed" should appear. Without the restart it looks only every 12 hours. Remove the file afterwards.
+3. **Restart the computer.** Ontagio must come back by itself: `sudo ontagio-laptop status`.
+4. **Backup.** `sudo ontagio-laptop backup`, and copy the files to a USB disk.
+5. **Claude Code, last.** Equipo → Modelo y gasto → "Claude Code, con tu propia sesión". Follow the steps on the screen. `claude` must be installed and signed in for your normal user. Then add an agent, press Probar, and give it level L1.
    Probar uses invented alerts only. After that, facts of real alerts go to Anthropic, with stand-ins for addresses and names. For invented alerts only, stop after Probar.
-5. **Look at the answers.** "Ver qué se envió" shows the exact text that left. Is the answer sensible? Is anything there that should not leave?
-6. **Stop the helper** (Ctrl+C) and make another alert: it must come to you at once.
+6. **Look at the answers.** "Ver qué se envió" shows the exact text that left. Is the answer sensible? Is anything there that should not leave?
+7. **Stop the helper** (Ctrl+C) and make another alert: it must come to you at once.
 
 ## If something fails
 
 ```sh
 sudo ontagio-laptop status
 journalctl -u ontagio -n 50 --no-pager
+journalctl -u ontagio-manager -u ontagio-intake -n 80 --no-pager      # Wazuh
 ```
 
 Write down the step and the message. These lines can hold addresses: look before you share them. Back to the version before: `sudo /opt/ontagio/current/deploy/server/rollback.sh`
+
+The Wazuh part has never run for real; only its files were checked. If it fails, the rest of Ontagio goes on.

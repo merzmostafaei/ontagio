@@ -32,7 +32,7 @@ It listens only on this machine. How the parts fit together: `server/ontagio/fea
 
 ## On a laptop that runs all day
 
-`sudo ./deploy/laptop/install.sh` on a fresh Ubuntu 24.04 or Parrot OS 7 (clone with `--recurse-submodules --branch phase-2.1`). Install, sign in, update, backup, restore: `docs/laptop.md` (Persian). To test the newest version, branch `soc-os`: `docs/local-test.md`.
+`sudo ./deploy/laptop/install.sh` on a fresh Ubuntu 24.04 or Parrot OS 7 (clone with `--recurse-submodules --branch phase-2.1`). Install, sign in, update, backup, restore: `docs/laptop.md` (Persian). To test the newest version, `main`, with Wazuh manager and agent: `docs/local-test.md`.
 
 ## Connect a service
 
