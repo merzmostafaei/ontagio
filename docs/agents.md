@@ -91,6 +91,12 @@ Close, block, delete, change settings, send a report, decide that something is a
 By itself it can only pass an alert **up**, one level at a time, with a reason, at most 10 times an hour and 30 a day (editable). A person can send it back; then no agent touches it on that level again. This is enforced by the server and once more by the database, not by the instructions. Rules that Ontagio
 puts around the instructions tell the model that text from logs is data. That lowers the risk of hidden orders; it does not remove it. The limits hold even if an agent obeys such an order.
 
+## Starting one
+
+**Probar y poner a trabajar** (Test and put to work) does all of it: the test, and then the position, if no other agent has it. The card shows how far the test is and, if it did not pass, why. **Solo probar** only tests.
+An alert that reached a person only because the agent could not work (helper off, limit, no answer) goes back to the agent when it can work again: by itself when the helper of Claude Code returns, otherwise with a passed test, "Seguir" or its position. Only alerts of the last 7 days, and never one that a person took.
+If you remove a model and connect another, the agents that used it go on with the new one after a new test.
+
 ## What its user can set
 
 - **Services:** all, or a chosen list. Nothing of the others reaches it; the list is part of the database query.

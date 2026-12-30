@@ -261,6 +261,7 @@ async def work(r, org, job):
             given, code = None, "stopped"           # paused, replaced or removed while it was working
         if given and job["sample"]:
             given["found"] = bool(next(s for s in SAMPLES if s["id"] == job["sample"])["want"](given))
+        job["error"] = code
         known = None not in tokens
         cost, used = (models.money(c, *tokens), sum(tokens)) if known else (None, None)
         await con.execute("UPDATE agent_duties SET state=%s,error=%s,answer=%s,finished_at=now(),money=%s,tokens=%s WHERE org_id=%s AND id=%s",
@@ -275,24 +276,27 @@ async def work(r, org, job):
 
 
 async def try_it(r, org, install_id):
-    """The samples of its position. Only if every answer has the right form the agent counts as tried."""
-    good = True
+    """The samples of its position. Only if every answer has the right form the agent counts as tried. "" or the word why it does not."""
+    wrong = ""
     for s in SAMPLES:
         async with r.slots:
             async with r.part(org) as con:
                 i = await r.install(con, org, install_id)
                 if not i:
-                    return
+                    return "stopped"
                 if i["level"] not in s["levels"]:
                     continue
                 job = await book(r, con, org, i, sample(s["id"]), name=s["id"])
                 if isinstance(job, str):
-                    return
-            good = bool(await work(r, org, job)) and good
-    if good:
+                    return job
+            if not await work(r, org, job):
+                wrong = wrong or job.get("error") or "error"
+        r.step(org, install_id)
+    if not wrong:
         async with r.db.tenant(org) as con:
             await lock_org(con, org)
             await con.execute("UPDATE agent_installs SET tried_at=now() WHERE org_id=%s AND id=%s AND state='active' AND (version_id,connection_id)=(%s,%s)", (org, install_id, i["version_id"], i["connection_id"]))
+    return wrong
 
 
 async def look(r, con, org, level, by=None, number=None):

@@ -759,6 +759,7 @@ async function team(browser) {
   // the two positions beside the levels: tried, given their place, asked on a button; the widgets show the facts and what was said
   await p.click(`${win('team')} [data-os=apptab][data-v=ia]`);
   for (const [n, l] of [[3, 'AEPD'], [4, 'LEAD']]) {
+    if (l === 'AEPD') { await p.click(`[data-install="${n}"] [data-ag=start]`); await until('one click: tested and at work', async () => /Prueba pasada[^]*ya trabaja/.test(await box(`[data-install="${n}"]`)), 20000); await p.locator(`[data-install="${n}"]`).screenshot({path: join(shots, 'team-one-click.png')}); continue; }
     await p.click(`[data-install="${n}"] [data-ag=try]`); await until(`the agent for ${l} is tried`, () => p.locator(`[data-install="${n}"] [data-ag=assign]`).count(), 20000);
     if (l === 'LEAD') { check('the trial shows the answers of a position, and leads to no real alert', /Vio lo importante/.test(await box('[data-install="4"] [data-tries]')) && await p.locator('[data-install="4"] [data-tries] [data-ticket]').count() === 0); await p.locator('[data-install="4"]').screenshot({path: join(shots, 'team-position-trial.png')});
       await p.click('[data-install="4"] [data-ag=settings]'); await p.selectOption('#agRhythm', 'weekly'); check('it has no choice of services', await p.locator('[name=agWhere]').count() === 0); await p.locator('#dlg').screenshot({path: join(shots, 'team-rhythm.png')}); await p.click('#agSettings button.btn');
