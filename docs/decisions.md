@@ -461,6 +461,8 @@ history keeps it with name and time. The clock and the reminders keep following 
 | P.18 | The rest after 5 failures does not stop a try by hand | A person wants to see at once whether it works again | `models.resting()` |
 | P.19 | A person's Claude Code is asked by a helper that runs as that person; Ontagio itself never starts `claude` | Ontagio runs as a system user and must not reach a home folder or a login | `helper/ontagio_claude.py`, `claude_code.py` |
 | P.20 | The helper leaves `ANTHROPIC_API_KEY` and login tokens of the environment out | Otherwise a question could be paid by a key without the person noticing | `PASS_ON` |
+| P.21 | The helper is connected with a short code that the person allows in the console; the key goes to the helper only | Copying a key by hand went wrong, and a page that shows no key cannot leak one | `Helpers.pair()`, `connect()` |
+| P.22 | The computer of Ontagio can be a service itself, over 127.0.0.1 and without a tunnel or Wazuh | Decided by the owner. Whoever takes over that computer also holds Ontagio, so it does not replace a separate one | `services.py` (`here`), migration 0027 |
 
 Known limits: the count of tokens before a question is the number of its bytes, so a small limit stops earlier than it would have to. A model may still be fooled by the choice of event types and numbers that
 an attacker causes; it can then only suggest something wrong. The same person can hold two staff accounts, which "two people" cannot see.

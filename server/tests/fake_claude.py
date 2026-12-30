@@ -7,6 +7,13 @@ import time
 from pathlib import Path
 
 here = Path(__file__).resolve().parent
+if sys.argv[1] == "auth":               # signed in, unless the file "signed-out" is there
+    out = here / "signed-out"
+    if sys.argv[2] == "login" and out.exists() and out.read_text() != "stays":
+        out.unlink()
+    if sys.argv[2] == "status":
+        print(json.dumps({"loggedIn": not out.exists(), "email": "ana@example.com"}))
+    sys.exit(int(out.exists()))
 mode = json.loads((here / "mode").read_text())
 user = sys.stdin.read()
 with open(here / "seen", "a") as f:

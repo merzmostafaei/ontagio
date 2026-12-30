@@ -254,7 +254,7 @@ async def gather(ctx, con, user, widgets, since, lang):
                   [[m["name"], money(m["money"]), money(m["month_money"])] if m["month_money"] is not None else [m["name"], f"{m['tokens']} tokens", f"{m['month_tokens']} tokens"] for m in s["catalog"]["connections"]])
         elif k == "vpn":
             each = s["services"]["each"]
-            out = [[a["name"], L("abierto", "open") if each.get(a["id"], {}).get("tunnel") else L("sin respuesta", "no answer"), ", ".join(each.get(a["id"], {}).get("endpoints") or [])] for a in s["agents"]] if s["services"]["tunnel"] else []
+            out = [[a["name"], L("abierto", "open") if each.get(a["id"], {}).get("tunnel") else L("sin respuesta", "no answer"), ", ".join(each.get(a["id"], {}).get("endpoints") or [])] for a in s["agents"] if not each.get(a["id"], {}).get("here")] if s["services"]["tunnel"] else []
             r.add(k, L("Túneles VPN", "VPN tunnels"), [SERVER, (("túnel", "tunnel"), ("abierto o sin respuesta", "open or no answer")), (("direcciones", "addresses"), ("Dónde escucha este equipo", "Where this computer listens"))], out,
                   note="" if s["services"]["tunnel"] else L("En esta instalación no hay túnel.", "There is no tunnel in this installation."))
         elif k == "note":

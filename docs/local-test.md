@@ -31,7 +31,7 @@ If Wazuh is not there yet, run `sudo ./deploy/laptop/install.sh` afterwards.
 
 ## The Wazuh agent
 
-It goes on every machine that you connect, not on the computer of Ontagio: the installer refuses to connect that computer to itself. One more machine is needed: a server, another
+The computer of Ontagio itself can be a service too, without Wazuh: tick "Es este mismo ordenador" when you add it. The Wazuh agent goes on the other machines that you connect. For it one more machine is needed: a server, another
 computer, or a virtual machine on the same PC (Ubuntu, 2 GB of memory).
 
 1. In Ontagio: Servicios → add a service, and copy the command.
@@ -49,7 +49,7 @@ computer, or a virtual machine on the same PC (Ubuntu, 2 GB of memory).
 5. **Claude Code, last.** Equipo → Modelo y gasto → "Claude Code, con tu propia sesión". Follow the steps on the screen. `claude` must be installed and signed in for your normal user. Then add an agent, press Probar, and give it level L1.
    Probar uses invented alerts only. After that, facts of real alerts go to Anthropic, with stand-ins for addresses and names. For invented alerts only, stop after Probar.
 6. **Look at the answers.** "Ver qué se envió" shows the exact text that left. Is the answer sensible? Is anything there that should not leave?
-7. **Stop the helper** (Ctrl+C) and make another alert: it must come to you at once.
+7. **Stop the helper** (`systemctl --user stop ontagio-claude`) and make another alert: it must come to you at once.
 
 ## If something fails
 

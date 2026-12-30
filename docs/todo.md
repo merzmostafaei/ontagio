@@ -14,7 +14,7 @@ Most important first. "Untested" means: written, but never run in the real thing
 8. **Nobody is told when the laptop itself is off.** Nothing outside watches it.
 9. **E-mails stay on the laptop** (Mailpit). A real mail account is needed to reach a person who is not at the laptop.
 10. **Untested: a real AI.** The agents ran only against an invented server on the same computer. Never tried: Claude's API with a real key, any local model (Ollama, LM Studio, vLLM), a connected Claude over MCP, the real GitHub API.
-    Also never tried: the real `claude` program with the helper. Its options were read in its help and documentation, not run; whether 60 seconds are enough on a slow laptop is unknown.
+    The real `claude` program with the helper answered the invented alerts of "Probar" on 2026-12-30; real alerts not yet. Whether 60 seconds are enough on a slow laptop is unknown.
     How good the answers are is therefore unknown, also against logs that give orders to a real model. What the program and the database allow was tested.
 11. **Payments are a simulation.** No provider is connected.
 12. **Legal texts** (privacy notice, contract as a processor, the AEPD form) need a lawyer.

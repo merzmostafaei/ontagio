@@ -236,6 +236,97 @@ async def test_a_question_is_not_lost_with_a_helper_that_left(w, me):         # 
         await asyncio.wait_for(asked, 2)
 
 
+def stand_in(person, name, text):
+    """Instead of the browser and of systemctl: neither the screen nor the services of who runs the tests are touched."""
+    f = person.home / "bin" / name
+    f.write_text(f"#!/bin/sh\necho \"$*\" >> {person.home}/{name}.log\n{text}\n")
+    f.chmod(0o700)
+    return lambda: (person.home / f"{name}.log").read_text() if (person.home / f"{name}.log").exists() else ""
+
+
+@pytest.fixture
+async def new(w, tmp_path):         # noqa: F811
+    x = Person(tmp_path, w.c.server.port)
+    x.browser, x.systemctl = stand_in(x, "browser", "exit 0"), stand_in(x, "systemctl", "exit 0")
+    x.env["BROWSER"] = f"{tmp_path}/bin/browser %s"
+
+    async def ask():
+        """Starts `connect`; gives the code that arrived in the browser."""
+        x.p = await asyncio.create_subprocess_exec(sys.executable, "-B", str(FILE), "connect", "--port", str(x.port), env=x.env, stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT)
+        await until(lambda: "#claude=" in x.browser())
+        return x.browser().strip().rpartition("#claude=")[2]
+    x.ask = ask
+    yield x
+    await x.stop()
+
+
+async def test_one_command_and_one_yes(w, new):         # noqa: F811
+    (new.home / "bin/signed-out").write_text("")            # claude opens its own sign-in first
+    code = await new.ask()
+    assert not (new.home / "bin/signed-out").exists() and f"http://localhost:{new.port}/#claude={code}" in new.browser()
+    assert await connect(w, pair="ABCDEFGH") == (400, {"error": "pair_gone"}) and (await connect(w, pair=code, password="wrong"))[1]["error"] == "bad_password"
+    assert w.row("SELECT count(*) FROM model_connections") == (0,)
+    assert await connect(w, pair=code) == (200, {"id": 1, "note": ""})              # the page never sees the key
+    out = (await asyncio.wait_for(new.p.communicate(), 15))[0].decode()
+    file = new.home / ".config/ontagio/claude.json"
+    key = json.loads(file.read_text())["key"]
+    assert new.p.returncode == 0 and "Connected" in out and f"{code[:4]}-{code[4:]}" in out and key not in out and file.stat().st_mode & 0o777 == 0o600
+    assert new.systemctl().split("\n")[:3] == ["--user daemon-reload", "--user enable ontagio-claude.service", "--user restart ontagio-claude.service"]
+    assert f"{FILE} run" in (new.home / ".config/systemd/user/ontagio-claude.service").read_text() and await connect(w, pair=code) == (400, {"error": "pair_gone"})
+    await new.start()
+    await until(lambda: w.ctx.runner.models.helpers.on(1, 1))
+    # the same again for a connection that is there: its agents stay, the helper before ends
+    before = new.p
+    code2 = await new.ask() if not (new.home / "browser.log").unlink() else None
+    assert code2 != code and await w.do("ai/connections/1", action="helper", pair=code2) == (200, {})
+    out = (await asyncio.wait_for(before.communicate(), 40))[0].decode()
+    assert before.returncode == 3 and "does not accept this key" in out
+    await asyncio.wait_for(new.p.wait(), 15)
+    assert json.loads(file.read_text())["key"] != key
+
+
+async def test_without_systemd_it_stays_in_the_window(w, new):          # noqa: F811
+    stand_in(new, "systemctl", "exit 1")
+    assert (await connect(w, pair=await new.ask()))[0] == 200
+    await until(lambda: w.ctx.runner.models.helpers.on(1, 1))
+    assert new.p.returncode is None
+
+
+async def test_who_may_be_connected(w, tmp_path, monkeypatch):          # noqa: F811
+    h = w.ctx.runner.models.helpers
+
+    async def ask(path, body=None, **head):
+        r = await w.c.post(f"/helper/{path}", json=body or {}, headers=head)
+        return r.status, await r.json()
+    for head in ({"Origin": "http://localhost:8090"}, {"X-Forwarded-For": "127.0.0.1"}, {"Sec-Fetch-Site": "none"}):
+        assert (await ask("pair", **head))[0] == (await ask("paired", **head))[0] == 401
+    one = (await ask("pair"))[1]
+    mine = {k: one[k] for k in ("code", "secret")}
+    assert await ask("paired", mine) == (200, {})
+    for bad in ({}, {"code": 5, "secret": 5}, mine | {"secret": "x"}, mine | {"code": "ABCDEFGH"}):
+        assert await ask("paired", bad) == (410, {"error": "pair_gone"})
+    assert (await connect(w, pair=one["code"]))[0] == 200 and not h.waits(one["code"])
+    # the wrong secret gets nothing, the right one gets the key once
+    assert (await ask("paired", mine | {"secret": "x"}))[0] == 410
+    assert claude_code.KEY.fullmatch((await ask("paired", mine))[1]["key"]) and (await ask("paired", mine))[0] == 410
+    # not too many, and not for ever
+    assert [(await ask("pair"))[0] for _ in range(claude_code.PAIRS + 1)] == [200] * claude_code.PAIRS + [429]
+    late = next(iter(h.pairs))
+    for p in h.pairs.values():
+        p["until"] = 0
+    assert not h.waits(late) and await connect(w, pair=late) == (400, {"error": "pair_gone"}) and (await ask("pair"))[0] == 200 and len(h.pairs) == 1
+
+
+async def test_nobody_signs_in(tmp_path):
+    x = Person(tmp_path, 1)
+    (tmp_path / "bin/signed-out").write_text("stays")
+    code, out = await x.do("connect", "--port", "1")
+    assert code == 3 and "not signed in" in out and "ana@" not in out
+    (tmp_path / "bin/signed-out").unlink()
+    code, out = await x.do("connect", "--port", "1")
+    assert code == 3 and "does not answer" in out and not (tmp_path / ".config/ontagio").exists()
+
+
 async def test_the_helper_itself(tmp_path):
     x = Person(tmp_path, 1)
     code, out = await x.do("setup", typed="sk-ant-" "oat01-my-login\n")

@@ -1,5 +1,7 @@
 """Questions for the person's own Claude Code. Ontagio cannot see that program or its login: a small helper (helper/ontagio_claude.py), started by
-the person, asks here whether a question waits and brings the answer back. Only from this computer. No login, code or token of Claude ever comes here."""
+the person, asks here whether a question waits and brings the answer back. Only from this computer. No login, code or token of Claude ever comes here.
+
+To connect, the helper asks for a short code and opens the console with it; the person allows it there, and the helper fetches its key. No page shows the key."""
 import asyncio
 import collections
 import hmac
@@ -8,7 +10,7 @@ import secrets
 import time
 from pathlib import Path
 
-from . import auth
+from . import auth, totp
 from .db import one
 from .models import Failed, whole
 from .web_tools import answer, body_of
@@ -17,6 +19,8 @@ DEFAULTS = {}
 WAIT = 25               # seconds that a helper waits here for a question
 ALIVE = 40              # after so long without a sign the helper counts as stopped
 MAX_SAID = 100_000
+PAIR = 600              # seconds that a helper waits for the person's yes
+PAIRS = 20              # helpers that may wait at the same time
 MARGIN = 3              # the helper gets a little less time than we wait
 WORDS = ("signed_out", "quota", "claude_missing", "claude_failed", "timeout")          # all that a helper may say about a failure
 KEY = re.compile(r"ontagio-helper\.([0-9]{1,15})\.([0-9]{1,15})\.([A-Za-z0-9_-]{43})")
@@ -42,7 +46,32 @@ class Line:
 
 class Helpers:
     def __init__(self):
-        self.lines, self.closing = {}, False
+        self.lines, self.closing, self.pairs = {}, False, {}
+
+    # --- a helper that wants to be connected. Only in memory: after a restart it asks again.
+    def pair(self):
+        """(the code that the person sees, the secret with which only this helper gets the key), or None if too many wait."""
+        self.pairs = {c: p for c, p in self.pairs.items() if p["until"] > time.monotonic()}
+        if len(self.pairs) >= PAIRS:
+            return None
+        code, secret = totp.random_code(8), secrets.token_urlsafe(32)
+        self.pairs[code] = {"secret": auth.token_hash(secret), "until": time.monotonic() + PAIR, "key": None}
+        return code, secret
+
+    def waits(self, code):
+        p = self.pairs.get(code) if isinstance(code, str) else None
+        return bool(p and not p["key"] and p["until"] > time.monotonic())
+
+    def allow(self, code, key):
+        if self.waits(code):
+            self.pairs[code]["key"] = key
+
+    def fetch(self, code, secret):
+        """The key, once; "" while the person has not answered; None if there is nothing to wait for."""
+        p = self.pairs.get(code) if isinstance(code, str) and isinstance(secret, str) else None
+        if not p or p["until"] <= time.monotonic() or not hmac.compare_digest(p["secret"], auth.token_hash(secret)):
+            return None
+        return self.pairs.pop(code)["key"] if p["key"] else ""
 
     def line(self, org, n):
         return self.lines.setdefault((org, n), Line())
@@ -96,9 +125,26 @@ class Helpers:
 def setup(app, ctx):
     helpers = ctx.runner.models.helpers
 
+    def here(request):
+        """Only from this computer, never through a proxy, never from a web page."""
+        return request.remote in ("127.0.0.1", "::1") and not any(h in request.headers for h in ("Origin", "X-Forwarded-For", "Forwarded", "Sec-Fetch-Site"))
+
+    async def pair(request):
+        if not here(request) or ctx.demo:
+            return answer({"error": "unauthorized"}, status=401)
+        got = helpers.pair()
+        return answer({"code": got[0], "secret": got[1], "seconds": PAIR}) if got else answer({"error": "too_many"}, status=429)
+
+    async def paired(request):
+        if not here(request):
+            return answer({"error": "unauthorized"}, status=401)
+        b = await body_of(request)
+        key = helpers.fetch(b.get("code"), b.get("secret"))
+        return answer({"error": "pair_gone"}, status=410) if key is None else answer({"key": key} if key else {})
+
     async def owner(request):
-        """(company, connection) of this key, or None. Only from this computer, never through a proxy, never from a web page."""
-        if request.remote not in ("127.0.0.1", "::1") or any(h in request.headers for h in ("Origin", "X-Forwarded-For", "Forwarded", "Sec-Fetch-Site")):
+        """(company, connection) of this key, or None."""
+        if not here(request):
             return None
         m = KEY.fullmatch(request.headers.get("Authorization", "").removeprefix("Bearer "))
         if not m:
@@ -149,5 +195,7 @@ def setup(app, ctx):
         for line in helpers.lines.values():
             line.bell.set()
     app.on_shutdown.append(stop)
+    app.router.add_post("/helper/pair", pair)
+    app.router.add_post("/helper/paired", paired)
     app.router.add_post("/helper/next", next_one)
     app.router.add_post("/helper/answer", said)

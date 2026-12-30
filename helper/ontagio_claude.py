@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """Lets Ontagio ask your own Claude Code. It runs as you, on the computer where Ontagio runs. Python 3.9 or newer, nothing to install.
 
-    python3 ontagio_claude.py setup      once: asks for the key that Ontagio showed you
-    python3 ontagio_claude.py run        works until you stop it (Ctrl+C)
+    python3 ontagio_claude.py connect    once: opens Ontagio in your browser, where you allow it. Then it starts by itself whenever you sign in
+    python3 ontagio_claude.py run        works in this window until you stop it (Ctrl+C)
+    python3 ontagio_claude.py setup      instead of connect, if you have a key of Ontagio: asks for it
 
 For each question of Ontagio it starts your unchanged `claude` program once: no tools, no MCP servers, none of your settings or hooks, one fixed form
 of answer. It never reads, copies or sends your Claude login, and it only talks to Ontagio on this computer. It writes no question and no answer down."""
@@ -17,10 +18,12 @@ import subprocess
 import sys
 import tempfile
 import time
+import webbrowser
 from pathlib import Path
 
 HERE = ("localhost", "127.0.0.1", "::1")
 KEY = re.compile(r"ontagio-helper\.[0-9]{1,15}\.[0-9]{1,15}\.[A-Za-z0-9_-]{43}")
+CODE = re.compile(r"[A-Z0-9]{8}")
 MODEL = re.compile(r"claude-[a-z0-9-]{1,60}")
 # What your claude program gets from your environment. An API key that is set there is left out: this way is only for your own sign-in.
 PASS_ON = ("HOME", "PATH", "USER", "LOGNAME", "LANG", "LC_ALL", "TMPDIR", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME", "XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS", "CLAUDE_CONFIG_DIR",
@@ -55,13 +58,98 @@ def find_claude():
     return shutil.which("claude") or shutil.which("claude", path=str(Path.home() / ".local/bin"))
 
 
-def setup(port):
+def need_claude():
     claude = find_claude()
     if not claude:
         raise Stop("The program `claude` was not found. Install Claude Code, sign in there, and try again.")
+    return claude
+
+
+def own_env():
+    return {k: os.environ[k] for k in PASS_ON if k in os.environ}
+
+
+def signed_in(claude):
+    """Only yes or no; `claude` itself knows the rest."""
+    try:
+        p = subprocess.run([claude, "auth", "status"], env=own_env(), stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=60)
+        a = json.loads(p.stdout)
+        return isinstance(a, dict) and a.get("loggedIn") is True
+    except (OSError, ValueError, subprocess.TimeoutExpired):
+        return False
+
+
+def connect(port):
+    claude = need_claude()
+    if not signed_in(claude):
+        print("First sign in to Claude. Claude Code opens its own page for that.", flush=True)
+        try:
+            subprocess.run([claude, "auth", "login"], env=own_env())
+        except OSError:
+            pass
+        if not signed_in(claude):
+            raise Stop("Claude Code is not signed in. Open `claude`, sign in there, and try again.")
+    s = {"host": "127.0.0.1", "port": port, "key": ""}
+    try:
+        status, pair = post(s, "/helper/pair", {}, 30)
+        if status != 200 or not CODE.fullmatch(pair["code"]):
+            raise Stop("Ontagio cannot connect a helper now. Try again in some minutes.")
+        address = f"http://localhost:{port}/#claude={pair['code']}"
+        print(f"Allow it in your browser. The code there must be:  {pair['code'][:4]}-{pair['code'][4:]}\nIf no page opens: {address}", flush=True)
+        try:
+            webbrowser.open(address)
+        except (webbrowser.Error, OSError):
+            pass
+        key, end = "", time.monotonic() + pair["seconds"]
+        while not key:
+            if status != 200 or time.monotonic() > end:
+                raise Stop("Nobody allowed it in time. Start this again.")
+            time.sleep(1)
+            status, got = post(s, "/helper/paired", {"code": pair["code"], "secret": pair["secret"]}, 30)
+            key = got.get("key", "")
+    except (OSError, http.client.HTTPException, ValueError, KeyError, TypeError):
+        raise Stop("Ontagio does not answer on this computer. Is it running?") from None
+    if not KEY.fullmatch(key):
+        raise Stop("Ontagio gave no valid key. Start this again.")
+    save(port, key, claude)
+    if always():
+        print("Connected. The helper runs now, and starts by itself whenever you sign in to this computer. You can close this window.")
+    else:
+        print("Connected. The helper runs in this window: leave it open.", flush=True)
+        run()
+
+
+def always():
+    """Starts the helper with every sign-in of this person, and now. False if this computer cannot do that."""
+    unit = write_unit()
+    try:
+        return bool(unit) and all(subprocess.run(["systemctl", "--user", *do], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=60).returncode == 0
+                                  for do in (["daemon-reload"], ["enable", unit.name], ["restart", unit.name]))
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+
+
+def write_unit():
+    if not sys.platform.startswith("linux") or not shutil.which("systemctl"):
+        return None
+    unit = config_dir() / "systemd/user/ontagio-claude.service"
+    unit.parent.mkdir(parents=True, exist_ok=True)
+    unit.write_text(UNIT.format(python=sys.executable, file=Path(__file__).absolute()), encoding="utf-8")
+    return unit
+
+
+def setup(port):
+    claude = need_claude()
     key = (getpass.getpass("Key that Ontagio showed (it stays invisible): ") if sys.stdin.isatty() else sys.stdin.readline()).strip()
     if not KEY.fullmatch(key):
         raise Stop("That is not a key of Ontagio. It begins with ontagio-helper. Never type a login or a key of Claude here.")
+    file = save(port, key, claude)
+    print(f"Saved, readable only by you: {file}\nStart it now:            {sys.executable} -B {Path(__file__).absolute()} run")
+    if write_unit():
+        print("Or start it always when you sign in:   systemctl --user daemon-reload && systemctl --user enable --now ontagio-claude")
+
+
+def save(port, key, claude):
     file = settings_file()
     file.parent.mkdir(parents=True, exist_ok=True)
     part = file.with_name("claude.json.part")
@@ -69,12 +157,7 @@ def setup(port):
     with os.fdopen(os.open(part, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w", encoding="utf-8") as f:
         json.dump({"host": "127.0.0.1", "port": port, "key": key, "claude": claude}, f)
     part.replace(file)
-    print(f"Saved, readable only by you: {file}\nStart it now:            {sys.executable} -B {Path(__file__).absolute()} run")
-    if sys.platform.startswith("linux") and shutil.which("systemctl"):
-        unit = config_dir() / "systemd/user/ontagio-claude.service"
-        unit.parent.mkdir(parents=True, exist_ok=True)
-        unit.write_text(UNIT.format(python=sys.executable, file=Path(__file__).absolute()), encoding="utf-8")
-        print("Or start it always when you sign in:   systemctl --user daemon-reload && systemctl --user enable --now ontagio-claude")
+    return file
 
 
 def settings():
@@ -82,7 +165,7 @@ def settings():
         s = json.loads(settings_file().read_text(encoding="utf-8"))
         host, port, key, claude = s["host"], s["port"], s["key"], s["claude"]
     except (OSError, ValueError, KeyError, TypeError):
-        raise Stop("There is no key yet. Run this program with the word: setup") from None
+        raise Stop("It is not connected yet. Start this program with the word: connect") from None
     if host not in HERE or not isinstance(port, int) or not isinstance(key, str) or not KEY.fullmatch(key) or not isinstance(claude, str):
         raise Stop("The settings file is not right: only Ontagio on this computer is allowed. Run setup again.")
     return s
@@ -127,7 +210,7 @@ def ask(claude, text, seconds):
                "--safe-mode", "--setting-sources", "", "--no-session-persistence"]
     with tempfile.TemporaryDirectory(prefix="ontagio-claude-") as empty:          # an empty folder, so there is nothing around to read
         try:
-            p = subprocess.Popen(command, cwd=empty, env={k: os.environ[k] for k in PASS_ON if k in os.environ}, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True)
+            p = subprocess.Popen(command, cwd=empty, env=own_env(), stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True)
         except OSError:
             return {"error": "claude_missing"}
         try:
@@ -160,7 +243,7 @@ def run():
         try:
             status, job = post(s, "/helper/next", {}, 60)
             if status == 401:
-                raise Stop("Ontagio does not accept this key any more. Make a new one there (Team > Model and cost) and run setup again.")
+                raise Stop("Ontagio does not accept this key any more. Connect it again: start this program with the word connect.")
             if status != 200:
                 raise OSError
             if down:
@@ -183,12 +266,12 @@ def main(args):
     port = 8090
     if len(args) == 3 and args[1] == "--port" and args[2].isdecimal() and 0 < int(args[2]) < 65536:
         port, args = int(args[2]), args[:1]
-    if args not in (["setup"], ["run"]):
+    if args not in (["connect"], ["setup"], ["run"]):
         print(__doc__)
         return 2
     if hasattr(os, "geteuid") and os.geteuid() == 0:
         raise Stop("Start this as yourself, not as root and not with sudo.")
-    setup(port) if args == ["setup"] else run()
+    {"connect": lambda: connect(port), "setup": lambda: setup(port), "run": run}[args[0]]()
     return 0
 
 

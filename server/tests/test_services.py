@@ -8,6 +8,7 @@ import json
 import re
 import secrets
 import shlex
+import sys
 import tarfile
 import time
 
@@ -166,6 +167,40 @@ async def test_directly_without_a_tunnel(db, root, tmp_path):
         assert status == 200 and (await send(c, key, ev("test.event")))[0] == 200 and (await w.state(c, n))["step"] == "connected"
     finally:
         await w.close()
+
+
+async def test_the_computer_of_ontagio_itself(w, tmp_path):
+    """No tunnel for it, and the others keep theirs. The real agent signs in and sends."""
+    c, s = await w.person(), w.ctx.services
+    assert not s.local and (await w.post(c, "services", name="me", here=True, **LINUX)) == (400, {"error": "not_here"})
+    for base, local in (("http://localhost:8090", "http://127.0.0.1:8090"), ("http://127.0.0.1", "http://127.0.0.1:80"), ("https://localhost", ""), ("https://ontagio.example", ""), ("http://192.168.1.5:8090", "")):
+        w.door.base = base
+        assert services.Services(w.ctx).local == local
+    s.local = f"http://127.0.0.1:{c.server.port}"
+    w.tmp.joinpath("state.json").unlink()                   # it does not even need the tunnel service
+    assert (await w.post(c, "services", name="me", here=True, system="windows", logs=[{"from": "ssh"}])) == (400, {"error": "not_here"})
+    n, o = await add(w, c, "me", here=True)
+    assert set(o) == {"service", "token", "url", "sum", "log"} and o["url"] == s.local and "--wazuh" not in o
+    v = await w.state(c, n)
+    assert v["here"] and not v["wazuh"] and v["step"] == "run" and "tunnel" not in v and (await w.state(c))["local"]
+    file = tmp_path / "agent.json"
+    file.write_text(json.dumps({"url": o["url"], "logs": []}))
+    file.chmod(0o600)
+
+    async def agent(word, typed=""):
+        p = await asyncio.create_subprocess_exec(sys.executable, "-B", oa.__file__, word, str(file), stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT)
+        out, _ = await asyncio.wait_for(p.communicate(typed.encode()), 30)
+        assert p.returncode == 0, out.decode()
+    await agent("enroll", o["token"] + "\n")
+    assert (await w.state(c, n))["step"] == "test"
+    await agent("test")
+    assert (await w.state(c, n))["step"] == "connected" and w.wanted() == {}
+    # a new command stays without a tunnel, and it cannot become another system
+    assert (await w.post(c, f"services/{n}/command", system="macos", logs=[{"from": "ssh"}])) == (400, {"error": "not_here"})
+    status, r = await w.post(c, f"services/{n}/command")
+    assert status == 200 and options(r["command"])["url"] == s.local
+    w.heard()
+    assert "tunnel-key" in (await add(w, c, "other"))[1]
 
 
 def test_the_command_carries_the_installer():

@@ -75,12 +75,13 @@ at 100% the agents stop and the alerts go on to a person. After 5 failures in a 
 
 `helper/ontagio_claude.py` runs as you, on the computer of Ontagio. It asks Ontagio (127.0.0.1 only) for a question, starts your `claude` once with it, and brings the answer back.
 
+- `connect` is all a person needs: it lets `claude` open its own sign-in if needed, gets a short code from Ontagio and opens the console with it. The person compares the code and presses "Permitir"; only that helper then fetches the key, once. No page shows it. On Linux it then runs as the user service `ontagio-claude`.
 - It signs in at Ontagio with a key that Ontagio made. It never reads, copies or sends your Claude sign-in, and passes no API key of your environment on.
 - `claude` starts in an empty folder with `--tools ""`, `--strict-mcp-config`, `--safe-mode`, no setting sources, no saved session and a fixed form of answer.
 - What `claude` says about an error stays on your side; Ontagio gets one fixed word (`signed_out`, `quota`, `claude_missing`, `claude_failed`, `timeout`).
 - If the helper does not run, nothing waits: the alert is with a person at once.
 
-Settings that an administrator of the computer forces on Claude Code still apply. **Tried only with an invented `claude` program.**
+Settings that an administrator of the computer forces on Claude Code still apply. Tried with the real `claude` on 2026-12-30, on the invented alerts of "Probar" only.
 
 ## The way into the catalog
 

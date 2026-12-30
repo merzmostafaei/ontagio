@@ -20,7 +20,10 @@ let lang = localStorage.getItem('ontagio-lang') === 'en' ? 'en' : 'es';
 const L = (es, en) => lang === 'en' ? en : es;
 let chosenHere = false;          // the language was chosen on the sign-in page
 // A visitor who opens the bare address signed out sees the first page once; who had already entered in this tab does not.
-let arriving = !location.hash && !sessionStorage.getItem('ontagio-entered');
+// The helper of Claude Code opens the console with its code; the question comes after the sign-in. The code does not stay in the address.
+let pairing = /^#claude=([A-Z0-9]{8})$/.exec(location.hash)?.[1];
+if (pairing) history.replaceState(null, '', location.pathname);
+let arriving = !pairing && !location.hash && !sessionStorage.getItem('ontagio-entered');
 const landing = createLanding({L, lang: () => lang, onEnter: () => { sessionStorage.setItem('ontagio-entered', '1'); $('#login').hidden = false; $('#email')?.focus(); }});
 let S = null, sec = 'panel', scene, grid, timer, offset = 0, hidden = [], layoutReady = false;
 const now = () => Date.now() / 1000 + offset;
@@ -570,5 +573,5 @@ function stepAction(a) {
   if (a === 'enter') { step = null; start().catch(fail); }
   if (a === 'link' || a === 'code') api('login/' + a, {}).then(r => { toast(L('Enviado', 'Sent')); return nextStep(r); }).catch(stepFail);
 }
-async function start() { S = await api('state'); arriving = false; landing.hide(); if (!WATCH.rules.length) await loadWatch(); if (chosenHere) { chosenHere = false; setLang(lang); } else followLang(); offset = S.now - Date.now() / 1000; $('#login').hidden = true; $('#login').innerHTML = ''; $('#app').hidden = !classic; if (classic) shell(); render(true); poll(); }
+async function start() { S = await api('state'); arriving = false; landing.hide(); if (!WATCH.rules.length) await loadWatch(); if (chosenHere) { chosenHere = false; setLang(lang); } else followLang(); offset = S.now - Date.now() / 1000; $('#login').hidden = true; $('#login').innerHTML = ''; $('#app').hidden = !classic; if (classic) shell(); render(true); poll(); if (pairing) { kit.agents.pair(pairing); pairing = null; } }
 start().catch(e => { if (e.message !== 'signed_out') { showLogin(); fail(e); } });

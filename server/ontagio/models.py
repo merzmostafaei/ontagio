@@ -272,16 +272,31 @@ def allow(con, email, address, on):
 
 
 def routes(app, ctx, m):
+    def look(b):
+        """"pair": the code of a helper that waits for this yes."""
+        if "pair" in b and not m.helpers.waits(b["pair"]):
+            raise Refused("pair_gone")
+        return b
+
+    def hand(b, r):
+        """After the transaction: the key goes to that helper and not to the page."""
+        if "pair" in b and "helper" in r:
+            m.helpers.allow(b["pair"], r["helper"])
+            r = {k: x for k, x in r.items() if k not in ("helper", "program")}
+        return answer(r)
+
     async def new(request):
         me = request[USER]
         if me["role"] != "customer":
             raise Refused("not_allowed", 403)
-        return answer(await add(m, ctx.door, me, await body_of(request), request[IP]))
+        b = look(await body_of(request))
+        return hand(b, await add(m, ctx.door, me, b, request[IP]))
 
     async def edit(request):
-        b, me = await body_of(request), request[USER]
+        b, me = look(await body_of(request)), request[USER]
         async with ctx.db.acting(me) as con:
-            return answer(await change(m, con, me, int(request.match_info["n"]), b))
+            r = await change(m, con, me, int(request.match_info["n"]), b)
+        return hand(b, r)
 
     app.router.add_post("/api/ai/connections", new)
     app.router.add_post("/api/ai/connections/{n:[0-9]{1,9}}", edit)

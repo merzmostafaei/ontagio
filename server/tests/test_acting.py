@@ -47,6 +47,8 @@ OTHERWISE = {
     "/api/people": "sign-in role: confirmed(), then _may() after the company's lock", f"/api/people/{N}/deactivate": "sign-in role: confirmed(), then _may() after the company's lock",
     "/api/billing/checkout": "sign-in role: door.still() locks the active person", "/api/billing/cancel": "sign-in role: door.still() locks the active person",
     "/api/billing/test/{ref}": "sign-in role: locked_user()", "/billing/webhook": "the payment provider, no person: only a signed message counts",
+    "/helper/pair": "a program of this computer without a key; it gets a code that is worth nothing until a person allows it: test_claude_code.py",
+    "/helper/paired": "the same; it only fetches the key that ai/connections made for it",
     "/helper/next": "a program of this computer with its own key; it gives a question away and changes nothing: test_claude_code.py",
     "/helper/answer": "the same; the answer goes through runner.finish() like any other",
     "/ingest": "an agent, no person: ingest.take() refuses a revoked one",

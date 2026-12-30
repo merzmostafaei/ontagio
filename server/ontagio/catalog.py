@@ -8,7 +8,7 @@ import re
 
 from psycopg.types.json import Jsonb
 
-from . import agents_format, auth, ingest, models, outgoing, runner, soc
+from . import agents_format, auth, claude_code, ingest, models, outgoing, runner, soc
 from .db import audit, one, rows
 from .errors import Refused
 from .web_tools import USER, answer, body_of
@@ -318,4 +318,4 @@ async def state(ctx, con, user):
             "catalog": [v["id"] for v in versions if newest.get((v["definition_id"], v["level"])) == v["id"]], "submitted": [v["id"] for v in versions if v["mine"]],
             "assigned": {r["level"]: r["install_id"] for r in await rows(con, "SELECT level,install_id FROM soc_levels WHERE org_id=%s AND install_id IS NOT NULL", (org,))},
             "limits": await limits_of(con, org), "cost": cost, "runs": runs, "tries": tries, "samples": [{k: s[k] for k in ("id", "levels", "title", "expect")} for s in runner.SAMPLES],
-            "claude": [{"model": m, "input": p[0], "output": p[1]} for m, p in models.CLAUDE.items()], "price_checked": models.PRICE_CHECKED}
+            "claude": [{"model": m, "input": p[0], "output": p[1]} for m, p in models.CLAUDE.items()], "price_checked": models.PRICE_CHECKED} | ({"helper_program": claude_code.program()} if user["role"] == "customer" else {})

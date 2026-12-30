@@ -4,7 +4,8 @@ Two ways, chosen by the settings:
 - tunnel (Ontagio on a computer at home, which nobody can reach): the command makes a WireGuard key on the service's machine and prints
   one line. The person pastes it here, and THIS side opens the tunnel, so no router here needs an open port. This program only writes
   down which tunnels it wants (`wanted`); a small root service (deploy/laptop/tunnel.py) reads that and sets up WireGuard.
-- direct: Ontagio has a public https:// address (or the service runs on this same computer), so nothing has to come back.
+- direct: Ontagio has a public https:// address, so nothing has to come back.
+With the tunnel, this computer itself can be a service too ("here"): its agent talks to the console's port on this computer, without a tunnel.
 
 The one-time token is good for one machine and one day, and only its hash is stored. With it the agent registers a key that it made
 itself. A service that connects again keeps its number, its tickets and its events.
@@ -23,6 +24,7 @@ import secrets
 import shlex
 import tarfile
 import time
+import urllib.parse
 from pathlib import Path
 
 from aiohttp import web
@@ -144,6 +146,8 @@ class Services:
             raise SystemExit("config: services.network must be a private IPv4 network of 256 addresses or more")
         self.own = str(self.network.network_address + 1)
         self.wazuh = bool(ctx.cfg["wazuh"]["key"])
+        u = urllib.parse.urlsplit(self.base or "")
+        self.local = f"http://127.0.0.1:{u.port or 80}" if self.tunnel and u.scheme == "http" and u.hostname in ("localhost", "127.0.0.1") else ""
 
     # --- what the tunnel service of this computer needs and tells
     async def tell(self):
@@ -179,7 +183,9 @@ class Services:
         if not self.program.version:
             raise Refused("agent_missing", 503)
         pairs = [("service", a["id"]), ("token", token)]
-        if self.tunnel:
+        if a["here"]:
+            pairs += [("url", self.local), ("sum", self.program.sum)]
+        elif self.tunnel:
             wire = self.wire()
             if not wire:
                 raise Refused("tunnel_off", 503)
@@ -206,7 +212,7 @@ class Services:
     async def fresh(self, con, user, n):
         """A new token for this service; an older one that was not used stops working. Returns what the page needs."""
         token = "once_" + secrets.token_urlsafe(32)
-        a = await one(con, "UPDATE agents SET enroll=%s,enroll_until=%s,enroll_used=NULL,new_tunnel_id=NULL,tested_at=NULL WHERE org_id=%s AND id=%s AND revoked IS NULL RETURNING id,system,logs,wazuh",
+        a = await one(con, "UPDATE agents SET enroll=%s,enroll_until=%s,enroll_used=NULL,new_tunnel_id=NULL,tested_at=NULL WHERE org_id=%s AND id=%s AND revoked IS NULL RETURNING id,system,logs,wazuh,here",
                       (auth.token_hash(token), ago(-3600 * TOKEN_HOURS), user["org_id"], n))
         if not a:
             raise LookupError
@@ -218,24 +224,29 @@ class Services:
             raise Refused("name_needed")
         if system not in SYSTEMS:
             raise Refused("system_needed")
+        here = b.get("here") is True
+        if here and (not self.local or system != "linux"):
+            raise Refused("not_here")
         logs, (has, other) = clean_logs(system, b.get("logs")), watch.clean_has(b.get("has", []), b.get("other", ""))
         async with self.db.acting(user) as con:
             if (await one(con, "SELECT count(*) AS n FROM agents WHERE org_id=%s AND revoked IS NULL", (user["org_id"],)))["n"] >= MOST:
                 raise Refused("too_many_services")
-            n = (await one(con, "INSERT INTO agents(org_id,name,platform,system,logs,wazuh,token,has,other,other_at) VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,CASE WHEN %s='' THEN NULL ELSE now() END) RETURNING id",
-                           (user["org_id"], name, SYSTEMS[system], system, Jsonb(logs), self.wazuh and self.tunnel and b.get("wazuh") is not False, auth.token_hash(secrets.token_hex(32)), Jsonb(has), other, other)))["id"]
+            n = (await one(con, "INSERT INTO agents(org_id,name,platform,system,logs,wazuh,here,token,has,other,other_at) VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,CASE WHEN %s='' THEN NULL ELSE now() END) RETURNING id",
+                           (user["org_id"], name, SYSTEMS[system], system, Jsonb(logs), self.wazuh and self.tunnel and not here and b.get("wazuh") is not False, here, auth.token_hash(secrets.token_hex(32)), Jsonb(has), other, other)))["id"]
             await audit(con, user["org_id"], user["id"], "agent.add", f"agent:{n}", name=name)
             return await self.fresh(con, user, n)
 
     async def again(self, user, n, b):
         """A new command: the old one expired or was lost, the logs change, or the service moved to another machine."""
         async with self.db.acting(user) as con:
-            a = await one(con, "SELECT system FROM agents WHERE org_id=%s AND id=%s AND revoked IS NULL", (user["org_id"], n))
+            a = await one(con, "SELECT system,here FROM agents WHERE org_id=%s AND id=%s AND revoked IS NULL", (user["org_id"], n))
             if not a:
                 raise LookupError
             system = b.get("system", a["system"])
             if system not in SYSTEMS:
                 raise Refused("system_needed")
+            if a["here"] and (system != "linux" or not self.local):
+                raise Refused("not_here")
             if "logs" in b or system != a["system"]:
                 await con.execute("UPDATE agents SET system=%s,platform=%s,logs=%s WHERE org_id=%s AND id=%s",
                                   (system, SYSTEMS[system], Jsonb(clean_logs(system, b.get("logs"))), user["org_id"], n))
@@ -365,12 +376,12 @@ async def state(ctx, con, user):
     s = ctx.services
     wire = s.wire() if s.tunnel else None
     out = {}
-    for a in await rows(con, "SELECT id,system,logs,wazuh,has,other,enroll IS NOT NULL AS enroll,enroll_until,enroll_used,enrolled_at,tested_at,last_seen,last_event,lost_events,lost_gaps,lost_at,problems,"
+    for a in await rows(con, "SELECT id,system,logs,wazuh,here,has,other,enroll IS NOT NULL AS enroll,enroll_until,enroll_used,enrolled_at,tested_at,last_seen,last_event,lost_events,lost_gaps,lost_at,problems,"
                         "to_jsonb(t) AS t FROM agents a LEFT JOIN LATERAL (SELECT public_key,port,endpoints,extract(epoch FROM opened_at) AS opened FROM tunnels t WHERE t.org_id=a.org_id "
                         "AND t.id=CASE WHEN a.enroll IS NOT NULL AND a.enroll_used IS NULL THEN a.new_tunnel_id ELSE a.tunnel_id END) t ON true WHERE a.org_id=%s AND a.revoked IS NULL", (user["org_id"],)):
         t = a["t"] and a["t"] | {"opened_at": ago(time.time() - (a["t"]["opened"] or 0))}
-        out[a["id"]] = {k: a[k] for k in ("system", "logs", "wazuh", "has", "other", "last_event", "lost_events", "lost_gaps", "lost_at", "problems")} | s.view(a, t, wire)
-    return {"tunnel": s.tunnel, "wazuh": s.wazuh and s.tunnel, "version": s.program.version, "ready": bool(s.program.version) and (not s.tunnel or bool(wire)), "each": out}
+        out[a["id"]] = {k: a[k] for k in ("system", "logs", "wazuh", "here", "has", "other", "last_event", "lost_events", "lost_gaps", "lost_at", "problems")} | s.view(a, t, wire)
+    return {"tunnel": s.tunnel, "local": bool(s.local), "wazuh": s.wazuh and s.tunnel, "version": s.program.version, "ready": bool(s.program.version) and (not s.tunnel or bool(wire)), "each": out}
 
 
 # --- HTTP. The entrance for agents is the same on the console's port and inside the tunnel; inside there is nothing else.
