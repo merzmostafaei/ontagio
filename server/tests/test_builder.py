@@ -130,3 +130,27 @@ async def test_the_program_stopped_and_30_days(w):          # noqa: F811
     w.con.execute("UPDATE agent_builds SET asked_at=now()-interval '31 days'")
     await w.ctx.runner.forget(1)
     assert w.row("SELECT wish,answer FROM agent_builds") == ("", None)
+
+
+async def test_the_title_is_the_persons_and_a_changed_text_takes_the_place_of_the_first(w):          # noqa: F811
+    await w.connect()
+    w.api.reply = written()
+    for bad in ("ab", "x" * 61, 5, "", "  "):
+        assert await w.do("ai/builds", level="L3", wish=WISH, connection=1, title=bad) == (400, {"error": "bad_title"})
+    n = (await ask(w, title="  My   night guard "))[1]["id"]
+    assert (await look(w, n))[1]["answer"]["name"] == "My night guard"
+    w.api.reply = said()
+    first = (await w.do(f"ai/builds/{n}", name="My night guard", instructions=TEXT))[1]["install"]
+    await w.rest()
+    # tried, but nobody accepted it yet: it has no level
+    assert w.row("SELECT tried_at IS NOT NULL FROM agent_installs WHERE id=%s", first) == (True,) and (await w.s())["catalog"]["assigned"] == {}
+    for wrong in ({}, {"instead": None}, {"instead": first + 1}, {"instead": str(first)}):
+        assert await w.do(f"ai/builds/{n}", name="Other", instructions=TEXT, **wrong) == (400, {"error": "not_written"})
+    assert (await w.do(f"ai/builds/{n}", name="Other", instructions="short", instead=first)) == (400, {"error": "bad_instructions"})
+    assert w.row("SELECT state FROM agent_installs WHERE id=%s", first) == ("active",)          # a wrong text takes nothing away
+    status, m = await w.do(f"ai/builds/{n}", name="Better guard", instructions=TEXT + " Be short.", instead=first)
+    await w.rest()
+    assert status == 200 and w.row("SELECT state FROM agent_installs WHERE id=%s", first) == ("removed",) and len((await w.s())["catalog"]["installs"]) == 1
+    # accepted: it works, and is no longer replaced from here
+    assert await w.do("soc/levels/L3", agent=m["install"]) == (200, {})
+    assert await w.do(f"ai/builds/{n}", name="Third", instructions=TEXT, instead=m["install"]) == (400, {"error": "not_written"})

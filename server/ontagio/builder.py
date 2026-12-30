@@ -125,6 +125,12 @@ async def begin(r, con, me, b):
         wish = clean(b.get("wish"), 10, 2000)
     except ValueError:
         raise Refused("bad_wish") from None
+    title = b.get("title")
+    if title is not None:
+        try:
+            title = content(level, line(title, 3, 60), "x" * 50, [])[0]["name"]
+        except ValueError:
+            raise Refused("bad_title") from None
     c = await one(con, "SELECT * FROM model_connections WHERE org_id=%s AND id=%s", (org, await catalog._connection(con, org, b.get("connection"))))
     if (c["kind"] == "simulated") > r.demo:
         raise Refused("no_connection_chosen")
@@ -145,7 +151,7 @@ async def begin(r, con, me, b):
                         "VALUES(%s,%s,%s,%s,%s,%s,now()+make_interval(secs=>%s),date_trunc('month',now() AT TIME ZONE 'UTC')::date,%s,%s) RETURNING id",
                    (org, me["id"], c["id"], c["model"], level, wish, SECONDS + 30, cost, tokens)))["id"]
     await audit(con, org, me["id"], "agent.build", f"build:{n}", level=level, connection=c["id"], model=c["model"])
-    return {"id": n, "c": c, "level": level, "text": text, "exact": await r.models.exact(con, org)}
+    return {"id": n, "c": c, "level": level, "title": title, "text": text, "exact": await r.models.exact(con, org)}
 
 
 async def write(r, org, job):
@@ -160,6 +166,8 @@ async def write(r, org, job):
         if said is None:
             raise models.Failed("bad_answer")
         given = read_answer(said, job["level"])
+        if job["title"]:
+            given["name"] = job["title"]            # the person's title, not the model's
     except models.Failed as exc:
         code = exc.code
         if not exc.charged:
@@ -184,13 +192,20 @@ def shown(b):
 
 
 async def make(con, me, n, b):
-    """What the person read, and perhaps changed, becomes a private agent of the company. Returns its install."""
+    """What the model wrote, or what the person made of it, becomes a private agent of the company, which has no level and does nothing until it was
+    tried and a person gives it one. "instead": the agent made before from the same text, whose text the person changed; it goes. Returns the install."""
     org = me["org_id"]
     x = await one(con, "SELECT level,connection_id,state,answer FROM agent_builds WHERE org_id=%s AND id=%s", (org, n))
     if not x:
         raise LookupError
-    if x["state"] != "answered" or not x["answer"] or x["answer"]["fits"] == "no":
+    before = (x["answer"] or {}).get("install")
+    again = x["state"] == "made" and before is not None and b.get("instead") == before
+    if x["state"] != "answered" and not again or not x["answer"] or x["answer"]["fits"] == "no":
         raise Refused("not_written")
+    if again:
+        if await one(con, "SELECT 1 FROM soc_levels WHERE org_id=%s AND install_id=%s", (org, before)):
+            raise Refused("not_written")            # it works already
+        await con.execute("UPDATE agent_installs SET state='removed',why='person' WHERE org_id=%s AND id=%s", (org, before))
     try:
         a, digest = content(x["level"], line(b.get("name"), 3, 60), clean(b.get("instructions"), 40, 8000), x["answer"]["tools"])
     except ValueError:
@@ -202,8 +217,8 @@ async def make(con, me, n, b):
     await con.execute("UPDATE agent_versions SET state='checking' WHERE id=%s", (v,))
     await con.execute("UPDATE agent_versions SET state='private',content=%s,sha256=%s,name=%s,creator=%s,version=%s,level=%s,checked_at=now() WHERE id=%s", (Jsonb(a), digest, a["name"], a["creator"], a["version"], a["level"], v))
     i = await catalog.install(con, me, {"version": v, "connection": x["connection_id"]})
-    await con.execute("UPDATE agent_builds SET state='made' WHERE org_id=%s AND id=%s", (org, n))
-    await audit(con, org, me["id"], "agent.make", f"install:{i['id']}", build=n, version=v, level=x["level"], changed=(a["name"], a["instructions"]) != (x["answer"]["name"], x["answer"]["instructions"]))
+    await con.execute("UPDATE agent_builds SET state='made',answer=answer||%s WHERE org_id=%s AND id=%s", (Jsonb({"install": i["id"]}), org, n))
+    await audit(con, org, me["id"], "agent.make", f"install:{i['id']}", build=n, instead=before, version=v, level=x["level"], changed=(a["name"], a["instructions"]) != (x["answer"]["name"], x["answer"]["instructions"]))
     return {"install": i["id"]}
 
 

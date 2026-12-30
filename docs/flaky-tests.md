@@ -48,4 +48,5 @@ A test listed here is not to be trusted blindly, and not to be ignored: if it fa
 - **Name:** `web/dev/check.mjs`, part `agents`, the step "a person decides".
 - **Seen:** 2026-12-30, once, while the full server tests ran at the same time. It passed when run again.
 - **Error:** the alert showed the agent's answer, but not the button "Confirmar y cerrar" (`[data-soc-confirm]`).
-- **Cause:** probably timing: the alert was opened in the moment the agent finished, and an open alert is not drawn again. Not proven. Opening the alert again should show the button.
+- **Cause:** found on 2026-12-30, when it failed a second time under load. The page read the suggestions before the agents' answers, so an answer that came in between was shown
+  without its button. The answers are now read first (`features.state`).

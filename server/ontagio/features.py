@@ -34,4 +34,6 @@ async def tick(ctx):
 
 
 async def state(ctx, con, user):
-    return {name: await m.state(ctx, con, user) for name, m in ALL.items() if hasattr(m, "state")}
+    # What the agents answered comes first: one that ends while we read must not show its answer without what follows from it (soc: "suggested").
+    names = sorted((n for n, m in ALL.items() if hasattr(m, "state")), key=lambda n: n != "catalog")
+    return {n: await ALL[n].state(ctx, con, user) for n in names}

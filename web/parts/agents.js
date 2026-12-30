@@ -40,7 +40,7 @@ export default kit => {
     helper_off: ['Primero pon en marcha el ayudante de Claude Code', 'Start the helper of Claude Code first'],
     bad_link: ['Escribe el enlace así: https://github.com/persona/repositorio', 'Write the link like https://github.com/owner/repository'], repo_not_found: ['No existe, no es público, o le falta el archivo ontagio-agent.json', 'It does not exist, is not public, or has no file ontagio-agent.json'],
     github_down: ['GitHub no responde ahora', 'GitHub does not answer now'], already_submitted: ['Esa versión ya se ha enviado', 'That version was submitted already'],
-    bad_wish: ['Cuéntalo con 10 a 2000 letras', 'Say it in 10 to 2000 characters'], writing_already: ['Ya se está escribiendo un agente. Espera un poco.', 'An agent is being written already. Wait a little.'], not_written: ['Este agente ya no se puede crear. Empieza otra vez.', 'This agent can no longer be made. Start again.'],
+    bad_title: ['El título necesita de 3 a 60 letras', 'The title needs 3 to 60 characters'], bad_wish: ['Cuéntalo con 10 a 2000 letras', 'Say it in 10 to 2000 characters'], writing_already: ['Ya se está escribiendo un agente. Espera un poco.', 'An agent is being written already. Wait a little.'], not_written: ['Este agente ya no se puede crear. Empieza otra vez.', 'This agent can no longer be made. Start again.'],
     bad_instructions: ['El nombre necesita de 3 a 60 letras y las instrucciones de 40 a 8000', 'The name needs 3 to 60 characters and the instructions 40 to 8000'],
   };
   const failed = e => { const t = ERR[e.message] || WHY[e.message]; return t ? toast(L(...t)) : fail(e); };
@@ -94,8 +94,9 @@ export default kit => {
   }
 
   // --- the page
-  const samples = i => { const list = s().tries[i.id] || []; return list.length ? `<details ${atWork(i) ? '' : 'open'} data-tries="${i.id}"><summary>${L('Resultados de la prueba', 'Results of the trial')} (${list.length})</summary>${list.map(r => { const x = s().samples.find(y => y.id === r.sample) || {title: [r.sample, r.sample], expect: []};
-    return `<div class="note" style="margin:8px 0"><b>${esc(L(...x.title))}</b>${run(r)}${r.result ? `<p class="cap">${L('Se esperaba', 'Expected')}: ${x.expect.map(e => w(RESULT, e)).join(L(' o ', ' or '))} ${x.expect.includes(r.result) ? '✓' : `<b class="warn">✗ ${L('distinto', 'different')}</b>`}</p>` : ''}${r.text ? B('sent', r.id, L('Ver qué se envió', 'See what was sent')) : ''}</div>`; }).join('')}</details>` : ''; };
+  const results = list => list.map(r => { const x = s().samples.find(y => y.id === r.sample) || {title: [r.sample, r.sample], expect: []};
+    return `<div class="note" style="margin:8px 0"><b>${esc(L(...x.title))}</b>${run(r)}${r.result ? `<p class="cap">${L('Se esperaba', 'Expected')}: ${x.expect.map(e => w(RESULT, e)).join(L(' o ', ' or '))} ${x.expect.includes(r.result) ? '✓' : `<b class="warn">✗ ${L('distinto', 'different')}</b>`}</p>` : ''}${r.text ? B('sent', r.id, L('Ver qué se envió', 'See what was sent')) : ''}</div>`; }).join('');
+  const samples = i => { const list = s().tries[i.id] || []; return list.length ? `<details ${atWork(i) ? '' : 'open'} data-tries="${i.id}"><summary>${L('Resultados de la prueba', 'Results of the trial')} (${list.length})</summary>${results(list)}</details>` : ''; };
   function card(i) {
     const x = v(i.version_id), c = conn(i.connection_id), st = stateOf(i), mine = s().mine;
     return `<div class="card" data-install="${i.id}" style="margin-top:12px"><div class="row" style="justify-content:space-between;flex-wrap:wrap"><h3 style="margin:0">${esc(x.name)} ${level(x.level)}</h3>${pill(STATE, st)}</div>
@@ -124,30 +125,35 @@ export default kit => {
   const FITS = {yes: ['Se puede hacer entero', 'All of it can be done', 'badge-ok'], partly: ['Se puede hacer en parte', 'Part of it can be done', 'badge-warn'], no: ['Esto no lo puede hacer un agente', 'An agent cannot do this', 'badge-warn']};
   const POST = {L1: ['L1 · Primera mirada: ordena las alertas nuevas', 'L1 · First look: sorts the new alerts'], L2: ['L2 · Investiga: une los hechos y busca la causa', 'L2 · Investigates: connects the facts and finds the cause'], L3: ['L3 · Casos graves: hasta dónde llegó y cómo pararlo', 'L3 · Serious cases: how far it went and how to stop it']};
   const last = () => state().builder?.last;
-  const maker = () => !s().mine ? '' : `<div class="card" id="agMaker" style="margin-top:12px"><h3>✦ ${L('Crea tu propio agente', 'Make your own agent')}</h3><p class="cap">${L('Elige el puesto y di con tus palabras qué quieres. Tu modelo lo escribe, te dice qué no podrá hacer, y se prueba aquí mismo.', 'Choose the position and say in your own words what you want. Your model writes it, tells you what it will not be able to do, and it is tried right here.')}</p>
-    <div class="row" style="flex-wrap:wrap">${B('build', 0, L('Crear mi agente', 'Make my agent'), '')}${last() ? B('buildOpen', last().id, last().state === 'asked' ? L('Se está escribiendo…', 'Being written…') : L('Ver el que ya está escrito', 'See the one that is written')) : ''}</div></div>`;
-  function build(old) {
+  const maker = () => !s().mine ? '' : `<div class="card" id="agMaker" style="margin-top:12px"><h3>✦ ${L('Crea tu propio agente', 'Make your own agent')}</h3><p class="cap">${L('Ponle un título, elige el puesto y di con tus palabras qué quieres. Tu modelo lo crea, se prueba, y te dice qué puede y qué no puede hacer. Tú decides si lo aceptas.', 'Give it a title, choose the position and say in your own words what you want. Your model makes it, it is tested, and you are told what it can and cannot do. You decide whether to accept it.')}</p>
+    <div class="row" style="flex-wrap:wrap">${B('build', '', L('Crear mi agente', 'Make my agent'), '')}${last() ? B('buildOpen', last().id, last().state === 'asked' ? L('Se está escribiendo…', 'Being written…') : L('Ver el que ya está escrito', 'See the one that is written')) : ''}</div></div>`;
+  let built, wished = {};          // what the model wrote; what the person asked for
+  const TITLE = () => L('Crear mi agente', 'Make my agent');
+  function build(old = {}) {
     const list = s().connections;
-    if (!list.length) return dialog(L('Crear mi agente', 'Make my agent'), `<p>${L('Hace falta un modelo que lo escriba. Conecta primero tu Claude Code u otro modelo, en «Modelos de IA conectados».', 'A model is needed to write it. First connect your Claude Code or another model, under “Connected AI models”.')}</p>`);
-    dialog(L('Crear mi agente', 'Make my agent'), `<form id="agBuild"><div class="field"><label for="agPost">${L('Puesto', 'Position')}</label><select id="agPost">${Object.keys(POST).map(l => `<option value="${l}" ${l === old?.level ? 'selected' : ''}>${w(POST, l)}</option>`).join('')}</select></div>
-      <div class="field"><label for="agWish">${L('¿Qué quieres que haga?', 'What do you want it to do?')}</label><textarea id="agWish" minlength="10" maxlength="2000" rows="6" required placeholder="${L('Por ejemplo: vigila sobre todo los accesos de noche. Si alguien entra después de varios fallos, dime cómo pararlo.', 'For example: watch sign-ins at night above all. If somebody gets in after several failures, tell me how to stop it.')}">${esc(old?.wish || '')}</textarea>
+    if (!list.length) return dialog(TITLE(), `<p>${L('Hace falta un modelo que lo escriba. Conecta primero tu Claude Code u otro modelo.', 'A model is needed to write it. First connect your Claude Code or another model.')}</p><div class="row">${B('connect', 'claude_code', L('Conectar Claude Code', 'Connect Claude Code'), '')}${B('models', '', L('Otro modelo', 'Another model'))}</div>`);
+    dialog(TITLE(), `<form id="agBuild">${F('agTitle', L('Título', 'Title'), 'text', `minlength="3" maxlength="60" value="${esc(old.title || '')}" placeholder="${L('Por ejemplo: Guardia de noche', 'For example: Night guard')}"`)}
+      <div class="field"><label for="agPost">${L('Puesto', 'Position')}</label><select id="agPost">${Object.keys(POST).map(l => `<option value="${l}" ${l === old.level ? 'selected' : ''}>${w(POST, l)}</option>`).join('')}</select></div>
+      <div class="field"><label for="agWish">${L('¿Qué quieres que haga?', 'What do you want it to do?')}</label><textarea id="agWish" minlength="10" maxlength="2000" rows="6" required placeholder="${L('Por ejemplo: vigila sobre todo los accesos de noche. Si alguien entra después de varios fallos, dime cómo pararlo.', 'For example: watch sign-ins at night above all. If somebody gets in after several failures, tell me how to stop it.')}">${esc(old.wish || '')}</textarea>
         <p class="cap">${L('Se envía al modelo tal como lo escribes: no pongas nombres, contraseñas ni datos personales.', 'It goes to the model as you write it: put no names, passwords or personal data in it.')}</p></div>
-      <div class="field"><label for="agConn">${L('Con qué modelo', 'With which model')}</label><select id="agConn">${list.map(c => `<option value="${c.id}" ${c.id === old?.connection ? 'selected' : ''}>${esc(c.name)} · ${esc(c.model)}</option>`).join('')}</select></div>
-      <button class="btn">${L('Escribir el agente', 'Write the agent')}</button></form>`);
+      <div class="field" ${list.length > 1 ? '' : 'hidden'}><label for="agConn">${L('Con qué modelo', 'With which model')}</label><select id="agConn">${list.map(c => `<option value="${c.id}" ${c.id === old.connection ? 'selected' : ''}>${esc(c.name)} · ${esc(c.model)}</option>`).join('')}</select></div>
+      <button class="btn">${L('Crear y probar', 'Make and test')}</button><p class="cap">${L('Son unas 4 consultas a tu modelo: una para escribirlo y las demás para probarlo. No trabaja hasta que lo aceptes.', 'This is about 4 questions to your model: one to write it, the others to test it. It does no work until you accept it.')}</p></form>`);
   }
   const points = (title, l, mark) => l.length ? `<b style="display:block;margin-top:12px">${title}</b><ul style="list-style:none;padding:0;margin:6px 0">${l.map(x => `<li style="margin:4px 0">${mark} ${esc(x)}</li>`).join('')}</ul>` : '';
-  let built;
-  function written(b) {
+  const can = b => points(L('Qué puede hacer', 'What it can do'), b.answer.does, '✓') + points(L(`Qué no puede hacer en ${b.level}`, `What it cannot do as ${b.level}`), b.answer.cannot, '✗');
+  const again = () => B('buildAgain', '', L('Cambiar lo que pedí', 'Change what I asked for'));
+  // go_on: straight on to the test, if nothing has to be asked first.
+  function written(b, go_on) {
     built = b;
-    const a = b.answer, title = L('Crear mi agente', 'Make my agent'), again = B('buildAgain', b.id, L('Cambiar lo que pedí', 'Change what I asked for'));
-    if (b.state === 'asked') return dialog(title, `<div id="agWaiting" data-n="${b.id}"><p><b>${L('Tu modelo está escribiendo el agente…', 'Your model is writing the agent…')}</b></p><p class="cap">${L('Puede tardar hasta tres minutos. Puedes cerrar esta ventana: lo encontrarás en esta página.', 'It may take up to three minutes. You can close this window: you will find it on this page.')}</p></div>`);
-    if (b.state === 'failed') return dialog(title, `<p class="warn" id="agFailed">${why(b.error)}</p>${again}`);
+    const a = b.answer; wished = {title: a?.name || wished.title, level: b.level, wish: b.wish, connection: b.connection};
+    if (b.state === 'asked') return dialog(TITLE(), `<div id="agWaiting" data-n="${b.id}"><p><b>${L('1 de 2 · Tu modelo está escribiendo el agente…', '1 of 2 · Your model is writing the agent…')}</b></p><p class="cap">${L('Puede tardar hasta tres minutos. Si cierras esta ventana, lo encontrarás en «Modelo y gasto».', 'It may take up to three minutes. If you close this window, you will find it under “Model and cost”.')}</p></div>`);
+    if (b.state === 'failed') return dialog(TITLE(), `<p class="warn" id="agFailed">${why(b.error)}</p>${again()}`);
     if (b.state !== 'answered' || !a) return toast(L(...ERR.not_written));
-    dialog(title, `<div id="agWritten"><div class="row" style="gap:6px">${pill(FITS, a.fits)} ${level(b.level)}</div>${points(L('Qué hará', 'What it will do'), a.does, '✓')}${points(L('Qué no podrá hacer', 'What it will not be able to do'), a.cannot, '✗')}
-      ${a.best_level !== b.level ? `<div class="note amber" style="margin:12px 0"><b>${L(`Encaja mejor en ${a.best_level}.`, `It fits ${a.best_level} better.`)}</b> ${esc(a.level_reason)}<div style="margin-top:8px">${B('buildLevel', a.best_level, L(`Escribirlo para ${a.best_level}`, `Write it for ${a.best_level}`))}</div></div>` : a.level_reason ? `<p class="cap">${esc(a.level_reason)}</p>` : ''}
-      ${a.fits === 'no' ? again : `<form id="agMake" data-n="${b.id}">${F('agMyName', L('Nombre', 'Name'), 'text', `minlength="3" maxlength="60" required value="${esc(a.name)}"`)}
-        <div class="field"><label for="agText">${L('Sus instrucciones. Puedes cambiarlas.', 'Its instructions. You can change them.')}</label><textarea id="agText" minlength="40" maxlength="8000" rows="10" required>${esc(a.instructions)}</textarea></div>
-        <p class="cap">${L('Escribas lo que escribas, solo puede proponer: nunca cierra, bloquea ni envía nada. Solo lo ve tu empresa.', 'Whatever you write, it can only suggest: it never closes, blocks or sends anything. Only your company sees it.')}</p><div class="row" style="flex-wrap:wrap"><button class="btn">${L('Crear y probar', 'Make and try it')}</button>${again}</div></form>`}</div>`);
+    const other = a.best_level !== b.level;
+    if (go_on && a.fits !== 'no' && !other) return test(a.name, a.instructions);
+    dialog(TITLE(), `<div id="agWritten"><div class="row" style="gap:6px">${pill(FITS, a.fits)} ${level(b.level)}</div>${can(b)}
+      ${other ? `<div class="note amber" style="margin:12px 0"><b>${L(`Encaja mejor en ${a.best_level}.`, `It fits ${a.best_level} better.`)}</b> ${esc(a.level_reason)}</div>` : ''}
+      <div class="row" style="flex-wrap:wrap;margin-top:12px">${other ? B('buildLevel', a.best_level, L(`Crearlo para ${a.best_level}`, `Make it for ${a.best_level}`), '') : ''}${a.fits === 'no' ? '' : B('buildTest', '', other ? L(`Seguir con ${b.level} y probar`, `Keep ${b.level} and test`) : L('Probar', 'Test it'), other ? 'ghost' : '')}${again()}</div></div>`);
   }
   let asking;
   // Looks until the model has written; only while the window is open.
@@ -156,10 +162,45 @@ export default kit => {
     let b; try { b = await api('ai/builds/' + n); } catch { return waitFor(n); }
     if (!$(`#agWaiting[data-n="${n}"]`)) return;
     if (b.state === 'asked') return waitFor(n);
-    written(b); kit.refresh().catch(() => {});
+    written(b, true); kit.refresh().catch(() => {});
   }, 1500); };
-  const openBuild = n => api('ai/builds/' + n).then(b => { written(b); if (b.state === 'asked') waitFor(b.id); }).catch(failed);
-  const ask = body => go(api('ai/builds', body)).then(r => r && openBuild(r.id));
+  const openBuild = (n, go_on) => api('ai/builds/' + n).then(b => { written(b, go_on); if (b.state === 'asked') waitFor(b.id); }).catch(failed);
+  const ask = body => { wished = body; return go(api('ai/builds', body)).then(r => r && openBuild(r.id, true)); };
+
+  // --- its test, and then the question: accept it or not. Until somebody accepts, it has no level and sees no alert.
+  let trial;
+  const test = (name, instructions, instead) => go(api('ai/builds/' + built.id, {name, instructions, ...(instead ? {instead} : {})})).then(async r => {
+    if (!r) return;
+    built.answer.name = name; built.answer.instructions = instructions;
+    trial = {n: r.install, after: 0, quiet: 0, seen: -1, stopped: !r.trying}; await kit.refresh().catch(() => {}); showTrial(); if (r.trying) watchTrial();
+  });
+  function trialNow() {
+    const i = inst(trial.n), all = i ? s().samples.filter(x => x.levels.includes(v(i.version_id).level)).length : 0, list = (s().tries[trial.n] || []).filter(r => r.id > trial.after), ended = list.filter(r => r.state !== 'asked');
+    const right = ended.filter(r => s().samples.find(x => x.id === r.sample)?.expect.includes(r.result)).length;
+    return {i, all, ended, right, passed: !!i?.tried_at && ended.length >= all, over: !i || i.tried_at && ended.length >= all || trial.stopped || ended.length >= all && ended.some(r => r.state === 'failed')};
+  }
+  function showTrial() {
+    const t = trialNow(), l = built.level, now = s().assigned[l] && inst(s().assigned[l]);
+    if (!t.i) return closeDialog();
+    if (!t.over) return dialog(TITLE(), `<div id="agTrial" data-n="${trial.n}"><p><b>${L(`2 de 2 · Probando «${esc(built.answer.name)}» con alertas de ejemplo: ${t.ended.length} de ${t.all}`, `2 of 2 · Testing “${esc(built.answer.name)}” on sample alerts: ${t.ended.length} of ${t.all}`)}</b></p><p class="cap">${L('Puede tardar unos minutos. Aún no trabaja: solo ve alertas inventadas.', 'This may take a few minutes. It does no work yet: it sees invented alerts only.')}</p></div>`);
+    dialog(`${esc(built.answer.name)} ${level(l)}`, `<div id="agTrial" data-n="${trial.n}" data-over><div class="row" style="gap:6px">${t.passed ? `<span class="pill2 badge-ok">● ${L('Prueba pasada', 'Test passed')}</span>` : `<span class="pill2 badge-warn">● ${L('La prueba no terminó bien', 'The test did not pass')}</span>`} ${pill(FITS, built.answer.fits)}</div>
+      ${t.passed ? `<p class="cap">${L(`Contestó bien formadas las ${t.all} alertas de ejemplo; en ${t.right} dijo lo que se esperaba.`, `It answered all ${t.all} sample alerts in the right form; in ${t.right} it said what was expected.`)}</p>` : `<p class="warn">${t.ended.filter(r => r.state === 'failed').map(r => why(r.error))[0] || L('No llegaron todas las respuestas. Mira si el modelo está conectado y si queda límite.', 'Not all answers arrived. Check that the model is connected and that its limit is not used up.')}</p>`}
+      ${can(built)}${t.ended.length ? `<details style="margin-top:10px"><summary>${L('Ver sus respuestas en la prueba', 'See its answers in the test')} (${t.ended.length})</summary>${results(t.ended)}</details>` : ''}
+      <details style="margin-top:10px"><summary>${L('Ver o cambiar su texto', 'See or change its text')}</summary><form id="agMake" style="margin-top:8px">${F('agMyName', L('Título', 'Title'), 'text', `minlength="3" maxlength="60" value="${esc(built.answer.name)}"`)}<div class="field"><label for="agText">${L('Sus instrucciones', 'Its instructions')}</label><textarea id="agText" minlength="40" maxlength="8000" rows="10" required>${esc(built.answer.instructions)}</textarea></div>
+        <p class="cap">${L('Escribas lo que escribas, solo puede proponer: nunca cierra, bloquea ni envía nada.', 'Whatever you write, it can only suggest: it never closes, blocks or sends anything.')}</p><button class="btn ghost sm">${L('Guardar y probar otra vez', 'Save and test again')}</button></form></details>
+      ${t.passed ? `<div class="note" style="margin-top:14px"><b>${L(`¿Lo aceptas para ${l}?`, `Do you accept it for ${l}?`)}</b><p class="cap" style="margin:6px 0 0">${L(`Mirará las alertas de ${l} y propondrá qué hacer. Lo de la lista ✗ lo sigue haciendo una persona.`, `It will look at the alerts of ${l} and suggest what to do. What is on the ✗ list is still done by a person.`)}${now ? ' ' + L(`Sustituye a «${esc(v(now.version_id).name)}».`, `It takes the place of “${esc(v(now.version_id).name)}”.`) : ''}</p></div>` : ''}
+      <div class="row" style="flex-wrap:wrap;margin-top:12px">${t.passed ? B('accept', trial.n, L('Aceptar', 'Accept'), '') : B('retest', trial.n, L('Probar otra vez', 'Test again'), '')}${B('discard', trial.n, L('No, descartar', 'No, discard'))}</div></div>`);
+  }
+  const watchTrial = () => { clearTimeout(asking); asking = setTimeout(async () => {
+    const open = () => $(`#agTrial[data-n="${trial.n}"]:not([data-over])`);
+    if (!open()) return;
+    try { await kit.refresh(); } catch { return watchTrial(); }
+    if (!open()) return;
+    const t = trialNow();
+    if (t.ended.length !== trial.seen) { trial.seen = t.ended.length; trial.quiet = 0; } else if (++trial.quiet > 120) trial.stopped = true;          // three minutes without a new answer
+    if (trial.stopped || t.over || !trial.quiet) showTrial();
+    if (!trial.stopped && !t.over) watchTrial();
+  }, 1500); };
 
   // --- windows
   function about(n, install) {
@@ -249,7 +290,9 @@ export default kit => {
   // The trial runs on the server; the page looks again until every sample has its answer.
   const follow = (n, left = 40) => { clearTimeout(wait); wait = setTimeout(async () => { try { await kit.refresh(); } catch { return; } const all = s().samples.filter(x => inst(n) && x.levels.includes(v(inst(n).version_id).level)).length, list = s().tries[n] || []; if (left && (list.length < all || list.some(r => r.state === 'asked'))) follow(n, left - 1); }, 1500); };
   const ACT = {
-    build: () => build(), buildOpen: openBuild, buildAgain: () => build(built), buildLevel: l => ask({level: l, wish: built.wish, connection: built.connection}),
+    build: l => build({level: l}), buildOpen: n => openBuild(n), buildAgain: () => build(wished), buildLevel: l => ask({...wished, level: l}), buildTest: () => test(built.answer.name, built.answer.instructions), models: () => { closeDialog(); kit.go('ia'); $('#agModels')?.scrollIntoView(); },
+    accept: n => go(api('soc/levels/' + built.level, {agent: +n}), L('Aceptado: ya trabaja', 'Accepted: it is at work')).then(r => { if (r) closeDialog(); }), discard: n => go(api('ai/installs/' + n, {action: 'remove'}), L('Descartado', 'Discarded')).then(r => { if (r) closeDialog(); }),
+    retest: n => { const after = Math.max(0, ...(s().tries[n] || []).map(r => r.id)); return go(api('ai/installs/' + n, {action: 'try'})).then(r => { if (r) { trial = {n: +n, after, quiet: 0, seen: -1}; showTrial(); watchTrial(); } }); },
     try: n => post(n, {action: 'try'}, L('Probando con alertas de ejemplo…', 'Trying it on sample alerts…')).then(() => follow(+n)), pause: n => post(n, {action: 'pause'}, L('En pausa. Trabaja una persona.', 'Paused. A person works.')), resume: n => post(n, {action: 'resume'}, saved()),
     remove: n => dialog(L('Quitar agente', 'Remove agent'), `<p><b>${esc(v(inst(+n).version_id).name)}</b> ${L('deja de trabajar ahora. Sus alertas abiertas las tiene una persona. Lo que ya hizo queda en el registro.', 'stops working now. A person has its open alerts. What it did stays in the log.')}</p>${B('removeYes', n, L('Quitar', 'Remove'), '')}`),
     removeYes: n => post(n, {action: 'remove'}, L('Quitado', 'Removed')).then(closeDialog), about: (n, b) => about(+n, +b.dataset.install || 0), update: (n, b) => post(n, {action: 'update', version: +b.dataset.version}, L('Versión aceptada. Pruébala.', 'Version accepted. Try it.')).then(closeDialog),
@@ -263,8 +306,8 @@ export default kit => {
     use: (n, b) => { const p = state().incidents.find(c => c.number === +b.dataset.case).proposals[+n], f = $(`#f_${p.field}`) || $(`#d_${p.field}`); if (f.id[0] === 'd') $('#dora').open = true; f.value = [f.value.trim(), plain(p.text, p.names)].filter(Boolean).join('\n'); f.focus(); toast(L('Copiado al borrador. Revísalo y guarda.', 'Copied to the draft. Check it and save.')); },
   };
   const FORM = {
-    agBuild: () => ask({level: $('#agPost').value, wish: $('#agWish').value, connection: +$('#agConn').value}),
-    agMake: f => go(api('ai/builds/' + f.dataset.n, {name: $('#agMyName').value, instructions: $('#agText').value})).then(r => { if (!r) return; closeDialog(); kit.go('ia'); toast(r.trying ? L('Creado. Probando con alertas de ejemplo…', 'Made. Trying it on sample alerts…') : L('Creado. Ahora pruébalo.', 'Made. Now try it.')); if (r.trying) follow(r.install); }),
+    agBuild: () => ask({title: $('#agTitle').value, level: $('#agPost').value, wish: $('#agWish').value, connection: +$('#agConn').value}),
+    agMake: () => test($('#agMyName').value, $('#agText').value, trial.n),
     agOfferForm: () => go(api('ai/catalog', {url: $('#agLink').value.trim()})).then(r => { if (r) toast(r.state === 'waiting' ? L('Enviado: espera la revisión', 'Sent: it waits for the review') : L('Las comprobaciones lo han rechazado: ', 'The checks rejected it: ') + r.note); }),
     agInstall: f => go(api('ai/installs', {version: +f.dataset.version, connection: +$('#agConn').value}), L('Añadido. Ahora pruébalo.', 'Added. Now try it.')).then(r => { if (r) closeDialog(); }),
     agModelForm: f => post(f.dataset.n, {action: 'connection', connection: +$('#agConn').value}, saved()).then(r => { if (r) closeDialog(); }),

@@ -22,7 +22,7 @@ export function createTeam(c) {
     return chip('a:' + i.id, l.level, robot(), agentName(i), a.state(i)) + (compact ? '' : `<span class="decides" data-jobs>${agents.jobs(i)} · ${agents.where(i)}</span>${may() ? `<button type="button" class="btn ghost sm" data-ag="settings" data-n="${i.id}">${L('Trabajo y nota', 'Job and note')}</button>` : ''}`) + `<span class="decides">${L('Decide', 'Decides')}: <b>${esc(personName(p))}</b></span>`;
   }
   const rows = compact => soc().levels.map(l => `<div class="lvl" data-lvl="${l.level}"><div class="lvh"><span class="lid">${l.level}</span>${compact ? '' : `<span class="mut">${L(...LEVELS[l.level])}</span>`}<span class="mut n">${l.open} ${l.open === 1 ? L('abierta', 'open') : L('abiertas', 'open')}</span></div>
-      <div class="lvm">${owner(l, compact)}</div>${compact || !may() ? '' : `<label class="lvs"><span class="mut">${L('Cambiar', 'Change')}</span><select data-team-level="${l.level}" aria-label="${L('Quién hace', 'Who does')} ${l.level}">${options(l)}</select></label>`}</div>`).join('');
+      <div class="lvm">${owner(l, compact)}</div>${compact || !may() ? '' : `<button type="button" class="btn ghost sm" data-ag="build" data-n="${l.level}">✦ ${L('Crear agente', 'Make an agent')}</button><label class="lvs"><span class="mut">${L('Cambiar', 'Change')}</span><select data-team-level="${l.level}" aria-label="${L('Quién hace', 'Who does')} ${l.level}">${options(l)}</select></label>`}</div>`).join('');
   function options(l) {
     const a = agents.of(l.level);
     return soc().people.map(p => `<option value="p:${p.id}" ${!a.chosen && p.id === l.person ? 'selected' : ''}>${esc(p.name)} · ${esc(p.email)}</option>`).join('') +
@@ -31,7 +31,7 @@ export function createTeam(c) {
   // Who and what is free: every person, and every agent that has no level now.
   function available() {
     const taken = new Set(Object.values(cat().assigned)), free = cat().installs.filter(i => !taken.has(i.id));
-    return `<aside class="avail" data-pal><h3>${L('Disponibles', 'Available')}</h3>${soc().people.map(p => personChip(p, '', esc(p.email))).join('')}
+    return `<aside class="avail" data-pal>${may() ? `<button type="button" class="btn sm" data-ag="build" data-n="">✦ ${L('Crear mi agente', 'Make my agent')}</button>` : ''}<h3>${L('Disponibles', 'Available')}</h3>${soc().people.map(p => personChip(p, '', esc(p.email))).join('')}
       ${free.map(i => `<div class="freeag">${chip('a:' + i.id, '', robot(), agentName(i), `${agentLevel(i)} · ${agents.of(agentLevel(i)).state(i)}`)}${may() && !i.tried_at && i.state === 'active' ? `<button type="button" class="btn sm" data-ag="try" data-n="${i.id}">${L('Probar', 'Try it')}</button>` : ''}</div>`).join('')}
       ${may() ? `<p class="mut">${L('Arrastra una tarjeta a un nivel, o usa el menú del nivel. Un agente solo vale para su nivel, y después de probarlo.', 'Drag a card onto a level, or use the menu of the level. An agent fits only its own level, and only after its test.')}</p>` : ''}</aside>`;
   }

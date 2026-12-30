@@ -56,11 +56,15 @@ and `draft` if it has that tool. Ontagio asks for this form by itself. Any other
 
 ## An agent in your own words
 
-Equipo → Modelo y gasto → **Crear mi agente**. No GitHub and no review: it is private to the company (`server/ontagio/builder.py`).
+Equipo → **Crear mi agente**, or the button beside a level. No GitHub and no review: it is private to the company (`server/ontagio/builder.py`).
 
-1. Choose the position (L1, L2 or L3) and write what you want, in any language. This text goes to your model as you write it, so put no personal data in it.
-2. Your model writes the settings and lists what the agent will **not** be able to do. If another level fits better it says so, and one click writes it for that level.
-3. Read the text, change it if you like, and press **Crear y probar**. It is tried at once on the sample alerts of its level; then **Darle el nivel** puts it to work.
+1. A title, the position (L1, L2 or L3) and what you want, in any language. This text goes to your model as you write it, so put no personal data in it.
+2. Your model writes the settings. If another level fits better, you are asked first: that level, or keep yours.
+3. It is tested at once on the sample alerts of its level (3 questions to your model).
+4. You read what it can do, what it **cannot** do in that position, and how the test went. You can change its text; then it is tested again.
+5. **Aceptar** gives it the level, in the place of the agent that had it. Before that it has no level and sees no real alert. **No, descartar** removes it. If you close the window, it stays in Modelo y gasto without a level.
+
+"Passed" means that every answer had the right form. How many said what was expected is shown beside it; read the answers too.
 
 It has the same closed form and the same limits as every other agent: only the facts of one alert, only suggestions. The wish cannot give it a right.
 Writing one counts towards the same limits (one Claude Code question of the day, or its cost), at most 10 an hour. The wish and the unused text are deleted after 30 days.
