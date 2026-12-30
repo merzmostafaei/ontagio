@@ -11,6 +11,9 @@ const ERR = {
   bad_container: ['Ese nombre de contenedor no es válido. Míralo con: docker ps', 'That container name is not valid. See it with: docker ps'],
   bad_unit: ['Ese nombre de servicio no es válido', 'That service name is not valid'],
   too_many_services: ['Tu empresa ya tiene 50 servicios', 'Your company already has 50 services'],
+  bad_device_code: ['El código no está completo. Cópialo entero: empieza por ontagio2~', 'The code is not complete. Copy all of it: it begins with ontagio2~'],
+  code_used: ['Ese código ya se ha usado. En el dispositivo: sudo ontagio-agent code', 'That code was used already. On the device: sudo ontagio-agent code'],
+  not_available: ['Esta instalación no usa túneles: conecta con un comando.', 'This installation uses no tunnels: connect with a command.'],
   bad_code: ['La línea no está completa. Cópiala entera: empieza por ontagio~ y es una sola línea.', 'The line is not complete. Copy all of it: it begins with ontagio~ and is one single line.'],
   code_of_other_service: ['Esta línea es de otro servicio tuyo. Comprueba que pegaste el comando de este.', 'This line belongs to another service. Check that you pasted the command of this one.'],
   code_of_old_command: ['Esta línea es de un comando anterior. Pega en el servidor el comando más reciente.', 'This line comes from an older command. Paste the newest command on the server.'],
@@ -29,14 +32,14 @@ const PROBLEM = {
 const WHY = {
   tunnel_off: ERR.tunnel_off,
   no_address: ['El servidor no conoce su propia dirección pública. Escríbela aquí: es la que usas para entrar por SSH.', 'The server does not know its own public address. Type it here: it is the one you use for SSH.'],
-  behind_router: ['Ese equipo solo tiene direcciones privadas: está detrás de un router. Si está en la misma red que Ontagio, comprueba que los dos están en la misma wifi o cable. Si está en otra casa u oficina, Ontagio no puede llegar a él. Si es un servidor en la nube, escribe aquí su dirección pública.',
-    'That computer only has private addresses: it is behind a router. If it is in the same network as Ontagio, check that both use the same Wi-Fi or cable. If it is in another home or office, Ontagio cannot reach it. If it is a cloud server, type its public address here.'],
+  behind_router: ['Ese equipo solo tiene direcciones privadas: está detrás de un router. Si está en la misma red que Ontagio, comprueba que los dos están en la misma wifi o cable. Si está en otra casa u oficina, los dos necesitan Tailscale: sudo tailscale up, y después sudo ontagio-agent code en el dispositivo. Si es un servidor en la nube, escribe aquí su dirección pública.',
+    'That computer only has private addresses: it is behind a router. If it is in the same network as Ontagio, check that both use the same Wi-Fi or cable. If it is in another home or office, both need Tailscale: sudo tailscale up, and then sudo ontagio-agent code on the device. If it is a cloud server, type its public address here.'],
   no_answer: ['El servidor no contesta. Casi siempre es el cortafuegos de la nube: en el panel de tu proveedor, abre la entrada UDP del puerto que sale abajo. Si está abierto, comprueba la dirección. Algunas redes (hoteles, oficinas) bloquean UDP: prueba este ordenador en otra red.',
     'The server does not answer. It is almost always the firewall of the cloud: in the panel of your provider, allow incoming UDP on the port shown below. If it is open, check the address. Some networks (hotels, offices) block UDP: try this computer in another network.'],
 };
 
 export default ({L, $, $$, esc, api, state, toast, fail, dialog, closeDialog, refresh, render, pill, w, ago, date, stat, empty, RULE, SEV, go, fromLog, unverified}) => {
-  let open = null, draft = null, commands = {}, lineOf = {}, guided = new Set(), detail = null, busy = false, KIND = {}, AGENT = {};
+  let open = null, draft = null, adding = false, commands = {}, lineOf = {}, guided = new Set(), detail = null, busy = false, KIND = {}, AGENT = {};
   let words = {WATCH: {groups: [], events: {}, rules: []}};
   import('../words.js').then(m => { KIND = m.KIND; AGENT = m.AGENT; words = m; });
   const items = () => words.WATCH.groups.flatMap(g => g.items), named = ids => items().filter(i => ids.includes(i.id)).map(i => esc(L(...i.name))).join(', ');
@@ -45,7 +48,7 @@ export default ({L, $, $$, esc, api, state, toast, fail, dialog, closeDialog, re
   const btn = (act, text, id = '', cls = '') => `<button type="button" class="btn ${cls} sm" data-svc="${act}" data-id="${id}">${text}</button>`;
   // The entry in the menu always leads to the list; our own buttons lead to one service or to the form.
   let ours = false;
-  const here = set => { ours = true; set(); go('agentes'); ours = false; }, show = id => here(() => { open = id; draft = null; detail = null; });
+  const here = set => { ours = true; set(); go('agentes'); ours = false; }, show = id => here(() => { open = id; draft = null; adding = false; detail = null; });
   const step = m => ['connected'].includes(m.step) ? '' : m.step;
 
   // --- the first step: what is it, and what may be read
@@ -116,6 +119,16 @@ export default ({L, $, $$, esc, api, state, toast, fail, dialog, closeDialog, re
   }
   const watchCard = (d, more = '') => `<div class="card" style="margin-top:14px;${more}" id="svcWatch"><h3>${L('Qué vigila Ontagio aquí', 'What Ontagio watches here')}</h3>${summary(d)}</div>`;
 
+  // --- the simple way: the device installs everything by itself and shows one code
+  const GET = 'gh repo clone merzmostafaei/ontagio-agent && sudo ./ontagio-agent/install.sh';
+  const device = () => `<div class="card" style="max-width:760px" id="svcDevice"><h3>${L('Añadir un dispositivo', 'Add a device')}</h3>
+    <form id="svcOneCode"><div class="field"><label for="svOne">${L('Pega el código del dispositivo', 'Paste the code of the device')}</label><textarea id="svOne" required rows="3" class="mono" spellcheck="false" autocomplete="off" placeholder="ontagio2~…"></textarea></div>
+      <div class="row"><button class="btn">${L('Conectar', 'Connect')}</button>${btn('back', L('Cancelar', 'Cancel'), '', 'ghost')}</div></form>
+    <div class="note" style="margin-top:16px"><b>${L('¿Aún no tienes el código?', 'No code yet?')}</b> ${L('En ese dispositivo (Linux) abre la terminal. Esto lo instala todo y muestra el código:', 'On that device (Linux) open the terminal. This installs everything and shows the code:')}
+      <pre class="code mono" id="svcGet" style="white-space:pre-wrap;word-break:break-all;margin:8px 0">${esc(GET)}</pre><button type="button" class="btn ghost sm" data-svc="copyGet">${L('Copiar', 'Copy')}</button>
+      <p class="cap" style="margin-bottom:0">${L('¿Ya está instalado? El código sale con', 'Already installed? The code comes with')} <span class="mono">sudo ontagio-agent code</span></p></div>
+    <p class="cap" style="margin-top:14px"><button type="button" class="linkbtn" data-svc="otherWay">${L('Otras formas: Mac, Windows, este ordenador, o elegir los registros antes', 'Other ways: Mac, Windows, this computer, or choosing the logs first')}</button></p></div>`;
+
   // --- the steps after it
   // A service on this same computer needs no tunnel.
   const tunnel = m => S().tunnel && !m?.here, total = m => tunnel(m) ? 4 : 3;
@@ -126,8 +139,10 @@ export default ({L, $, $$, esc, api, state, toast, fail, dialog, closeDialog, re
   function guide(a, m) {
     const id = a.id, end = `<div class="row" style="margin-top:14px">${btn('command', L('Crear un comando nuevo', 'Make a new command'), id, 'ghost')}${m.again ? btn('cancel', L('Dejarlo como estaba', 'Leave it as it was'), id, 'ghost') : btn('remove', L('Quitar este servicio', 'Remove this service'), id, 'ghost')}</div>
       ${later.replace('%', L('Puedes cerrar esta página y seguir más tarde desde este mismo paso.', 'You can close this page and go on later from this same step.'))}`;
-    const box = (n, title, here, html) => `<div class="card" style="max-width:760px" data-step-name="${m.step}">${head(n, m)}<h3>${title}</h3><p>${where(here, m)}</p>${html}${end}</div>`;
+    const ending = m.code ? `<div class="row" style="margin-top:14px">${btn('new', L('Pegar otro código', 'Paste another code'), '', 'ghost')}${m.again ? btn('cancel', L('Dejarlo como estaba', 'Leave it as it was'), id, 'ghost') : btn('remove', L('Quitar este dispositivo', 'Remove this device'), id, 'ghost')}</div>` : end;
+    const box = (n, title, here, html) => `<div class="card" style="max-width:760px" data-step-name="${m.step}">${m.code ? '' : head(n, m)}<h3>${title}</h3>${m.code ? '' : `<p>${where(here, m)}</p>`}${html}${ending}</div>`;
     const wait = text => `<p role="status" class="ok">◌ ${text}</p>`;
+    if (m.step === 'expired' && m.code) return `<div class="card" style="max-width:760px" data-step-name="expired"><h3>${L('El código ha caducado', 'The code has expired')}</h3><p class="cap">${L('El dispositivo no terminó de conectarse en 24 horas. Allí:', 'The device did not finish connecting within 24 hours. There:')} <span class="mono">sudo ontagio-agent code</span></p>${ending}</div>`;
     if (m.step === 'expired') return `<div class="card" style="max-width:760px" data-step-name="expired">${head(2, m)}<h3>${L('El comando ha caducado', 'The command has expired')}</h3><p class="cap">${L('Cada comando vale 24 horas y una sola vez. Crea uno nuevo y pégalo en el servidor.', 'Each command works for 24 hours and only once. Make a new one and paste it on the server.')}</p>${end}</div>`;
     if (m.step === 'run' && tunnel(m) && (lineOf[id] || !commands[id])) return box(3, L('Trae la línea del servidor', 'Bring the line from the server'), true,
       `<p>${L('Copia la línea que empieza por <span class="mono">ontagio~</span> en la ventana del servidor y pégala aquí. No es secreta. Deja aquella ventana abierta.', 'Copy the line that begins with <span class="mono">ontagio~</span> in the window of the server and paste it here. It is not a secret. Leave that window open.')}</p>
@@ -192,6 +207,7 @@ export default ({L, $, $$, esc, api, state, toast, fail, dialog, closeDialog, re
       <td>${btn(step(m) && !m.again ? 'guide' : 'open', step(m) && !m.again ? L('Seguir', 'Go on') : L('Abrir', 'Open'), a.id, 'ghost')}</td></tr>`; }).join('')}</tbody></table>` : first()}</div>`;
   const known = id => { if (detail?.id !== id) load(id); return detail?.id === id ? detail : null; };
   function pages() {
+    if (adding) return device();
     if (draft) return form();
     const a = all().find(x => x.id === open), m = a && more(a);
     if (!a) { open = null; return list(); }
@@ -209,7 +225,8 @@ export default ({L, $, $$, esc, api, state, toast, fail, dialog, closeDialog, re
     : `<div class="card"><h3>${L('Sin túnel', 'No tunnel')}</h3><p class="cap">${L('En esta instalación los agentes envían directamente por HTTPS, con una clave propia. Tu panel no necesita VPN.', 'In this installation the agents send directly over HTTPS, with a key of their own. Your console does not need a VPN.')}</p></div>`;
 
   const act = {
-    new: () => here(() => { draft = fresh(); open = null; }), back: () => { draft = null; open = null; render(); }, open: id => show(+id), guide: id => { guided.add(+id); show(+id); },
+    new: () => here(() => { adding = S().tunnel; draft = adding ? null : fresh(); open = null; }), otherWay: () => here(() => { adding = false; draft = fresh(); open = null; }), back: () => { draft = null; adding = false; open = null; render(); },
+    copyGet: async () => { try { await navigator.clipboard.writeText(GET); toast(L('Copiado', 'Copied')); } catch { getSelection().selectAllChildren($('#svcGet')); toast(L('Pulsa Ctrl+C para copiar', 'Press Ctrl+C to copy')); } }, open: id => show(+id), guide: id => { guided.add(+id); show(+id); },
     finish: id => { guided.delete(+id); show(+id); },
     system: id => { keep(); draft.system = id; draft.logs.forEach(g => { if (g.from === 'journal' && id !== 'linux') g.from = 'file'; }); render(); },
     addLog: () => { keep(); if (draft.logs.length < 9) draft.logs.push({from: 'file', parser: 'app', name: ''}); render(); $$('[data-log] input').at(-1)?.focus(); }, dropLog: i => { keep(); draft.logs.splice(+i, 1); render(); },
@@ -225,10 +242,10 @@ export default ({L, $, $$, esc, api, state, toast, fail, dialog, closeDialog, re
       ${more(a).enrolled || a.last_seen ? `<p class="cap">${L('Para quitar también el programa, en ese servidor:', 'To remove the program as well, on that server:')} <span class="mono">${more(a).system === 'windows' ? '' : 'sudo '}ontagio-agent uninstall ${a.id}</span></p>` : ''}${btn('removeYes', L('Quitar', 'Remove'), id)}`); },
     removeYes: id => api(`agents/${id}/revoke`, {}).then(() => { closeDialog(); guided.delete(+id); open = null; toast(L('Servicio quitado', 'Service removed')); return refresh(); }).catch(oops),
   };
-  const forms = {svcForm: send, svcHasForm: f => api(`services/${f.dataset.id}/has`, ticked()).then(() => { closeDialog(); detail = null; toast(L('Guardado. Vale desde ahora.', 'Saved. It counts from now on.')); return refresh(); }), svcCode: f => api(`services/${f.dataset.id}/code`, {code: $('#svLine').value}).then(refresh), svcAddress: f => api(`services/${f.dataset.id}/address`, {address: $('#svAddr').value}).then(refresh)};
+  const forms = {svcOneCode: async () => { const r = await api('services/device', {code: $('#svOne').value}); guided.add(r.id); await refresh(); show(r.id); }, svcForm: send, svcHasForm: f => api(`services/${f.dataset.id}/has`, ticked()).then(() => { closeDialog(); detail = null; toast(L('Guardado. Vale desde ahora.', 'Saved. It counts from now on.')); return refresh(); }), svcCode: f => api(`services/${f.dataset.id}/code`, {code: $('#svLine').value}).then(refresh), svcAddress: f => api(`services/${f.dataset.id}/address`, {address: $('#svAddr').value}).then(refresh)};
   return {
     pages: {agentes: pages, vpn},
-    onOpen: () => { if (!ours) { draft = null; open = null; } },
+    onOpen: () => { if (!ours) { draft = null; adding = false; open = null; } },
     onClick: (e, q) => { const b = q('[data-svc]'); if (!b) return false; act[b.dataset.svc]?.(b.dataset.id, b); return true; },
     onChange: el => { if (el.id !== 'svHere') return false; keep(); render(); return true; },
     onSubmit: f => { const go2 = forms[f.id]; if (!go2) return false; const b = $('button:not([type=button])', f); b.disabled = true; Promise.resolve(go2(f)).catch(oops).finally(() => { b.disabled = false; }); return true; },

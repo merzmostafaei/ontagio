@@ -154,6 +154,14 @@ fi
 wait_healthy || die "Ontagio does not answer. See: journalctl -u ontagio -n 50"
 touch "$KEYS/account"
 
+# Devices in other networks. Whoever says no can run the same command again later.
+if ! command -v tailscale > /dev/null && [ -z "$YES" ]; then
+    if ask "Install Tailscale? Only needed for devices in another network than this computer. It is a program of another company and needs a free account"; then
+        install_tailscale "$ID" "${VERSION_CODENAME:-}"
+        ! command -v tailscale > /dev/null || tailscale up --accept-dns=false --timeout=10m || say "it is not signed in. Later: sudo tailscale up"
+    fi
+fi
+
 # --- 7. Wazuh, last: everything else works without it
 if [ -n "$WAZUH" ] && ! with_wazuh; then
     if ask "Load Wazuh 4.14.12 (about 1.5 GB) and start it? It tells you when files of the system change on your servers"; then

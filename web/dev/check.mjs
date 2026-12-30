@@ -779,6 +779,18 @@ async function team(browser) {
   await y.fill('#acPw', pw); await y.click('#agPair button.btn'); check('without the yes nothing is sent', sent === null);
   await y.check('#agPairYes'); await y.click('#agPair button.btn'); await until('with the yes it is connected', async () => (await y.textContent('#dlg')).includes('Claude Code está conectado'));
   check('no key is sent, only the code and the consent', sent.kind === 'claude_code' && !sent.key && sent.consent === 'Claude Code' && sent.pair === 'ABCD2345'); await y.context().close();
+  // A device with one code: the server's answers are invented here; the real ones are tried in test_one_code.py
+  let stage = null; const each = {system: 'linux', logs: [{from: 'ssh'}], wazuh: true, here: false, has: [], other: '', code: true, again: false, problems: [], endpoints: ['100.101.1.2'], port: 51820, lost_events: 0, lost_gaps: 0};
+  const d1 = await as(s => { s.services.tunnel = true; if (stage) { s.agents.push({id: 77, name: 'my-laptop', platform: 'Linux', last_seen: null, version: '', snapshot: {}, status: 'waiting', flows: {}}); s.services.each[77] = {...each, ...stage}; } });
+  let pasted = null; await d1.route('**/api/services/device', async route => { pasted = route.request().postDataJSON(); if (pasted.code === 'bad') return route.fulfill({status: 400, json: {error: 'bad_device_code'}}); stage = {step: 'tunnel'}; await route.fulfill({json: {id: 77}}); });
+  await d1.route('**/api/services/77', route => route.fulfill({json: {other_words: {}, events: [], tickets: [], watch: [], suggest: []}}));
+  await d1.goto(`http://localhost:${TEAM}/#hosts`); await d1.waitForSelector(`${win('hosts')} [data-svc=new]`); await d1.click(`${win('hosts')} [data-svc=new]`); await d1.waitForSelector('#svOne');
+  check('adding a device asks for one thing, the code', await d1.locator('#svcDevice input, #svcDevice textarea, #svcDevice select').count() === 1 && (await d1.textContent('#svcGet')).includes('install.sh')); await d1.screenshot({path: join(shots, 'team-device.png')});
+  await d1.fill('#svOne', 'bad'); await d1.click('#svcOneCode button.btn:not([type=button])'); await d1.waitForFunction(() => document.querySelector('#toast').textContent.includes('ontagio2~')); check('a broken code is explained', true);
+  await d1.fill('#svOne', 'ontagio2~x'); await d1.click('#svcOneCode button.btn:not([type=button])'); await d1.waitForSelector('[data-step-name=tunnel]'); check('after the code there is nothing to do', pasted.code === 'ontagio2~x' && await d1.locator('[data-step-name=tunnel] textarea').count() === 0); await d1.screenshot({path: join(shots, 'team-device-wait.png')});
+  stage = {step: 'connected', code: false}; await d1.waitForSelector('#svcDone', {timeout: 20000}); check('the page says connected by itself', (await d1.textContent('#svcDone')).includes('my-laptop'));
+  await d1.click('#svcDone [data-svc=new]'); await d1.click('[data-svc=otherWay]'); await d1.waitForSelector('#svcForm'); check('the way with a command is still there', true);
+  await d1.context().close();
   const a = await as(s => { s.user.role = 'analyst'; s.catalog.limits.warn = {month: 100, day: 100}; });
   await a.click('#ostart'); check('an analyst sees no agents, costs or warnings of them', await a.locator('#osagents, #osal .aidot').count() === 0); await a.context().close();
 }

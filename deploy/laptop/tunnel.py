@@ -111,7 +111,7 @@ def device():
             run("wireguard-go", DEVICE)
     run("wg", "set", DEVICE, "private-key", private_key())
     run("ip", "address", "replace", f"{OWN}/{NETWORK.prefixlen}", "dev", DEVICE)
-    run("ip", "link", "set", DEVICE, "mtu", "1380", "up")
+    run("ip", "link", "set", DEVICE, "mtu", "1200", "up")                # it must also fit inside Tailscale, which carries 1280
     run("nft", "-f", "-", text=RULES)
 
 

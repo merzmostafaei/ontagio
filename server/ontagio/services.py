@@ -7,6 +7,8 @@ Two ways, chosen by the settings:
 - direct: Ontagio has a public https:// address, so nothing has to come back.
 With the tunnel, this computer itself can be a service too ("here"): its agent talks to the console's port on this computer, without a tunnel.
 
+A third way needs no command: the device installs everything by itself and shows ONE code; pairing.py reads it and calls the device (`device`).
+
 The one-time token is good for one machine and one day, and only its hash is stored. With it the agent registers a key that it made
 itself. A service that connects again keeps its number, its tickets and its events.
 """
@@ -31,7 +33,7 @@ from aiohttp import web
 from psycopg.errors import UniqueViolation
 from psycopg.types.json import Jsonb
 
-from . import auth, ingest, rules, watch
+from . import auth, ingest, pairing, rules, watch
 from .db import ago, audit, lock_org, now, one, rows
 from .errors import Refused
 from .web_tools import IP, USER, answer, body_of
@@ -146,6 +148,7 @@ class Services:
             raise SystemExit("config: services.network must be a private IPv4 network of 256 addresses or more")
         self.own = str(self.network.network_address + 1)
         self.wazuh = bool(ctx.cfg["wazuh"]["key"])
+        self.caller, self.jobs = pairing.Caller(self.heard), set()
         u = urllib.parse.urlsplit(self.base or "")
         self.local = f"http://127.0.0.1:{u.port or 80}" if self.tunnel and u.scheme == "http" and u.hostname in ("localhost", "127.0.0.1") else ""
 
@@ -157,6 +160,9 @@ class Services:
         async with self.db.door() as con:
             found = await rows(con, "SELECT t.address,t.public_key,t.port,t.endpoints FROM tunnels t JOIN orgs o ON o.id=t.org_id WHERE t.public_key IS NOT NULL AND o.deactivated_at IS NULL "
                                "AND EXISTS(SELECT 1 FROM agents a WHERE a.revoked IS NULL AND (a.tunnel_id=t.id OR a.new_tunnel_id=t.id)) ORDER BY t.id")
+            calls = await rows(con, "SELECT a.knock,t.port,t.endpoints FROM agents a JOIN tunnels t ON t.id=a.new_tunnel_id JOIN orgs o ON o.id=a.org_id WHERE a.knock<>'' AND a.revoked IS NULL "
+                               "AND a.enroll_used IS NULL AND a.enroll_until>now() AND o.deactivated_at IS NULL ORDER BY a.id")
+        self.caller.want([(c["knock"], c["port"], c["endpoints"]) for c in calls])
         text = json.dumps({"network": str(self.network), "peers": found}, indent=1)
         path = Path(self.cfg["wanted"])
         try:
@@ -168,6 +174,60 @@ class Services:
             os.replace(part, path)
         except OSError as exc:
             log.error("the list of tunnels cannot be written: %s", exc.strerror)
+
+    # --- one code from the device
+    async def device(self, user, b):
+        """The device has installed everything and waits. A device that was here before keeps its number, its tickets and its events."""
+        if not self.tunnel:
+            raise Refused("not_available", 404)
+        c, wire, org = pairing.read(b.get("code"), self.network), self.wire(), user["org_id"]
+        if not wire:
+            raise Refused("tunnel_off", 503)
+        if not self.program.version:
+            raise Refused("agent_missing", 503)
+        token = auth.token_hash(pairing.token(c["secret"]))
+        try:
+            async with self.db.acting(user) as con:
+                if await one(con, "SELECT 1 AS x FROM agents WHERE org_id=%s AND enroll=%s", (org, token)):
+                    raise Refused("code_used")
+                t = await one(con, "SELECT id,address FROM tunnels WHERE org_id=%s AND public_key=%s", (org, c["key"]))
+                a = await one(con, "SELECT id FROM agents WHERE org_id=%s AND revoked IS NULL AND NOT here AND (tunnel_id=%s OR new_tunnel_id=%s) ORDER BY id=ANY(%s) DESC,id LIMIT 1",
+                              (org, t["id"], t["id"], c["kept"])) if t else None
+                if not t:
+                    host = (await one(con, "SELECT nextval('tunnel_hosts') AS n"))["n"]
+                    if host >= self.network.num_addresses - 1:
+                        raise Refused("network_full")
+                    t = await one(con, "INSERT INTO tunnels(org_id,address) VALUES(%s,%s) RETURNING id,address", (org, str(self.network.network_address + host)))
+                await con.execute("UPDATE tunnels SET public_key=%s,port=%s,endpoints=%s,opened_at=now() WHERE org_id=%s AND id=%s", (c["key"], c["port"], Jsonb(c["ends"]), org, t["id"]))
+                if not a:
+                    if (await one(con, "SELECT count(*) AS n FROM agents WHERE org_id=%s AND revoked IS NULL", (org,)))["n"] >= MOST:
+                        raise Refused("too_many_services")
+                    a = await one(con, "INSERT INTO agents(org_id,name,platform,system,logs,token) VALUES(%s,%s,'Linux','linux',%s,%s) RETURNING id",
+                                  (org, c["name"], Jsonb([{"from": "ssh"}]), auth.token_hash(secrets.token_hex(32))))
+                elif a["id"] not in c["kept"]:          # the agent was removed there: it starts again with the sign-ins only
+                    await con.execute("UPDATE agents SET logs=%s WHERE org_id=%s AND id=%s", (Jsonb([{"from": "ssh"}]), org, a["id"]))
+                call = pairing.knock(c["secret"], key=wire["key"], ip=self.own, my=t["address"], port=self.cfg["port"], service=a["id"], sum=self.program.sum, wazuh=self.wazuh)
+                await con.execute("UPDATE agents SET enroll=%s,enroll_until=%s,enroll_used=NULL,tested_at=NULL,new_tunnel_id=%s,knock=%s,wazuh=%s WHERE org_id=%s AND id=%s",
+                                  (token, ago(-3600 * TOKEN_HOURS), t["id"], call, self.wazuh, org, a["id"]))
+                await audit(con, org, user["id"], "agent.code", f"agent:{a['id']}", name=c["name"])
+        except UniqueViolation:
+            raise Refused("other_account") from None
+        await self.tell()
+        return {"id": a["id"]}
+
+    def heard(self, call, address):
+        """The device answered from this address, so the tunnel tries that one first."""
+        async def first():
+            async with self.db.door() as con:
+                a = await one(con, "SELECT org_id,new_tunnel_id FROM agents WHERE knock=%s", (call,))
+            if a:
+                async with self.db.tenant(a["org_id"]) as con:
+                    t = await one(con, "SELECT endpoints FROM tunnels WHERE org_id=%s AND id=%s FOR UPDATE", (a["org_id"], a["new_tunnel_id"]))
+                    await con.execute("UPDATE tunnels SET endpoints=%s WHERE org_id=%s AND id=%s", (Jsonb([address, *(e for e in t["endpoints"] if e != address)]), a["org_id"], a["new_tunnel_id"]))
+                await self.tell()
+        job = asyncio.create_task(first())
+        self.jobs.add(job)
+        job.add_done_callback(self.jobs.discard)
 
     def wire(self):
         """What WireGuard says now: {"key": our public key, "peers": {public key: seconds of the last handshake}}, or None if its service is not running."""
@@ -212,7 +272,7 @@ class Services:
     async def fresh(self, con, user, n):
         """A new token for this service; an older one that was not used stops working. Returns what the page needs."""
         token = "once_" + secrets.token_urlsafe(32)
-        a = await one(con, "UPDATE agents SET enroll=%s,enroll_until=%s,enroll_used=NULL,new_tunnel_id=NULL,tested_at=NULL WHERE org_id=%s AND id=%s AND revoked IS NULL RETURNING id,system,logs,wazuh,here",
+        a = await one(con, "UPDATE agents SET enroll=%s,enroll_until=%s,enroll_used=NULL,new_tunnel_id=NULL,tested_at=NULL,knock='' WHERE org_id=%s AND id=%s AND revoked IS NULL RETURNING id,system,logs,wazuh,here",
                       (auth.token_hash(token), ago(-3600 * TOKEN_HOURS), user["org_id"], n))
         if not a:
             raise LookupError
@@ -256,7 +316,7 @@ class Services:
     async def cancel(self, user, n):
         """The token stops working at once. A service that was connected before stays connected."""
         async with self.db.acting(user) as con:
-            if not (await con.execute("UPDATE agents SET enroll=NULL,enroll_until=NULL,new_tunnel_id=NULL WHERE org_id=%s AND id=%s AND revoked IS NULL AND enroll_used IS NULL AND enroll IS NOT NULL",
+            if not (await con.execute("UPDATE agents SET enroll=NULL,enroll_until=NULL,new_tunnel_id=NULL,knock='' WHERE org_id=%s AND id=%s AND revoked IS NULL AND enroll_used IS NULL AND enroll IS NOT NULL",
                                       (user["org_id"], n))).rowcount:
                 raise LookupError
             await audit(con, user["org_id"], user["id"], "agent.command_cancel", f"agent:{n}")
@@ -321,7 +381,7 @@ class Services:
                 raise Refused("other_account", 403)
             try:
                 async with con.transaction():
-                    a = await one(con, f"UPDATE agents SET token=%s,enroll_used=COALESCE(enroll_used,now()),enrolled_at=now(),tunnel_id=%s,new_tunnel_id=NULL,problems='[]',version=%s "
+                    a = await one(con, f"UPDATE agents SET token=%s,enroll_used=COALESCE(enroll_used,now()),enrolled_at=now(),tunnel_id=%s,new_tunnel_id=NULL,problems='[]',knock='',version=%s "
                                   f"WHERE org_id=%s AND id=%s AND {mine} RETURNING name",
                                   (auth.token_hash(key), t and t["id"], ingest._text(b.get("version", ""), 20), org, n, auth.token_hash(token), auth.token_hash(key)))
             except UniqueViolation:
@@ -376,11 +436,11 @@ async def state(ctx, con, user):
     s = ctx.services
     wire = s.wire() if s.tunnel else None
     out = {}
-    for a in await rows(con, "SELECT id,system,logs,wazuh,here,has,other,enroll IS NOT NULL AS enroll,enroll_until,enroll_used,enrolled_at,tested_at,last_seen,last_event,lost_events,lost_gaps,lost_at,problems,"
+    for a in await rows(con, "SELECT id,system,logs,wazuh,here,has,other,enroll IS NOT NULL AS enroll,enroll_until,enroll_used,enrolled_at,tested_at,knock<>'' AS code,last_seen,last_event,lost_events,lost_gaps,lost_at,problems,"
                         "to_jsonb(t) AS t FROM agents a LEFT JOIN LATERAL (SELECT public_key,port,endpoints,extract(epoch FROM opened_at) AS opened FROM tunnels t WHERE t.org_id=a.org_id "
                         "AND t.id=CASE WHEN a.enroll IS NOT NULL AND a.enroll_used IS NULL THEN a.new_tunnel_id ELSE a.tunnel_id END) t ON true WHERE a.org_id=%s AND a.revoked IS NULL", (user["org_id"],)):
         t = a["t"] and a["t"] | {"opened_at": ago(time.time() - (a["t"]["opened"] or 0))}
-        out[a["id"]] = {k: a[k] for k in ("system", "logs", "wazuh", "here", "has", "other", "last_event", "lost_events", "lost_gaps", "lost_at", "problems")} | s.view(a, t, wire)
+        out[a["id"]] = {k: a[k] for k in ("system", "logs", "wazuh", "here", "code", "has", "other", "last_event", "lost_events", "lost_gaps", "lost_at", "problems")} | s.view(a, t, wire)
     return {"tunnel": s.tunnel, "local": bool(s.local), "wazuh": s.wazuh and s.tunnel, "version": s.program.version, "ready": bool(s.program.version) and (not s.tunnel or bool(wire)), "each": out}
 
 
@@ -442,6 +502,9 @@ def setup(app, ctx):
     async def add(r):
         return await s.add(r[USER], await body_of(r))
 
+    async def device(r):
+        return await s.device(r[USER], await body_of(r))
+
     async def again(r):
         return await s.again(r[USER], int(r.match_info["n"]), await body_of(r))
 
@@ -462,6 +525,11 @@ def setup(app, ctx):
     async def look(r):
         return await s.one_service(r[USER], int(r.match_info["n"]))
     app.router.add_post("/api/services", job(add))
+    app.router.add_post("/api/services/device", job(device))
+
+    async def stop(app):
+        await s.caller.stop()
+    app.on_cleanup.append(stop)
     app.router.add_post(n + "/command", job(again))
     app.router.add_post(n + "/cancel", job(cancel))
     app.router.add_post(n + "/code", job(code))
@@ -477,7 +545,7 @@ async def tick(ctx):
 
 async def remove(con, user, n):
     """The key and any open command stop working now. Events, tickets and cases stay, and other services do not notice."""
-    if not (await con.execute("UPDATE agents SET revoked=now(),enroll=NULL,enroll_until=NULL WHERE id=%s AND org_id=%s AND revoked IS NULL", (n, user["org_id"]))).rowcount:
+    if not (await con.execute("UPDATE agents SET revoked=now(),enroll=NULL,enroll_until=NULL,knock='' WHERE id=%s AND org_id=%s AND revoked IS NULL", (n, user["org_id"]))).rowcount:
         raise LookupError
     await audit(con, user["org_id"], user["id"], "agent.revoke", f"agent:{n}")
     t = await one(con, "SELECT id,number FROM tickets WHERE org_id=%s AND dedupe=%s AND stage<>'closed' AND verdict=''", (user["org_id"], f"agent_silent:{n}:agent"))

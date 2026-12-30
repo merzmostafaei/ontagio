@@ -38,6 +38,24 @@ install_laptop_units() {
     systemctl daemon-reload
 }
 
+# Tailscale, a program of another company: with it Ontagio finds devices in other networks, also behind a router. TAILSCALE_KEY signs its packages.
+TAILSCALE_KEY=3e03dacf222698c60b8e2f990b809ca1b3e104de127767864284e6c228f1fb39
+install_tailscale() {       # install_tailscale ID CODENAME, from /etc/os-release
+    case "$1" in parrot) place="debian trixie" ;; *) place="$1 $2" ;; esac
+    t=$(mktemp)
+    if ! curl -fsSL -o "$t" "https://pkgs.tailscale.com/stable/${place% *}/${place#* }.noarmor.gpg" || ! echo "$TAILSCALE_KEY  $t" | sha256sum -c --quiet > /dev/null 2>&1; then
+        rm -f -- "${t:?}"
+        say "the key of Tailscale could not be loaded or is another one. It was not installed."
+        return 0
+    fi
+    install -m 644 "$t" /usr/share/keyrings/tailscale-archive-keyring.gpg
+    rm -f -- "${t:?}"
+    echo "deb [signed-by=/usr/share/keyrings/tailscale-archive-keyring.gpg] https://pkgs.tailscale.com/stable/${place% *} ${place#* } main" > /etc/apt/sources.list.d/tailscale.list
+    if apt-get update -qq 2> /dev/null; DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=l apt-get install -y -qq --no-remove tailscale > /dev/null; then return 0; fi
+    rm -f -- /etc/apt/sources.list.d/tailscale.list
+    say "Tailscale could not be installed. Ontagio works without it."
+}
+
 with_wazuh() { systemctl is-enabled ontagio-manager > /dev/null 2>&1; }
 
 # Makes the archive from the clone in which this script lies, as the person who owns it (git refuses root there).
