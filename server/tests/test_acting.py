@@ -12,7 +12,7 @@ from test_signin import PW
 N = "{n}"
 CHANGES = {
     # first: it reads before it waits, so it must get a connection before the others hold them all
-    "/api/export": ("export", {"panel": 1, "range": "24h", "format": "zip", "hide": False}),
+    "/api/export": ("export", {"panel": 1, "range": "24h", "format": "zip", "lang": "es", "hide": False}),
     f"/api/tickets/{N}": ("tickets/3", {"action": "resolved"}),
     f"/api/incidents/{N}": ("incidents/1", {"action": "notified"}),
     "/api/services": ("services", {"name": "late", "system": "linux", "logs": [{"from": "ssh"}]}),
@@ -22,7 +22,7 @@ CHANGES = {
     "/api/settings": ("settings", {"org": "Late", "dpo": "x"}),
     "/api/layout": ("layout", {"layout": {"late": 1}}),
     "/api/desk": ("desk", {"action": "new", "name": "late"}),
-    "/api/alerts/{job}": ("alerts/settings", {"email_on": True, "min_severity": "low"}),
+    "/api/alerts/{job}": ("alerts/settings", {"email_on": True, "min_severity": "low", "lang": "es"}),
     f"/api/mcp/tokens/{N}/revoke": ("mcp/tokens/1/revoke", {}),
     f"/api/tickets/{N}/responses": ("tickets/3/responses", {"action": "block_address", "agent": 1, "params": {"address": "203.0.113.50"}}),
     f"/api/responses/{N}": ("responses/2", {"decision": "refuse"}),

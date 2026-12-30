@@ -163,7 +163,7 @@ class Box(mail.MemoryMailer):
         self.send(to, subject, text)
 
     def to(self, address):
-        return [m for m in self.box if m["to"] == address and "sign-in" not in m["subject"].lower()]
+        return [m for m in self.box if m["to"] == address and "inicio de sesión" not in m["subject"].lower()]
 
 
 class World:
@@ -228,8 +228,8 @@ async def do(c, job, ok=True, **body):
     return await r.json()
 
 
-async def on(c, email_on=True, min_severity="high"):
-    return await do(c, "settings", email_on=email_on, min_severity=min_severity)
+async def on(c, email_on=True, min_severity="high", lang="es"):
+    return await do(c, "settings", email_on=email_on, min_severity=min_severity, lang=lang)
 
 
 async def linked(w, c, chat=555):
@@ -401,7 +401,7 @@ async def test_sign_in_goes_through_smtp(db, root, post):
         assert await (await c.post("/api/login/status", json={}, headers=H)).json() == {"signed_in": True}
         await on(c)
         await w.ticket()
-        assert [m["Subject"] for _, m, _ in p.got[1:]] == ["Ontagio: Ticket #1 · Severity: high"] and w.sends() == ["sent"]
+        assert [m["Subject"] for _, m, _ in p.got[1:]] == ["Ontagio: Ticket #1 · Gravedad: alta"] and w.sends() == ["sent"]
     finally:
         await c.close()
         await w.end()
@@ -425,13 +425,13 @@ async def test_only_the_listed_facts(w):
     fields = {k: EVIL for k in ("nature", "data_types", "subjects", "records", "consequences", "measures")}
     await c.post("/api/incidents/1", json={"action": "save", "fields": fields}, headers=H)
     await w.ticket(rule="sip_bruteforce", severity="low", stage="L3", service="asterisk")
-    foot, link = "\n\nOntagio. Nobody from Ontagio will ever ask you for a code or your password.\n", "\n\nhttps://console.test/"
-    texts = ["Ticket #1\nSeverity: high\nSecurity alert", "Ticket #1\nSeverity: high\nOpen breach case\n41 h 59 min left of the 72 hours",
-             "Ticket #2\nSeverity: low\nMany failed sign-in attempts", "Ticket #2\nSeverity: low\nMany failed sign-in attempts\nA person must look at it (L3)"]
+    foot, link = "\n\nOntagio. Nadie de Ontagio te pedirá nunca un código ni tu contraseña.\n", "\n\nhttps://console.test/"
+    texts = ["Ticket #1\nGravedad: alta\nAviso de seguridad", "Ticket #1\nGravedad: alta\nCaso de brecha abierto\nQuedan 41 h 59 min de las 72 horas",
+             "Ticket #2\nGravedad: baja\nMuchos intentos de entrada fallidos", "Ticket #2\nGravedad: baja\nMuchos intentos de entrada fallidos\nDebe mirarlo una persona (L3)"]
     assert sorted(w.bot.sent()[before:]) == sorted(t + link for t in texts)
     got = w.box.to("a@one.test")
     assert sorted(m["text"] for m in got) == sorted(t + link + foot for t in texts)
-    assert {m["subject"] for m in got} == {"Ontagio: Ticket #1 · Severity: high", "Ontagio: Ticket #2 · Severity: low"}
+    assert {m["subject"] for m in got} == {"Ontagio: Ticket #1 · Gravedad: alta", "Ontagio: Ticket #2 · Gravedad: baja"}
     for method, body in w.bot.calls:
         assert "hidden" not in json.dumps(body) and (method != "sendMessage" or body["link_preview_options"] == {"is_disabled": True} and "parse_mode" not in body)
 
@@ -439,11 +439,11 @@ async def test_only_the_listed_facts(w):
 def test_the_text_itself():
     link = alerts.console("https://u:p@console.test:8443/a?b#c")
     assert link == "https://console.test:8443/" and alerts.console("http://localhost:8090") == "http://localhost:8090/"
-    assert "EVIL" not in "".join(alerts.message("l3", link, number=5, severity=EVIL, rule=EVIL))
+    assert "EVIL" not in "".join(alerts.message("l3", EVIL, link, number=5, severity=EVIL, rule=EVIL))
     for field in ("number", "count", "left"):
         with pytest.raises((ValueError, TypeError)):
-            alerts.message("case" if field != "count" else "more", link, **{field: EVIL})
-    assert "The 72 hours ended 2 h 5 min ago" in alerts.message("case", link, number=1, severity="high", left=-7500)[1]
+            alerts.message("case" if field != "count" else "more", "en", link, **{field: EVIL})
+    assert "The 72 hours ended 2 h 5 min ago" in alerts.message("case", "en", link, number=1, severity="high", left=-7500)[1]
     from ontagio import rules
     for rule in [r for r, *_ in rules.THRESHOLD.values()] + ["ssh_success_after_failures", "agent_silent", "signin_denied", "second_factor_guessing"]:
         assert rule in alerts.TITLES and not re.search("ssh|sip|asterisk|lab|wazuh", " ".join(alerts.TITLES[rule]), re.I)
@@ -463,8 +463,8 @@ async def test_off_until_switched_on_and_no_old_news(w):
         await w.ticket(severity=severity)
     assert w.sends() == []
     await w.ticket(severity="critical")
-    assert w.sends() == ["sent"] and "critical" in w.box.to("a@one.test")[-1]["text"]
-    await on(c, min_severity="low")
+    assert w.sends() == ["sent"] and "crítica" in w.box.to("a@one.test")[-1]["text"]
+    await on(c, min_severity="low", lang="en")
     await w.work()
     assert w.sends() == ["sent"]                        # lower severities count from now on
     await w.ticket(severity="low")
@@ -516,7 +516,7 @@ async def test_reminders_with_moved_time(w, closed):
         new, count = len(w.sends()) - count, len(w.sends())
         return new, w.box.to("a@one.test")[-1]["text"]
     assert (await at(48.1))[0] == 0
-    for left, words in ((47.9, "47 h 54 min"), (24, None), (23.9, "23 h 54 min"), (5.9, "5 h 54 min"), (0.9, "0 h 54 min"), (-0.1, "ended 0 h 5 min ago")):
+    for left, words in ((47.9, "Quedan 47 h 54 min"), (24, None), (23.9, "Quedan 23 h 54 min"), (5.9, "Quedan 5 h 54 min"), (0.9, "Quedan 0 h 54 min"), (-0.1, "terminaron hace 0 h 5 min")):
         new, text = await at(left)
         assert (new, words is None or words in text) == (words is not None, True), left
     assert (await at(-50))[0] == 0                      # each only once
@@ -574,13 +574,13 @@ async def test_reminders_of_a_reopened_case(w):
     await w.work()
     assert len(w.box.box) == count and w.sends()[-1] == "skipped"
     await case("reopen")
-    assert len(w.box.box) == count + 1 and "23 h" in w.box.box[-1]["text"] and w.sends()[-1] == "sent"
+    assert len(w.box.box) == count + 1 and "Quedan 23 h" in w.box.box[-1]["text"] and w.sends()[-1] == "sent"
     await case("dismiss")
     await at(3)                             # finished: silent
     assert len(w.box.box) == count + 1
     await at(-5)
     await case("reopen")                    # reopened when the time is already over: said once
-    assert len(w.box.box) == count + 2 and "The 72 hours ended" in w.box.box[-1]["text"]
+    assert len(w.box.box) == count + 2 and "terminaron hace" in w.box.box[-1]["text"]
     await at(-6)
     assert len(w.box.box) == count + 2
 
@@ -665,17 +665,17 @@ async def test_the_hourly_limit(w):
         con.tickets_changed = True
     await w.work()
     mails = w.box.to("a@one.test")
-    assert len(mails) == 15 and mails[-1]["text"].startswith("45 more alerts.")           # 14 tickets and one for the rest
+    assert len(mails) == 15 and mails[-1]["text"].startswith("45 avisos más.")           # 14 tickets and one for the rest
     # the clock of a breach still gets through
     await c.post(f"/api/tickets/{n}", json={"action": "breach", "aware_at": time.time() - 71.5 * 3600}, headers=H)
     await w.work()
-    assert "0 h 29 min" in w.box.to("a@one.test")[-1]["text"]
+    assert "Quedan 0 h 29 min" in w.box.to("a@one.test")[-1]["text"]
     for _ in range(3):
         await w.ticket()
     assert len(w.box.to("a@one.test")) == 16 and (await (await c.get("/api/state")).json())["alerts"]["held"] == 3
     w.con.execute("UPDATE alerts SET created=created-interval '61 minutes'")
     await w.work()
-    assert w.box.to("a@one.test")[-1]["text"].startswith("3 more alerts.")
+    assert w.box.to("a@one.test")[-1]["text"].startswith("3 avisos más.")
     assert w.con.execute("SELECT count(*) FROM alerts WHERE state='held'").fetchone()[0] == 0
 
 
@@ -774,12 +774,12 @@ async def test_who_may_change(w):
     a, v = await w.client("a@one.test"), await w.client("v@one.test")
     w.con.execute("UPDATE users SET role='viewer' WHERE email='v@one.test'")
     for job in ("settings", "test", "telegram-link", "telegram-unlink"):
-        r = await v.post("/api/alerts/" + job, json={"email_on": True, "min_severity": "low"}, headers=H)
+        r = await v.post("/api/alerts/" + job, json={"email_on": True, "min_severity": "low", "lang": "es"}, headers=H)
         assert r.status == 403 and (await a.post("/api/alerts/" + job, json={})).status == 403
     assert (await TestClient(w.server).post("/api/alerts/test", json={}, headers=H)).status == 401
     assert (await a.post("/api/alerts/nothing", json={}, headers=H)).status == 404
     assert w.con.execute("SELECT count(*) FROM alert_settings").fetchone()[0] == 0
-    for bad in ({}, {"email_on": 1, "min_severity": "high"}, {"email_on": True, "min_severity": "all"}, {"email_on": True}):
+    for bad in ({}, {"email_on": 1, "min_severity": "high", "lang": "es"}, {"email_on": True, "min_severity": "all", "lang": "es"}, {"email_on": True, "min_severity": "low", "lang": "fa"}):
         assert "bad_settings" in str(await do(a, "settings", ok=False, **bad))
     await on(a)
     await linked(w, a)
@@ -797,7 +797,7 @@ async def test_test_message_has_a_limit(w):
         await do(c, "test")
     assert "too_many_tests" in str(await do(c, "test", ok=False))
     await w.work()
-    assert len(w.box.to("a@one.test")) == 3 and w.box.to("other@one.test") == [] and "Test message" in w.box.to("a@one.test")[0]["text"]
+    assert len(w.box.to("a@one.test")) == 3 and w.box.to("other@one.test") == [] and "Mensaje de prueba" in w.box.to("a@one.test")[0]["text"]
 
 
 async def test_without_accounts(db, root):
@@ -806,7 +806,7 @@ async def test_without_accounts(db, root):
     await w.begin(mailer=mail.MemoryMailer(), telegram=False)
     try:
         c = await w.client("a@one.test")
-        assert "no_mail_account" in str(await do(c, "settings", ok=False, email_on=True, min_severity="high")) and "no_bot" in str(await do(c, "telegram-link", ok=False))
+        assert "no_mail_account" in str(await do(c, "settings", ok=False, email_on=True, min_severity="high", lang="es")) and "no_bot" in str(await do(c, "telegram-link", ok=False))
     finally:
         await w.end()
 
@@ -816,7 +816,7 @@ async def test_link_and_unlink(w):
     c = await w.client("a@one.test")
     code = await linked(w, c)
     s = (await (await c.get("/api/state")).json())["alerts"]
-    assert s["linked_at"] and s["bot"] == "ontagio_test_bot" and "linked" in w.bot.sent(555)[0]
+    assert s["linked_at"] and s["bot"] == "ontagio_test_bot" and "vinculado" in w.bot.sent(555)[0]
     stored = "".join(str(r) for r in w.con.execute("SELECT * FROM alert_settings"))
     assert "555" not in re.sub(r"datetime.*?\)", "", stored) and code not in stored
     assert "already_linked" in str(await do(c, "telegram-link", ok=False))
@@ -891,7 +891,7 @@ async def test_guessed_codes_raise_an_alert(w):
         u = await signin.user_by_email(con, "a@one.test")
     await w.door._guessing(u)
     await w.work()
-    assert "Somebody is trying access codes" in w.box.to("a@one.test")[-1]["text"]
+    assert "Alguien prueba códigos de acceso" in w.box.to("a@one.test")[-1]["text"]
 
 
 async def test_the_code_dies_with_the_account(w):
@@ -945,7 +945,7 @@ async def test_demo_makes_no_network_call(db, root, monkeypatch):
         await w.ticket()
         await tick(w.ctx)
         await w.ctx.alerts.settle()
-        assert w.sends() == ["sent"] and "Severity: high" in w.box.box[-1]["text"] and w.ctx.alerts.http is None
+        assert w.sends() == ["sent"] and "Gravedad: alta" in w.box.box[-1]["text"] and w.ctx.alerts.http is None
     finally:
         await w.end()
 

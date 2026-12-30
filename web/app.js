@@ -1,7 +1,6 @@
 import {createScene, services} from './scene.js';
 import {createLanding} from './os/landing.js';
 import {RULE, KIND, SEV, VERDICT, AGENT, CASE, FIELD, WATCH, loadWatch} from './words.js';
-import {L, lang, textsIn} from './lang.js';
 import people from './parts/people.js';
 import alerts from './parts/alerts.js';
 import soc from './parts/soc.js';
@@ -17,12 +16,16 @@ import {createBodies} from './os/wbody.js';
 const $ = (s, r = document) => r.querySelector(s), $$ = (s, r = document) => [...r.querySelectorAll(s)];
 // Names of hosts, services and people come from outside: everything goes through esc() before it becomes HTML.
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
+let lang = localStorage.getItem('ontagio-lang') === 'en' ? 'en' : 'es';
+const textsIn = code => (es, en) => code === 'en' ? en : es;
+const L = (es, en) => textsIn(lang)(es, en);
+let chosenHere = false;          // the language was chosen on the sign-in page
 // A visitor who opens the bare address signed out sees the first page once; who had already entered in this tab does not.
 // The helper of Claude Code opens the console with its code; the question comes after the sign-in. The code does not stay in the address.
 let pairing = /^#claude=([A-Z0-9]{8})$/.exec(location.hash)?.[1];
 if (pairing) history.replaceState(null, '', location.pathname);
 let arriving = !pairing && !location.hash && !sessionStorage.getItem('ontagio-entered');
-const landing = createLanding({L, onEnter: () => { sessionStorage.setItem('ontagio-entered', '1'); $('#login').hidden = false; $('#email')?.focus(); }});
+const landing = createLanding({L, lang: () => lang, onEnter: () => { sessionStorage.setItem('ontagio-entered', '1'); $('#login').hidden = false; $('#email')?.focus(); }});
 let S = null, sec = 'panel', scene, grid, timer, offset = 0, hidden = [], layoutReady = false;
 const now = () => Date.now() / 1000 + offset;
 // The classic dashboard stays until the new interface is accepted; the choice is kept in this browser.
@@ -122,6 +125,7 @@ function shell() {
   $('#nav').innerHTML = `<div class="grp">${L('Cliente', 'Client')}</div>` + Object.entries(SECS).filter(([k]) => listed(k)).map(([k, v]) =>
     `<button data-sec="${k}" class="${k === sec ? 'on' : ''}" ${k === sec ? 'aria-current="page"' : ''}><span class="ic">${v[0]}</span>${L(v[1], v[2])}</button>`).join('');
   $('#secTitle').textContent = L(SECS[sec][1], SECS[sec][2]); $('#secSub').textContent = L(SECS[sec][3], SECS[sec][4]);
+  $$('#lang button').forEach(b => b.classList.toggle('on', b.dataset.l === lang));
   $('#logout').title = L('Cerrar sesión', 'Sign out'); $('#logout').setAttribute('aria-label', $('#logout').title);
 }
 function opened(k) { if (k === 'dispositivos') { devices = null; loadDevices(); } PARTS.forEach(p => p.onOpen?.(k)); }
@@ -344,13 +348,27 @@ const pageHtml = k => `<section class="sec on">${PARTS.map(p => p.top?.(k) || ''
 
 Object.assign(SECS, {cuenta: ['⚿', 'Mi cuenta', 'My account', 'Contraseña y segundo paso', 'Password and second step'], alertas: ['!', 'Alertas', 'Alerts', 'Las alertas abiertas', 'The open alerts']});
 const logout = () => api('logout', {}).then(showLogin).catch(fail);
+// The language is the person's, kept on the server; the browser remembers it for the sign-in page.
+function setLang(l) {
+  lang = l; localStorage.setItem('ontagio-lang', lang);
+  if (!S) return step ? showStep() : showLogin();
+  if (S.desk) S.desk.lang = l;
+  deskSeq++; api('desk', {action: 'lang', lang: l}).then(d => { deskSeq++; S.desk = d; }).catch(fail);
+  if (classic) shell();
+  render(true);
+}
+function followLang() {
+  if (!S.desk || S.desk.lang === lang || !['es', 'en'].includes(S.desk.lang)) return;
+  lang = S.desk.lang; localStorage.setItem('ontagio-lang', lang); document.documentElement.lang = lang;
+  if (classic) shell();
+}
 // The new interface: Equipo and the contents of the widgets. The rows of the team replace the table of the SOC page there.
 const team = createTeam({L, esc, $, state, api, toast: m => toast(m), fail: e => fail(e), agents: kit.agents, socCards: () => kit.socCards(), refresh: () => refresh(true),
   undo: (m, f) => desk.undo(m, f), dragging: v => desk.hold(v)});
 const bodies = createBodies({L, esc, state, lang: () => lang, w, RULE, SEV, ago, clockEl, urgent, empty, frow, team, allowed, agents: {of: l => kit.agents.of(l)},
   classic: k => WIDGETS[k === 'detect' ? 'ai' : k].html()});
 const deskPage = k => k === 'soc' ? `<section class="sec on">${PARTS.map(p => p.top?.(k) || '').join('')}${team.page()}</section>` : pageHtml(k);
-if (!classic) desk = createDesk({bodies, L, esc, $, $$, state, lang: () => lang, allowed, page: deskPage, opened, ticket: n => openTicket(n), breach: n => caseDialog(n), rule: r => Object.hasOwn(RULE, r) ? L(RULE[r][0], RULE[r][1]) : r,
+if (!classic) desk = createDesk({bodies, L, esc, $, $$, state, lang: () => lang, setLang, allowed, page: deskPage, opened, ticket: n => openTicket(n), breach: n => caseDialog(n), rule: r => Object.hasOwn(RULE, r) ? L(RULE[r][0], RULE[r][1]) : r,
   classic: setClassic, logout, api, dialog: (t, h) => dialog(t, h), dlg: $('#dlg'), agents: kit.agents, toast: m => toast(m), fail: e => fail(e), refresh: () => refresh(), who: a => who(a), date: t => date(t), keep: d => { deskSeq++; S.desk = d; }});
 
 // --- dialogs
@@ -374,7 +392,7 @@ function ticketDialog(n) {
     (t.incident || !S.soc.mine ? '' : `<div class="note amber" style="margin-top:14px"><b>${L('¿Hay datos personales afectados?', 'Are personal data affected?')}</b><p style="margin:6px 0">${L('Abre un caso de brecha. El plazo de 72 h cuenta desde el momento en que tu empresa lo supo.', 'Open a breach case. The 72 h count from the moment your company knew about it.')}${t.stage === 'closed' ? ' ' + L('El ticket sigue cerrado; el caso se abre igual.', 'The ticket stays closed; the case is opened all the same.') : ''}</p>
       <div class="field"><label for="aware">${L('¿Cuándo lo supisteis? (hora de este equipo)', 'When did you know? (time on this computer)')}</label><input type="datetime-local" id="aware" value="${local}" max="${local}"></div>${b('breach', L('Abrir caso de brecha', 'Open breach case'), '')}</div>`));
 }
-let pdfLang = 'es';          // the language of the PDF of a case, until the page is loaded again
+let pdfLang = 'es';          // the PDF of a case: in Spanish for the AEPD, whatever the language of the page, unless a person chooses English
 function caseDialog(n) {
   const c = S.incidents.find(x => x.number === n); if (!c) return;
   const live = ['open', 'approved'].includes(c.status), long = ['nature', 'consequences', 'measures'];
@@ -441,6 +459,7 @@ document.addEventListener('click', e => {
   if (b = q('[data-ui]')) return setClassic(b.dataset.ui === 'classic');
   if (PARTS.some(p => p.onClick?.(e, q))) return;
   if (b = q('[data-sec]')) go(b.dataset.sec);
+  else if (b = q('[data-l]')) { if (!S) chosenHere = true; setLang(b.dataset.l); }
   else if (q('#burger')) $('#side').classList.toggle('open');
   else if (q('#logout')) logout();
   else if (b = q('[data-view]')) { mapView = b.dataset.view; renderPanel(); }
@@ -477,9 +496,9 @@ document.addEventListener('change', e => PARTS.some(p => p.onChange?.(e.target))
 document.addEventListener('submit', e => {
   e.preventDefault(); const f = e.target;
   if (PARTS.some(p => p.onSubmit?.(f))) return;
-  if (f.id === 'loginForm') { const b = $('button', f); b.disabled = true; api('login', {email: $('#email').value, password: $('#password').value}).then(nextStep).catch(fail).finally(() => { b.disabled = false; }); }
+  if (f.id === 'loginForm') { const b = $('button', f); b.disabled = true; api('login', {email: $('#email').value, password: $('#password').value, lang}).then(nextStep).catch(fail).finally(() => { b.disabled = false; }); }
   if (f.id === 'codeForm') api(step.step === 'setup' ? 'login/setup' : 'login/verify', {code: $('#code').value}).then(nextStep).catch(stepFail);
-  if (f.id === 'forgotForm') api('forgot', {email: $('#email').value}).then(() => { showLogin(); toast(L('Si la cuenta existe, te hemos enviado un enlace.', 'If the account exists, we sent you a link.')); }).catch(fail);
+  if (f.id === 'forgotForm') api('forgot', {email: $('#email').value, lang}).then(() => { showLogin(); toast(L('Si la cuenta existe, te hemos enviado un enlace.', 'If the account exists, we sent you a link.')); }).catch(fail);
   if (f.id === 'acctForm') acctSend(f).catch(fail);
   if (f.id === 'settings') after(api('settings', {org: $('#fOrg').value, dpo: $('#fDpo').value}), L('Guardado', 'Saved'));
   if (f.id === 'caseForm') { const n = +f.dataset.n, c = S.incidents.find(x => x.number === n); api('incidents/' + n, {action: 'save', fields: Object.fromEntries(Object.keys(c.fields).map(k => [k, $('#f_' + k).value]))}).then(async () => { await refresh(true); caseDialog(n); toast(L('Guardado', 'Saved')); }).catch(fail); }
@@ -503,7 +522,7 @@ function render(full) {
   const html = pageHtml(sec);
   if (html !== renderedPage || full) { c.innerHTML = html; renderedPage = html; }
 }
-async function refresh(full) { const seq = deskSeq, got = await api('state'); if (seq !== deskSeq && S) got.desk = S.desk; S = got; offset = S.now - Date.now() / 1000; render(full); }
+async function refresh(full) { const seq = deskSeq, got = await api('state'); if (seq !== deskSeq && S) got.desk = S.desk; S = got; followLang(); offset = S.now - Date.now() / 1000; render(full); }
 function poll() { clearTimeout(timer); timer = setTimeout(async () => { try { if (!document.hidden) { await refresh(); desk?.offline(false); } } catch (e) { if (e.message === 'signed_out') return; if (!classic) desk.offline(true); const st = $('#status'); st.className = 'pill2 badge-warn'; st.textContent = '● ' + L('Sin conexión', 'No connection'); } if (S) poll(); }, 5000); }
 setInterval(() => { if (S) $$('[data-deadline]').forEach(el => { el.textContent = clock(+el.dataset.deadline); }); }, 1000);
 function showLogin() {
@@ -519,7 +538,7 @@ function showLogin() {
 }
 // --- the second step
 let step = null, waiting;
-const loginHead = () => `<div class="row" style="justify-content:space-between"><div class="logo" style="padding:0"><span class="m">O</span>Ontagio</div></div>`;
+const loginHead = () => `<div class="row" style="justify-content:space-between"><div class="logo" style="padding:0"><span class="m">O</span>Ontagio</div><div class="seg langseg">${['es', 'en'].map(x => `<button type="button" data-l="${x}" class="${x === lang ? 'on' : ''}">${x.toUpperCase()}</button>`).join('')}</div></div>`;
 async function nextStep(r) {
   if (r.signed_in) {
     clearTimeout(waiting);
@@ -560,5 +579,5 @@ function stepAction(a) {
   if (a === 'enter') { step = null; start().catch(fail); }
   if (a === 'link' || a === 'code') api('login/' + a, {}).then(r => { toast(L('Enviado', 'Sent')); return nextStep(r); }).catch(stepFail);
 }
-async function start() { S = await api('state'); arriving = false; landing.hide(); if (!WATCH.rules.length) await loadWatch(); offset = S.now - Date.now() / 1000; $('#login').hidden = true; $('#login').innerHTML = ''; $('#app').hidden = !classic; if (classic) shell(); render(true); poll(); if (pairing) { kit.agents.pair(pairing); pairing = null; } }
+async function start() { S = await api('state'); arriving = false; landing.hide(); if (!WATCH.rules.length) await loadWatch(); if (chosenHere) { chosenHere = false; setLang(lang); } else followLang(); offset = S.now - Date.now() / 1000; $('#login').hidden = true; $('#login').innerHTML = ''; $('#app').hidden = !classic; if (classic) shell(); render(true); poll(); if (pairing) { kit.agents.pair(pairing); pairing = null; } }
 start().catch(e => { if (e.message !== 'signed_out') { showLogin(); fail(e); } });

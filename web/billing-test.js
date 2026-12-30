@@ -1,8 +1,8 @@
 // The pretend payment page of the mock provider. A real provider has its own page on its own site. There is no field for a card here.
-import {L, lang} from './lang.js';
 const box = document.getElementById('box'), ref = location.hash.slice(1);
+const lang = localStorage.getItem('ontagio-lang') === 'en' ? 'en' : 'es', L = (es, en) => lang === 'en' ? en : es;
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
-const NAME = {basico: L('Básico', 'Basic'), aepd: 'AEPD', dora: 'DORA'};
+const NAME = {basico: 'Básico', aepd: 'AEPD', dora: 'DORA'};
 document.documentElement.lang = lang;
 const money = (cents, currency) => new Intl.NumberFormat(lang === 'en' ? 'en-GB' : 'es-ES', {style: 'currency', currency}).format(cents / 100);
 const home = `<p style="margin:14px 0 0"><a class="btn ghost sm" style="text-decoration:none" href="/">${L('Volver a Ontagio', 'Back to Ontagio')}</a></p>`;

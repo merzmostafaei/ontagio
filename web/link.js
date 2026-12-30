@@ -1,6 +1,6 @@
 // The page behind the links in e-mails. Opening it only shows what the link is for; nothing happens until a form is sent.
-import {L, lang} from './lang.js';
 const box = document.getElementById('box'), token = location.hash.slice(1);
+const lang = localStorage.getItem('ontagio-lang') || (navigator.language.startsWith('es') ? 'es' : 'en'), L = (es, en) => lang === 'en' ? en : es;
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
 document.documentElement.lang = lang;
 history.replaceState(null, '', '/link');            // the link does not stay in the history
@@ -37,7 +37,7 @@ const err = '<p id="err" class="warn" role="alert" style="min-height:1.2em"></p>
 try {
   const v = await api('view');
   if (v.kind === 'a') box.innerHTML = `<h3>${L('¿Eres tú?', 'Is this you?')}</h3><p class="cap">${L('Alguien quiere entrar en tu cuenta con tu contraseña.', 'Somebody wants to sign in to your account with your password.')}</p>
-    <div class="frow"><span>${L('Navegador', 'Browser')}</span><b>${esc(v.browser)}</b></div><div class="frow"><span>${L('Dispositivo', 'Device')}</span><b>${esc(v.device)}</b></div><div class="frow"><span>${L('Hora', 'Time')}</span><b>${new Date(v.created * 1000).toLocaleString(lang === 'en' ? 'en-GB' : 'es-ES')}</b></div>
+    <div class="frow"><span>${L('Navegador', 'Browser')}</span><b>${esc(v.browser)}</b></div><div class="frow"><span>${L('Dispositivo', 'Device')}</span><b>${esc(v.device)}</b></div><div class="frow"><span>${L('Hora', 'Time')}</span><b>${new Date(v.created * 1000).toLocaleString(lang)}</b></div>
     <form id="yes" style="margin-top:14px"><div class="field"><label for="number">${L('Escribe el número que ves en la página de inicio de sesión', 'Type the number shown on the sign-in page')}</label><input id="number" inputmode="numeric" pattern="[0-9]{2}" maxlength="2" autocomplete="off" required></div>${err}<button class="btn" ${button}>${L('Sí, soy yo', 'Yes, it is me')}</button></form>
     <form id="no"><button class="btn ghost" ${button}>${L('No, no soy yo', 'No, it\'s not me')}</button></form>`;
   if (v.kind === 'r' || v.kind === 'i') box.innerHTML = `<h3>${v.kind === 'i' ? L('Elige tu contraseña', 'Choose your password') : L('Contraseña nueva', 'New password')}</h3>${v.kind === 'i' ? `<p class="cap">${L('Acceso a Ontagio para', 'Access to Ontagio for')} <b>${esc(v.org)}</b> · <span class="mono">${esc(v.email)}</span></p>` : ''}<form id="pw"><div class="field"><label for="p1">${L('Contraseña nueva (12 caracteres o más)', 'New password (12 characters or more)')}</label><input id="p1" type="password" autocomplete="new-password" minlength="12" required></div>

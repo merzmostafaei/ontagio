@@ -75,7 +75,7 @@ puts around the instructions tell the model that text from logs is data. That lo
 ## What its user can set
 
 - **Services:** all, or a chosen list. Nothing of the others reaches it; the list is part of the database query.
-- **Drafts** for the AEPD on or off, for agents that have the tool (L2 and L3). These texts are in Spanish; everything else an agent writes is in English.
+- **Drafts** for the AEPD on or off, for agents that have the tool (L2 and L3). These texts are always in Spanish, for the AEPD; everything else an agent writes is in the language of the person who has its level.
 - **A note**, up to 500 characters. It goes to the model as written, marked as a preference. It changes no rule, right or limit.
 
 ## Limits of all agents together

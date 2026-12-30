@@ -216,7 +216,7 @@ export function createDesk(kit) {
   const time = () => new Date().toLocaleString(kit.lang() === 'en' ? 'en-GB' : 'es-ES', {hour: '2-digit', minute: '2-digit', day: 'numeric', month: 'short'});
   const foot = () => `<button type="button" class="tr" data-os="peek" aria-label="${L('Mostrar el escritorio', 'Show the desktop')}" title="${L('Mostrar el escritorio', 'Show the desktop')}">${icon('desktop')}</button>
     ${panel()?.ready ? `<button type="button" class="tr" data-os="tabreset" data-v="${panel().id}" aria-label="${L('Restaurar panel', 'Restore panel')}" title="${L('Restaurar panel', 'Restore panel')}">${icon('undo')}</button>` : ''}
-    <span class="grow"></span>
+    <span class="grow"></span><button type="button" class="tr" data-os="lang">${kit.lang() === 'es' ? 'English' : 'Español'}</button>
     ${kit.allowed('ajustes') ? `<button type="button" class="tr clk" data-os="menu" data-v="log" aria-label="${L('Registro de actividad', 'Activity log')}" title="${L('Registro de actividad', 'Activity log')}"><span id="osclk">${time()}</span></button>` : `<span class="tr clk" id="osclk">${time()}</span>`}`;
   const menuItem = (act, v, ic, text) => `<button type="button" class="item" data-os="${act}" data-v="${v}">${icon(ic)}<span>${text}</span></button>`;
   function menuHtml() {
@@ -225,7 +225,7 @@ export function createDesk(kit) {
     if (k === 'find') return `<div class="pop spot" role="dialog" aria-label="${L('Buscar', 'Search')}"><label class="srch">${icon('search')}<input id="osq" autocomplete="off" aria-label="${L('Buscar', 'Search')}" placeholder="${L('Aplicaciones, alertas, equipos, direcciones…', 'Apps, alerts, devices, addresses…')}" value="${esc(query)}"></label><div class="scr res" id="osres"></div></div>`;
     if (k === 'account') return `<div class="pop acc" role="dialog" aria-label="${L('Mi cuenta', 'My account')}"><div><b>${esc(s.org.name)}</b><div class="mut">${esc(s.user.email)}</div></div><div>
       ${['settings', 'account', 'devices', 'plans'].map(app).filter(a => shown(a) && !(a.id === 'account' && kit.allowed('ajustes'))).map(a => menuItem('open', a.id, a.id, esc(name(a)))).join('')}
-      ${kit.allowed('ajustes') ? menuItem('menu', 'log', 'clock', L('Registro de actividad', 'Activity log')) : ''}
+      ${menuItem('lang', '', 'globe', kit.lang() === 'es' ? 'English' : 'Español')}${kit.allowed('ajustes') ? menuItem('menu', 'log', 'clock', L('Registro de actividad', 'Activity log')) : ''}
       ${menuItem('classic', '', 'desktop', L('Interfaz clásica', 'Classic interface'))}${menuItem('logout', '', 'power', L('Cerrar sesión', 'Sign out'))}</div></div>`;
     if (k === 'log') return `<div class="pop acc wide" role="dialog" aria-label="${L('Registro de actividad', 'Activity log')}"><h3>${L('Registro de actividad', 'Activity log')}</h3><div class="scr">${s.audit.map(a => `<div class="li"><span>${kit.who(a.actor)} <span class="mono">${esc(a.action)}</span> <span class="mono mut">${esc(a.target)}</span></span><span class="mut">${kit.date(a.ts)}</span></div>`).join('')}</div></div>`;
     const at = `left:${clamp(menu.x, 8, innerWidth - 270)}px;${menu.y === undefined ? '' : `bottom:auto;top:${clamp(menu.y, 8, innerHeight - 200)}px`}`;
@@ -312,6 +312,7 @@ export function createDesk(kit) {
     tabclose: v => { menu = null; panels.close(+v); },
     tabreset: v => { menu = null; panels.reset(+v); },
     tabdel: v => { menu = null; panels.remove(+v); },
+    lang: () => kit.setLang(kit.lang() === 'es' ? 'en' : 'es'),
     hint: () => panels.prefs({hinted: true}),
     undo: () => { const f = undoFn; noUndo(); f?.(); },
     classic: () => kit.classic(true),

@@ -30,7 +30,7 @@ export default kit => {
       <form id="personEnd" data-n="${p.id}">${codes()}<button class="btn sm">${L('Desactivar', 'Deactivate')}</button></form>`}`);
   async function send(f) {
     const proof = {password: $('#acPw').value, code: $('#acCode')?.value};
-    if (f.id === 'personForm') await api('people', {name: $('#peName').value, email: $('#peMail').value, role: $('#peRole').value, ...proof});
+    if (f.id === 'personForm') await api('people', {name: $('#peName').value, email: $('#peMail').value, role: $('#peRole').value, lang: kit.lang(), ...proof});
     else await api(`people/${f.dataset.n}/deactivate`, proof);
     closeDialog(); toast(f.id === 'personForm' ? L('Invitación en camino', 'Invitation on its way') : L('Cuenta desactivada', 'Account deactivated')); await kit.refresh();
   }

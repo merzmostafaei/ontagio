@@ -23,6 +23,7 @@ export default ({L, $, esc, api, toast, fail, state, refresh, render, date, SEV,
     return `<form id="alertForm"><div class="field"><label for="alMail">Email</label><select id="alMail" ${dis} ${a.email_ready || v.email_on ? '' : 'disabled'}>${option('', L('Apagado', 'Off'), v.email_on ? '1' : '')}${option('1', L('Encendido', 'On') + ` · ${a.people} ${a.people === 1 ? L('persona', 'person') : L('personas', 'people')}`, v.email_on ? '1' : '')}</select></div>
       <p class="cap">${a.email_ready ? L('Va a todas las cuentas activas de tu empresa, y a ninguna otra dirección.', 'Goes to every active account of your company, and to no other address.') : L('Esta instalación aún no tiene cuenta de correo.', 'This installation has no mail account yet.')}</p>
       <div class="field"><label for="alMin">${L('Avisar desde la gravedad', 'Alert from this severity')}</label><select id="alMin" ${dis}>${Object.entries(SEV).map(([k, s]) => option(k, L(s[0], s[1]), v.min_severity)).join('')}</select></div>
+      <div class="field"><label for="alLang">${L('Idioma de los avisos', 'Language of the alerts')}</label><select id="alLang" ${dis}>${option('es', 'Español', v.lang)}${option('en', 'English', v.lang)}</select></div>
       ${a.mine ? `<div class="row"><button class="btn sm">${L('Guardar avisos', 'Save alerts')}</button><button type="button" class="btn ghost sm" data-alert="test">${L('Enviar una prueba', 'Send a test')}</button></div>` : ''}</form>`;
   }
   function telegram(a) {
@@ -43,7 +44,7 @@ export default ({L, $, esc, api, toast, fail, state, refresh, render, date, SEV,
       <div class="note" style="margin-bottom:12px">${L('Un aviso dice solo: número de ticket, gravedad, un título general y el tiempo que queda de las 72 h. Nunca direcciones, servidores, nombres ni texto de los registros.', 'An alert says only: ticket number, severity, a general title and the time left of the 72 h. Never addresses, servers, names or log text.')}</div>
       <div class="grid g2"><div>${form(a)}</div><div><b>Telegram</b><p class="cap">${L('Telegram es una empresa externa, fuera de la UE. Solo ve esos pocos datos.', 'Telegram is an outside company, outside the EU. It sees only those few facts.')}</p>${telegram(a)}</div></div>${last(a)}</div>`;
   };
-  const chosen = () => ({email_on: $('#alMail').value === '1', min_severity: $('#alMin').value});
+  const chosen = () => ({email_on: $('#alMail').value === '1', min_severity: $('#alMin').value, lang: $('#alLang').value});
   // The page is drawn again every few seconds; a choice that is not saved yet must survive that.
   document.addEventListener('change', e => { if (e.target.closest('#alertForm')) draft = chosen(); });
   return {

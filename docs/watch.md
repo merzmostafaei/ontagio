@@ -2,7 +2,7 @@
 
 Everything is in one file: [web/watch.json](../web/watch.json). The server and the web pages read it. To add an item, an event type or a rule, change
 this file, add nothing to the program, and run `./run.sh test test_watch.py`: each optional rule is tested automatically with a matching and a normal event.
-A mistake in the file stops the start with the name of the rule. Texts are always `[Spanish, English]`. Only the English one is shown (`web/lang.js`).
+A mistake in the file stops the start with the name of the rule. Texts are always `[Spanish, English]`.
 
 - **`groups` → `items`**: the checklist. `id` (never change it later: it is stored), `name`, `why` (one line).
 - **`events`**: types that a service may send itself ([docs/events.md of the agent](../agent/docs/events.md)). `suspicious`: shown in amber. `shows`: which

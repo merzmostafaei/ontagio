@@ -166,8 +166,8 @@ class SignIn:
     def clock(self, ts=None):
         return (ts or now()).astimezone(self.zone).strftime("%d/%m/%Y %H:%M (%Z)")
 
-    async def post(self, con, user, to, kind, **values):
-        subject, text = texts.mail(kind, **values)
+    async def post(self, con, user, to, kind, lang, **values):
+        subject, text = texts.mail(kind, lang, **values)
         await self.note(con, user, "mail.sent", kind=kind)
         con.outbox.append((to, subject, text))
 
@@ -225,7 +225,7 @@ class SignIn:
 
     # --- step one: the password
     async def login(self, body, ip, ua, device_token):
-        email = str(body.get("email", "")).strip().lower()[:254]
+        email, lang = str(body.get("email", "")).strip().lower()[:254], "en" if body.get("lang") == "en" else "es"
         async with self.work() as con:
             found = await user_by_email(con, email)
             seen = found if found and self.ours(found) else None            # the same work, limits and answer as for an unknown address
@@ -253,11 +253,12 @@ class SignIn:
             number, token = f"{secrets.randbelow(90) + 10}", secrets.token_urlsafe(32)
             if method == "email" and not await self.mails_left(con, u):
                 raise Refused("too_many_mails", 429)
+            await con.execute("UPDATE users SET lang=%s WHERE id=%s", (lang, u["id"]))
             await con.execute("DELETE FROM challenges WHERE user_id=%s AND expires<%s", (u["id"], ago(86400)))
             c = await one(con, "INSERT INTO challenges(org_id,browser_token,user_id,method,status,expires,number,browser,device,lang,app) "
                           "VALUES(%s,%s,%s,%s,'waiting',%s,%s,%s,%s,%s,%s) RETURNING *",
                           (u["org_id"], auth.token_hash(token), u["id"], method, ago(-LIVE), self.keys.mac("number", number) if method == "email" else "",
-                           browser, device, texts.LANG, self.app))
+                           browser, device, lang, self.app))
             await self.note(con, u, "password.ok", ip, method=method)
             out = {"pending": token, "step": method}
             if method == "email":
@@ -316,7 +317,7 @@ class SignIn:
         """A new link each time; the one before stops working."""
         token = secrets.token_urlsafe(32)
         await con.execute("UPDATE challenges SET method='email',link=%s,code='',sends=sends+1,last_send=now() WHERE id=%s", (auth.token_hash(token), c["id"]))
-        await self.post(con, u, u["email"], "approve", browser=c["browser"], device=c["device"], time=self.clock(c["created"]), link=f"{self.base}/link#a.{token}")
+        await self.post(con, u, u["email"], "approve", c["lang"], browser=c["browser"], device=c["device"], time=self.clock(c["created"]), link=f"{self.base}/link#a.{token}")
 
     async def resend(self, pending, kind):
         async with self.work() as con:
@@ -332,7 +333,7 @@ class SignIn:
                 # `wrong` starts again only when the method changes, and never for a new code: five tries in all.
                 await con.execute("UPDATE challenges SET wrong=CASE method WHEN 'code' THEN wrong ELSE 0 END,method='code',link=NULL,code=%s,sends=sends+1,last_send=now() WHERE id=%s",
                                   (self.keys.mac("code", code), c["id"]))
-                await self.post(con, u, u["email"], "code", code=code, browser=c["browser"], device=c["device"], time=self.clock(c["created"]))
+                await self.post(con, u, u["email"], "code", c["lang"], code=code, browser=c["browser"], device=c["device"], time=self.clock(c["created"]))
             elif c["method"] == "email":
                 await self.send_link(con, c, u)
             else:
@@ -475,13 +476,13 @@ class SignIn:
         if not (await con.execute("UPDATE mail_links SET used=now() WHERE id=%s AND used IS NULL", (row["id"],))).rowcount:
             raise Refused("link_dead")
 
-    async def mail_link(self, con, kind, u, to, mail, data="", seconds=LIVE):
+    async def mail_link(self, con, kind, u, to, mail, lang, data="", seconds=LIVE):
         token = secrets.token_urlsafe(32)
         await con.execute("DELETE FROM mail_links WHERE user_id=%s AND expires<%s", (u["id"], ago(86400)))
         await con.execute("UPDATE mail_links SET used=now() WHERE user_id=%s AND kind=%s AND used IS NULL", (u["id"], kind))
         await con.execute("INSERT INTO mail_links(org_id,kind,token,user_id,data,expires) VALUES(%s,%s,%s,%s,%s,%s)",
                           (u["org_id"], kind, auth.token_hash(token), u["id"], data, ago(-seconds)))
-        await self.post(con, u, to, mail, link=f"{self.base}/link#{kind}.{token}")
+        await self.post(con, u, to, mail, lang, link=f"{self.base}/link#{kind}.{token}")
 
     # --- password and e-mail
     async def forgot(self, body, ip):
@@ -491,17 +492,17 @@ class SignIn:
         if self.throttle.blocked(key):
             raise Refused("too_many", 429)
         self.throttle.attempt(key)
-        self.background(self._forgot(str(body.get("email", "")).strip().lower()[:254], ip))
+        self.background(self._forgot(str(body.get("email", "")).strip().lower()[:254], "en" if body.get("lang") == "en" else "es", ip))
         return {}
 
-    async def _forgot(self, email, ip):
+    async def _forgot(self, email, lang, ip):
         try:
             async with self.work() as con:
                 found = await user_by_email(con, email)
                 u = found and await locked_user(con, found["id"])
                 if u and u["role"] not in STAFF and (u["joined_at"] or u["created"] > ago(OPEN_SECONDS)) and await authlog.mails(con, u["id"], True) < RESETS_PER_HOUR:
                     await self.note(con, u, "password.reset_asked", ip)
-                    await self.mail_link(con, "r", u, u["email"], "reset")
+                    await self.mail_link(con, "r", u, u["email"], "reset", lang)
         except Exception:
             log.exception("password reset failed")
 
@@ -514,7 +515,7 @@ class SignIn:
         await self.note(con, u, action, ip, restart=restart)
         await audit(con, u["org_id"], u["id"], action, "account")
         if action != "account.joined":
-            await self.post(con, u, u["email"], "password_changed", time=self.clock())
+            await self.post(con, u, u["email"], "password_changed", u["lang"], time=self.clock())
 
     async def confirm(self, me, body, ip):
         """Checks the password of a signed-in person; the hash is what must still be there when the change is made."""
@@ -547,7 +548,7 @@ class SignIn:
         await forget(con, u["id"])
         await self.note(con, u, "email.changed", ip)
         await audit(con, u["org_id"], u["id"], "email.changed", "account")
-        await self.post(con, u, u["email"], "email_changed", time=self.clock())
+        await self.post(con, u, u["email"], "email_changed", u["lang"], time=self.clock())
         return {"done": "email"}
 
     # --- the signed-in user's own page
@@ -569,7 +570,7 @@ class SignIn:
                     await self.confirm_code(con, u, body, ip)
                 if not await self.mails_left(con, u):
                     raise Refused("too_many_mails", 429)
-                await self.mail_link(con, "e", u, address, "new_email", address)
+                await self.mail_link(con, "e", u, address, "new_email", u["lang"], address)
                 return {}
             if action == "totp-start":
                 if u["totp"]:

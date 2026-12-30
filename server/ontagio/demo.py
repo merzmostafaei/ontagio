@@ -18,7 +18,7 @@ async def seed_staff(db, keys, add_user, password):
     async with db.tenant(orgs[1]["org_id"]) as con:
         await con.execute("UPDATE agents SET last_seen=%s WHERE org_id=%s AND name='web-demo'", (ago(7200), orgs[1]["org_id"]))
     async with db.tenant(orgs[0]["org_id"]) as con:          # one agent that waits for a review
-        a = json.loads((runner.OURS / "l1.json").read_text(encoding="utf-8")) | {"name": "Lookout (demo)", "creator": "Demo Studio"}
+        a = json.loads((runner.OURS / "l1.json").read_text(encoding="utf-8")) | {"name": "Vigía (demo)", "creator": "Estudio Demo"}
         d = await one(con, "INSERT INTO agent_definitions(repo) VALUES('demo/vigia') ON CONFLICT(repo) DO NOTHING RETURNING id", ())
         if d:
             await con.execute("INSERT INTO agent_versions(definition_id,commit,submitted_org,submitted_by) VALUES(%s,%s,%s,%s)", (d["id"], "0" * 40, orgs[0]["org_id"], orgs[0]["id"]))
@@ -37,7 +37,7 @@ async def seed_agents(db, user):
     """Our two agents with an invented model: nothing leaves, and the answers are made up. They are not tried yet and have no level."""
     org = user["org_id"]
     async with db.tenant(org) as con:
-        c = await one(con, "INSERT INTO model_connections(org_id,name,kind,url,model,input_price,output_price,month_money,consent_by,consent_to) VALUES(%s,'Demo','simulated','demo:','invented',0,0,5000000,%s,'—') RETURNING id", (org, user["id"]))
+        c = await one(con, "INSERT INTO model_connections(org_id,name,kind,url,model,input_price,output_price,month_money,consent_by,consent_to) VALUES(%s,'Demo','simulated','demo:','inventado',0,0,5000000,%s,'—') RETURNING id", (org, user["id"]))
         await con.execute("INSERT INTO agent_installs(org_id,version_id,connection_id,accepted_by) SELECT %s,max(v.id),%s,%s FROM agent_versions v JOIN agent_definitions d ON d.id=v.definition_id "
                           "WHERE d.repo LIKE 'ours:%%' AND v.state='approved' GROUP BY d.id ORDER BY d.id", (org, c["id"], user["id"]))
 
@@ -84,4 +84,4 @@ async def seed(db, user):
         t = await one(con, "SELECT number FROM tickets WHERE org_id=%s AND rule='ssh_success_after_failures'", (org_id,))
         await cases.ticket_action(con, user, t["number"], {"action": "breach", "aware_at": now - 1200})
         await cases.incident_action(con, user, 1, {"action": "save", "fields": {
-            "nature": "Unauthorised SSH access to the voice server (invented data).", "data_types": "Voice transcripts"}})
+            "nature": "Acceso no autorizado por SSH al servidor de voz (datos inventados).", "data_types": "Transcripciones de voz"}})
