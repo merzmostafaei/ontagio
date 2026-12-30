@@ -441,6 +441,8 @@ history keeps it with name and time. The clock and the reminders keep following 
 | L.18 | Ontagio calls only UDP ports 51820-51839 | A code must not make Ontagio send to any port | `pairing.PORTS` |
 | L.19 | Tailscale is offered, not required, and only to devices without a public IPv4 address. Its packages come from its own signed source, and its key is checked | Two home routers cannot be crossed otherwise. It is another company: it sees which devices connect, not what they send | `install_tailscale()` in both installers |
 | L.20 | The tunnel carries packets of at most 1200 bytes | They must fit inside Tailscale (1280) | `device()` in `tunnel.py` |
+| L.21 | The icon opens a window that runs as the normal user; `pkexec` starts only the installer. They speak over a pipe with a few fixed words | A window with root rights would be a large thing to trust. What the window shows as a code or opens as a link is checked | `agent/linux/window.py`, `tests/test_window.py` |
+| L.22 | The page may ask for the sign-in to Tailscale. The app only makes an empty file; the root service starts `tailscale up` and hands back the link of Tailscale's own page | The app keeps no rights over the network. No password, key or token of Tailscale passes through Ontagio, and the link is not stored in the database | `Tailscale` in `tunnel.py`, `tailscale_sign_in()` |
 
 ## Phase 2: people and AI agents
 

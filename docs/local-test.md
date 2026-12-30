@@ -35,14 +35,15 @@ On the device (Ubuntu, Debian or Parrot; sign in to GitHub once with `gh auth lo
 
 ```sh
 gh repo clone merzmostafaei/ontagio-agent
-sudo ./ontagio-agent/install.sh
+./ontagio-agent/install.sh
 ```
 
-It installs everything together: the Ontagio agent, WireGuard, the Wazuh agent, and Tailscale if the device has no public address. At the end it shows **one code**.
-In Ontagio: Services → Add a service → paste the code → Connect. Nothing else. Leave the window of the device open until it says `DONE`.
+It installs everything together: the Ontagio agent, WireGuard, the Wazuh agent, and Tailscale if the device has no public address. On a computer with a desktop all this happens in a window, which at the end shows **one code** with a button to copy it. Without a desktop, or with `sudo`, it happens in the terminal.
+Afterwards the icon **Connect to Ontagio** (desktop and app menu) shows whether the device is connected, and makes a new code.
+In Ontagio: Services → Add a service → paste the code → Connect. Nothing else. Leave the window of the device open until it says Connected (in the terminal: `DONE`).
 
-- **Another network?** Both computers need Tailscale with the same account. The device's installer asks for it. On the computer of Ontagio, `sudo ./deploy/laptop/install.sh` offers it too (or: `sudo tailscale up`).
-- **The code** works once and for 24 hours, while the window is open. Until it is used, whoever has it could connect that device to their own Ontagio. A new one: `sudo ontagio-agent code`
+- **Another network?** Both computers need Tailscale with the same account. The device's installer asks for it. On the computer of Ontagio, `sudo ./deploy/laptop/install.sh` installs it, and the page "Add a device" has a button to sign in. Once on each computer; never again after a restart.
+- **The code** works once and for 24 hours, while the window is open. Until it is used, whoever has it could connect that device to their own Ontagio. A new one: the icon, or `sudo ontagio-agent code`
 - **Wazuh came to Ontagio later?** Run `sudo ontagio-agent code` on the device again; it keeps its number, its history and its logs.
 - **More logs:** on the page of the device "Connect again", choose them, and paste the command on the device.
 - **Mac, Windows, or the computer of Ontagio itself:** "Other ways" below the code.

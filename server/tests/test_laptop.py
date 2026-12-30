@@ -103,6 +103,9 @@ def test_tunnels_are_opened_kept_and_closed(monkeypatch):
     assert len(g.calls) == 7 and g.peers[A]["end"] == "203.0.113.7:51820"           # another wifi: at once, and the same servers
     t.round(now + 208)
     assert len(g.calls) == 7
+    g.text = text(peer(A, port=51822, ends=["203.0.113.7", "2a0e::5"]), peer(B, "10.77.0.3", 51821))
+    t.round(now + 209)
+    assert g.calls[7] == ("remove",) and len(g.calls) == 9 and g.peers[A] == {"end": "203.0.113.7:51822", "ip": "10.77.0.2/32", "last": 0}      # the same device, connected anew: a new session at once
     g.text = None
     t.round(now + 210)
     assert set(g.peers) == {A, B}                                       # Ontagio restarts: the tunnels stay

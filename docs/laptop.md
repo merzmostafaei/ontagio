@@ -64,12 +64,12 @@ sudo ./deploy/laptop/install.sh
 
 ```sh
 gh repo clone merzmostafaei/ontagio-agent
-sudo ./ontagio-agent/install.sh
+./ontagio-agent/install.sh
 ```
 
 <div dir="rtl">
 
-بعد در اونتاجیو: Services ← Add a service ← کد را بچسبانید ← Connect. پنجرهٔ دستگاه را تا وقتی `DONE` بنویسد نبندید. کد یک بار مصرف است؛ آن را به کسی نشان ندهید. کد تازه: `sudo ontagio-agent code`
+بعد در اونتاجیو: Services ← Add a service ← کد را بچسبانید ← Connect. پنجرهٔ دستگاه را تا وقتی `DONE` بنویسد نبندید. کد یک بار مصرف است؛ آن را به کسی نشان ندهید. کد تازه: آیکن «Connect to Ontagio» روی دسکتاپ، یا `sudo ontagio-agent code`
 
 اگر دستگاه در شبکهٔ دیگری است، روی **هر دو** کامپیوتر Tailscale با یک حساب لازم است.
 

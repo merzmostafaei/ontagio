@@ -189,6 +189,8 @@ class Tunnels:
             if not new and (not ends or not moved and now - max(last, since) < (LOST if last else 25)):
                 continue
             n = 0 if new else n if moved else (n + 1) % len(ends)
+            if new and before and key in have:              # connected anew there: the old session is dead, and WireGuard would notice it only after minutes
+                run("wg", "set", DEVICE, "peer", key, "remove")
             more = ["endpoint", end(ends[n], port)] if ends else []
             run("wg", "set", DEVICE, "peer", key, "allowed-ips", address + "/32", "persistent-keepalive", "25", *more)
             self.tried[key] = (n, now, (port, ends))
