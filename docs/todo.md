@@ -45,6 +45,6 @@ Most important first. "Untested" means: written, but never run in the real thing
 25. **Untested:** touch dragging of windows and widgets on a real tablet, a real phone, Firefox, Safari, two real monitors, the widgets with very many alerts, a PDF or PNG export of a very large panel, the CSV files in Microsoft Excel.
 26. The classic dashboard and its library (gridstack) stay until stage 6 is accepted.
 27. **Later:** scheduled panel reports by e-mail.
-28. The e-mail alerts have their own language setting (Guide, alerts); a switch of the interface language does not change it.
+28. Ontagio is in English only since 2026-12-30. The AEPD draft is in English too: whoever files it with the AEPD needs it in Spanish. The Spanish texts are still in the code, unused.
 29. The list of `reason` words (37) was written by hand. Words that a real service uses may be missing; they show as `other` with a count on the page of the service.
 30. A few errors of the server that no page knows show their code after "It could not be done".

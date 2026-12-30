@@ -29,7 +29,7 @@ export function createExport({L, api, dialog, dlg, toast, fail, lang, kept}) {
       const format = form.format.value, button = form.querySelector('#exgo');
       button.disabled = true; say.textContent = L('Preparando…', 'Preparing…');
       try {
-        const got = await api('export', {panel: id, format, range: form.querySelector('#exrange').value, hide: form.querySelector('#exhide').checked, lang: lang()});
+        const got = await api('export', {panel: id, format, range: form.querySelector('#exrange').value, hide: form.querySelector('#exhide').checked});
         if (format === 'zip') save(new Blob([Uint8Array.from(atob(got.zip), c => c.charCodeAt(0))], {type: 'application/zip'}), got.name + '.zip');
         else if (format === 'pdf') await pdf(got.report, got.name + '.pdf');
         else await png(got.report, got.name + '.png');

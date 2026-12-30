@@ -1,4 +1,4 @@
-"""One language everywhere: the pages write every text as L('español', 'english'). A call that lacks one of the two fails here."""
+"""The pages speak English only (web/lang.js), and every text is written as L('español', 'english'). A call that lacks one of the two fails here."""
 from pathlib import Path
 
 WEB = Path(__file__).resolve().parents[2] / "web"
@@ -49,10 +49,16 @@ def test_every_text_has_both_languages():
     seen, wrong = 0, []
     for f in files:
         for line, args in calls(f.read_text(encoding="utf-8")):
-            if args == ["es, en"] or args == ["es", "en"]:          # where L itself is made
-                continue
             seen += 1
             spread = len(args) == 1 and args[0].startswith("...")
             if not spread and (len(args) != 2 or any(a in ("", "''", '""', "``") for a in args)):
                 wrong.append(f"{f.relative_to(WEB)}:{line} {args}")
     assert seen > 500 and not wrong, wrong
+
+
+def test_english_only():
+    assert "export const lang = 'en';" in (WEB / "lang.js").read_text(encoding="utf-8")
+    pages = [*WEB.glob("*.html"), *WEB.glob("*.js"), *WEB.glob("parts/*.js"), *WEB.glob("os/*.js"), *(WEB.parent / "web-staff").iterdir()]
+    for f in pages:
+        text = f.read_text(encoding="utf-8")
+        assert 'lang="es"' not in text and "data-l=" not in text and "ontagio-lang" not in text, f.name

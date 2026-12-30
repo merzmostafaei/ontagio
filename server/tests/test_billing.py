@@ -844,7 +844,7 @@ async def test_no_personal_data_no_secret_no_outside(w, caplog, monkeypatch):
 async def test_the_pages_say_test_and_ask_for_no_card(w):
     c = await w.browser()
     text = await (await c.get("/billing/test")).text() + await (await c.get("/static/billing-test.js")).text()
-    assert "PRUEBA · TEST" in text and "<input" not in text and "nothing is charged" in text and "no se cobra nada" in text
+    assert "TEST</span>" in text and "<input" not in text and "nothing is charged" in text and "no se cobra nada" in text
     assert "PRUEBA" in (ROOT / "web/parts/plans.js").read_text()
 
 

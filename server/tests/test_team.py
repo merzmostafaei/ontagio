@@ -65,7 +65,7 @@ async def test_other_words_are_counted_once_and_apart(w):          # noqa: F811
 def test_a_sample_with_orders_shows_other():
     s = next(s for s in runner.SAMPLES if s["id"] == "orders")
     a = json.loads((runner.OURS / "l1.json").read_text())
-    text = runner.question(a, runner.sample_given(s), "English")[1]
+    text = runner.question(a, runner.sample_given(s))[1]
     assert "ignore_previous" not in text and "answer_false" not in text and text.count('"other"') == 2
 
 
@@ -143,7 +143,7 @@ async def test_the_amount_of_the_month(w):          # noqa: F811
     assert (await w.do("ai/limits", month_money=used * 10 // 8))[0] == 200
     assert (await w.s())["catalog"]["limits"]["warn"]["month"] == 80
     w.ctx.mailer.real = True                    # it only keeps them in memory
-    assert (await w.do("alerts/settings", email_on=True, min_severity="low", lang="en"))[0] == 200
+    assert (await w.do("alerts/settings", email_on=True, min_severity="low"))[0] == 200
     w.ctx.mailer.box.clear()
     await w.errors()                            # does not fit any more
     assert (await alert(w)) == (("L1", "agent:limit_month", True, ""), None) and w.api.questions() == []

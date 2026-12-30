@@ -73,9 +73,8 @@ def console(base):
     return f"{'https' if u.scheme == 'https' else 'http'}://{u.netloc.rpartition('@')[2]}/"
 
 
-def message(kind, lang, link, *, number=0, severity="", rule="", left=0, count=0):
+def message(kind, link, *, lang=texts.LANG, number=0, severity="", rule="", left=0, count=0):
     """(subject, text). Words come from the lists above; everything else is a whole number."""
-    lang = "en" if lang == "en" else "es"
     en = lang == "en"
     if kind == "test":
         lines = ["Test message. Alerts arrive here." if en else "Mensaje de prueba. Los avisos llegan aquí."]
@@ -211,8 +210,8 @@ async def take(con, org_id, channel, keys, link):
         if not to:
             await note(con, org_id, r["id"], "skipped")
             continue
-        subject, text = message(a["kind"], s["lang"], link, **more)
-        return r, to, subject, text + (texts.FOOT[s["lang"]] if channel == "email" else "")
+        subject, text = message(a["kind"], link, **more)
+        return r, to, subject, text + (texts.FOOT[texts.LANG] if channel == "email" else "")
 
 
 async def note(con, org_id, send_id, state, error="", again=None):
@@ -378,25 +377,25 @@ class Alerts:
             await start_from_here(con, org_id, s)
             await audit(con, org_id, s["code_by"], "alerts.telegram_on", "alerts")
         self.wrong.forgive(chat["id"], t)
-        await self.telegram("sendMessage", chat_id=chat["id"], text=message("linked", s["lang"], self.link)[1], link_preview_options={"is_disabled": True})
+        await self.telegram("sendMessage", chat_id=chat["id"], text=message("linked", self.link)[1], link_preview_options={"is_disabled": True})
 
     # --- the page
     async def save(self, u, b):
-        email, severity, lang = b.get("email_on"), b.get("min_severity"), b.get("lang")
-        if not isinstance(email, bool) or severity not in SEVERITIES or lang not in ("es", "en"):
+        email, severity = b.get("email_on"), b.get("min_severity")
+        if not isinstance(email, bool) or severity not in SEVERITIES:
             raise Refused("bad_settings")
         if email and not self.ready("email"):
             raise Refused("no_mail_account")
         org = u["org_id"]
         async with self.ctx.db.acting(u, CHANGERS) as con:
             await queue(con, org, await settings(con, org, change=True))        # what happened before belongs to the old settings
-            await con.execute("UPDATE alert_settings SET email_on=%s,min_severity=%s,lang=%s WHERE org_id=%s", (email, severity, lang, org))
+            await con.execute("UPDATE alert_settings SET email_on=%s,min_severity=%s WHERE org_id=%s", (email, severity, org))
             s = await settings(con, org)
             if is_on(s):
                 await start_from_here(con, org, s)
             if not email:
                 await stop(con, org, "email")
-            await audit(con, org, u["id"], "alerts.save", "alerts", email=email, min_severity=severity, lang=lang)
+            await audit(con, org, u["id"], "alerts.save", "alerts", email=email, min_severity=severity)
         await self.changed(org)
         return {}
 
@@ -476,7 +475,7 @@ async def tick(ctx):
 
 async def state(ctx, con, user):
     me, org = ctx.alerts, user["org_id"]
-    s = await settings(con, org) or {"email_on": False, "min_severity": "high", "lang": "es", "chat": "", "linked_at": None, "code_until": None}
+    s = await settings(con, org) or {"email_on": False, "min_severity": "high", "chat": "", "linked_at": None, "code_until": None}
     people = (await one(con, "SELECT count(*) AS n FROM users WHERE org_id=%s AND deactivated_at IS NULL AND joined_at IS NOT NULL AND role IN ('customer','analyst','viewer')", (org,)))["n"]
     last = await rows(con, "SELECT a.kind,a.mark,COALESCE(t.number,a.number) AS number,s.channel,s.state,s.error,s.tries,a.created,s.done FROM alert_sends s "
                            "JOIN alerts a ON a.org_id=s.org_id AND a.id=s.alert_id "
@@ -484,7 +483,7 @@ async def state(ctx, con, user):
                            "WHERE s.org_id=%s ORDER BY s.id DESC LIMIT 12", (org,))
     held = (await one(con, "SELECT count(*) AS n FROM alerts WHERE org_id=%s AND state='held'", (org,)))["n"]
     return {"mine": user["role"] == "customer", "email_ready": me.ready("email"), "telegram_ready": me.ready("telegram"), "bot": me.bot, "email_on": s["email_on"],
-            "people": people, "min_severity": s["min_severity"], "lang": s["lang"], "linked_at": s["linked_at"] if s["chat"] else None, "held": held, "last": last}
+            "people": people, "min_severity": s["min_severity"], "linked_at": s["linked_at"] if s["chat"] else None, "held": held, "last": last}
 
 
 def check(c, mail_settings):

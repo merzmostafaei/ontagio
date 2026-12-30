@@ -1,4 +1,4 @@
-"""The desktop of a person: panels (name, order, widgets, shortcuts), the bin for deleted ones, pinned apps and the language.
+"""The desktop of a person: panels (name, order, widgets, shortcuts), the bin for deleted ones, and pinned apps.
 
 Everything here belongs to one person: every statement asks for their number, on top of the company's row security. Nothing of it
 gives access to data: a widget shows what /api/state shows to that person, and every action has its own checks."""
@@ -102,10 +102,10 @@ def _view(p):
 async def read(con, user):
     org, me = user["org_id"], user["id"]
     all_ = [_view(p) for p in await rows(con, "SELECT * FROM panels WHERE org_id=%s AND user_id=%s ORDER BY pos,id", (org, me))]
-    u = await one(con, "SELECT desk,lang FROM users WHERE org_id=%s AND id=%s", (org, me))
+    u = await one(con, "SELECT desk FROM users WHERE org_id=%s AND id=%s", (org, me))
     prefs = u["desk"] or {}
     return {"panels": [p for p in all_ if p["deleted"] is None], "bin": [p for p in all_ if p["deleted"] is not None],
-            "pins": [k for k in prefs.get("pins", []) if k in APPS], "hinted": bool(prefs.get("hinted")), "lang": u["lang"]}
+            "pins": [k for k in prefs.get("pins", []) if k in APPS], "hinted": bool(prefs.get("hinted"))}
 
 
 async def _add(con, user, name, w, ic, is_ready=False, open_=True):
@@ -192,10 +192,6 @@ async def change(con, user, body):
         if "hinted" in body:
             prefs["hinted"] = bool(body["hinted"])
         await con.execute("UPDATE users SET desk=%s WHERE org_id=%s AND id=%s", (Jsonb(prefs), org, me))
-    elif action == "lang":
-        if body.get("lang") not in ("es", "en"):
-            raise Refused("bad_layout")
-        await con.execute("UPDATE users SET lang=%s WHERE org_id=%s AND id=%s", (body["lang"], org, me))
     else:
         raise Refused("unknown_action")
     return await read(con, user) | ({"new": new} if new else {})

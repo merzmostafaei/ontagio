@@ -1,4 +1,4 @@
-"""Panels, shortcuts, pins and the language: everything belongs to one person, and the server holds the limits."""
+"""Panels, shortcuts, and pins: everything belongs to one person, and the server holds the limits."""
 import pytest
 from test_server import H, PW, env, state          # noqa: F401
 
@@ -28,7 +28,7 @@ async def people(env, db):            # noqa: F811
 
 async def test_the_first_panel(people):
     con, client, c = people
-    assert (await state(c))["desk"] == {"panels": [], "bin": [], "pins": [], "hinted": False, "lang": "es"}
+    assert (await state(c))["desk"] == {"panels": [], "bin": [], "pins": [], "hinted": False}
     d = await started(c)
     (p,) = d["panels"]
     assert p["name"] == "" and p["ready"] and p["open"] and [w["id"] for w in p["w"]] == ["squad", "feed", "net", "tk", "crit"] and [i["k"] for i in p["ic"]] == ["team", "alerts", "hosts"]
@@ -100,15 +100,12 @@ async def test_each_person_has_their_own(people):
     assert p["id"] == mine and p["name"] == "" and len(p["w"]) == 5
 
 
-async def test_pins_and_language(people):
+async def test_pins(people):
     con, client, c = people
     status, d = await do(c, action="prefs", pins=["alerts", "vpn"], hinted=True)
     assert status == 200 and d["pins"] == ["alerts", "vpn"] and d["hinted"]
     for bad in (["alerts", "alerts"], ["nothing"], "alerts"):
         assert (await do(c, action="prefs", pins=bad))[0] == 400
-    assert (await do(c, action="lang", lang="fr"))[0] == 400
-    assert (await do(c, action="lang", lang="en"))[1]["lang"] == "en"
-    assert con.execute("SELECT lang FROM users WHERE email='a@one.test'").fetchone() == ("en",)            # e-mails follow it
     assert (await do(c, action="nothing"))[0] == 400
 
 

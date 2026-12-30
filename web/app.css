@@ -126,7 +126,6 @@ button:focus-visible,input:focus-visible,textarea:focus-visible,select:focus-vis
 .whead button{border:none;background:transparent;padding:2px 4px;color:var(--faint);font-size:13px;line-height:1}.whead button:hover{color:var(--teal)}
 .whead .seg button{color:var(--muted);font-size:11px;padding:4px 9px;line-height:normal}.whead .seg button.on{color:var(--teal)}
 .whead .tools{margin-left:auto;display:flex;gap:2px}
-.langseg button{padding:4px 9px;font-size:11px}
 .demo{background:var(--alert);color:#1a0d02;font-weight:700;border-radius:6px;padding:3px 9px;font-size:11px;letter-spacing:.08em}
 .field textarea{width:100%;background:#05080c;border:1px solid var(--bd);border-radius:9px;padding:10px 12px;color:var(--ink);font-family:inherit;font-size:13px;min-height:70px;resize:vertical}
 .kc{display:block;width:100%;text-align:left}.kc:hover{border-color:var(--bdt)}

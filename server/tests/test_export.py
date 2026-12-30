@@ -25,8 +25,8 @@ async def panel(c, ids=ALL, note="llamar a one, ana@acme.es, 198.51.100.200"):
     return p["id"]
 
 
-async def take(c, n, format="pdf", range="24h", lang="es", hide=False):
-    r = await c.post("/api/export", json={"panel": n, "range": range, "format": format, "lang": lang, "hide": hide}, headers=H)
+async def take(c, n, format="pdf", range="24h", hide=False):
+    r = await c.post("/api/export", json={"panel": n, "range": range, "format": format, "hide": hide}, headers=H)
     return r.status, await r.json()
 
 
@@ -51,7 +51,7 @@ async def world(env, db):            # noqa: F811
     return con, client, a, b
 
 
-async def test_every_widget_in_three_formats_and_two_languages(world):
+async def test_every_widget_in_three_formats(world):
     con, client, a, b = world
     n = await panel(a)
     status, d = await take(a, n)
@@ -61,13 +61,9 @@ async def test_every_widget_in_three_formats_and_two_languages(world):
     for s in report["sections"]:
         assert all(len(line) == len(s["columns"]) == len(s["explain"]) for line in s["rows"]) and s["scope"] in ("range", "now")
     z = await files(a, n)
-    assert len(z) == len(report["sections"]) + 1 and "LEEME.txt" in z and "Periodo" in z["LEEME.txt"] and "Tickets" in z["LEEME.txt"]
+    assert len(z) == len(report["sections"]) + 1 and "README.txt" in z and "Time range" in z["README.txt"] and "Tickets" in z["README.txt"]
     tickets = lines(z[next(k for k in z if k.endswith("-tk.csv"))])
-    assert tickets[0][:3] == ["número", "alerta", "gravedad"] and tickets[1][1] == "Fuerza bruta SSH" and tickets[1][5] == "203.0.113.9"
-    (status, en), zen = await take(a, n, lang="en"), await files(a, n, lang="en")
-    assert status == 200 and "README.txt" in zen and "Time range" in zen["README.txt"]
-    assert [s["title"] for s in en["report"]["sections"]] != [s["title"] for s in report["sections"]]
-    assert lines(zen[next(k for k in zen if k.endswith("-tk.csv"))])[1][1] == "SSH brute force"
+    assert tickets[0][:3] == ["number", "alert", "severity"] and tickets[1][1] == "SSH brute force" and tickets[1][5] == "203.0.113.9"
     assert (await take(a, n, format="png"))[0] == 200
 
 
@@ -87,7 +83,7 @@ async def test_cut_rows_are_said(world, monkeypatch):
     (s,) = (await take(a, n))[1]["report"]["sections"]
     assert s["cut"] and len(s["rows"]) == 4 and s["total"] == 10
     z = await files(a, n)
-    assert "CORTADO: 4 filas de 10" in z["LEEME.txt"] and len(lines(z["01-logs.csv"])) == 5
+    assert "CUT: 4 rows of 10" in z["README.txt"] and len(lines(z["01-logs.csv"])) == 5
 
 
 async def test_a_large_panel(world):
@@ -110,9 +106,9 @@ async def test_personal_data_is_hidden_in_all_formats(world):
     status, d = await take(a, n, hide=True)
     text = json.dumps(d, ensure_ascii=False)
     assert status == 200 and not secret.search(text), secret.search(text)
-    assert "IP-1" in text and "(oculto)" in text
+    assert "IP-1" in text and "(hidden)" in text
     z = await files(a, n, hide=True)
-    assert not secret.search("".join(z.values())) and "ocultos" in z["LEEME.txt"]
+    assert not secret.search("".join(z.values())) and "hidden" in z["README.txt"]
 
 
 @pytest.mark.parametrize("before,after", [
@@ -144,16 +140,15 @@ def test_no_formula_after_a_cut(before, after):
 async def test_the_notices(world):
     con, client, a, b = world
     n = await panel(a, ["tk"])
-    for lang, name, said in (("es", "AVISO.txt", "puede que queden nombres en texto libre"), ("en", "NOTICE.txt", "some names in free text may remain")):
-        report = (await take(a, n, hide=True, lang=lang))[1]["report"]
-        z = await files(a, n, hide=True, lang=lang)
-        assert said in report["notice"] and said in z[name] and said in z["LEEME.txt" if lang == "es" else "README.txt"]
+    said = "some names in free text may remain"
+    report, z = (await take(a, n, hide=True))[1]["report"], await files(a, n, hide=True)
+    assert said in report["notice"] and said in z["NOTICE.txt"] and said in z["README.txt"]
     z = await files(a, n)
-    assert (await take(a, n))[1]["report"]["notice"] == "" and "AVISO.txt" not in z and "texto libre" not in z["LEEME.txt"]
+    assert (await take(a, n))[1]["report"]["notice"] == "" and "NOTICE.txt" not in z and "free text" not in z["README.txt"]
     for span, said in (("30d", False), ("90d", True)):
         report = (await take(a, n, range=span))[1]["report"]
-        readme = (await files(a, n, range=span))["LEEME.txt"]
-        assert ("solo 30 días" in report["short"]) is said and ("solo 30 días" in readme) is said
+        readme = (await files(a, n, range=span))["README.txt"]
+        assert ("only 30 days" in report["short"]) is said and ("only 30 days" in readme) is said
     assert (await state(a))["export"] == {"kept": 30}
 
 
@@ -188,8 +183,8 @@ async def test_nothing_secret(world):
 async def test_written_down_and_limited(world, monkeypatch):
     con, client, a, b = world
     n = await panel(a, ["tk"])
-    for bad in ({"range": "1y"}, {"format": "html"}, {"lang": "fr"}, {"hide": 1}, {"panel": "1"}, {"panel": True}, {"panel": 2**70}):
-        body = {"panel": n, "range": "24h", "format": "pdf", "lang": "es", "hide": False} | bad
+    for bad in ({"range": "1y"}, {"format": "html"}, {"hide": 1}, {"panel": "1"}, {"panel": True}, {"panel": 2**70}):
+        body = {"panel": n, "range": "24h", "format": "pdf", "hide": False} | bad
         assert (await a.post("/api/export", json=body, headers=H)).status == 400, bad
     assert not con.execute("SELECT 1 FROM audit WHERE action='panel.export'").fetchone()
     monkeypatch.setattr(export, "EXPORTS", 3)

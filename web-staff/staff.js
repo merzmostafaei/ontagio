@@ -1,11 +1,10 @@
 // The app of Ontagio's own staff. Its server is server/ontagio/staff.py; the customer's console serves only the folder web/. words.js and the styles come from there.
+import {L, lang} from './lang.js';
 import {RULE, KIND, SEV, VERDICT, AGENT, CASE, FIELD, WATCH, loadWatch} from './words.js';
 
 const $ = (s, r = document) => r.querySelector(s), $$ = (s, r = document) => [...r.querySelectorAll(s)];
 // Names of companies, servers and people come from outside: everything goes through esc() before it becomes HTML.
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
-let lang = localStorage.getItem('ontagio-lang') === 'en' ? 'en' : 'es';
-const L = (es, en) => lang === 'en' ? en : es;
 let S = null, sec = 'panel', C = null, G = null, step = null, timer, offset = 0, awake = true;          // C: the company that is open
 const now = () => Date.now() / 1000 + offset;
 
@@ -186,7 +185,7 @@ const ACTS = {
   password: () => accountDialog('password'), recovery: () => accountDialog('recovery'), restart: () => showLogin(), enter: () => { step = null; return start(); },
 };
 const FORMS = {
-  loginForm: async () => nextStep(await api('login', {email: $('#email').value, password: $('#password').value, lang})),
+  loginForm: async () => nextStep(await api('login', {email: $('#email').value, password: $('#password').value})),
   codeForm: async () => { try { await nextStep(await api(step.step === 'setup' ? 'login/setup' : 'login/verify', {code: $('#code').value})); } catch (e) { if (e.message === 'signin_expired') showLogin(); throw e; } },
   commentForm: async f => { await api(`companies/${C.id}/tickets/${f.dataset.n}`, {action: 'comment', text: $('#text').value}); await openCompany(C.id); ticketDialog(+f.dataset.n); },
   assignForm: async f => { await api(`admin/companies/${f.dataset.n}/assign/${$('#person').value}`, proof()); await refresh(true); assignDialog(+f.dataset.n); toast(L('Asignada', 'Assigned')); },
@@ -199,8 +198,7 @@ const FORMS = {
 async function done() { dlg.close(); M = null; await refresh(true); toast(L('Hecho', 'Done')); }
 document.addEventListener('click', e => {
   const q = s => e.target.closest(s); let b;
-  if (b = q('[data-l]')) { lang = b.dataset.l; localStorage.setItem('ontagio-lang', lang); if (S) draw(true); else if (step) showStep(); else showLogin(); }
-  else if (b = q('[data-sec]')) go(b.dataset.sec);
+  if (b = q('[data-sec]')) go(b.dataset.sec);
   else if (q('#burger')) $('#side').classList.toggle('open');
   else if (q('#logout')) api('logout', {}).then(showLogin).catch(fail);
   else if (b = q('[data-act]')) { b.disabled = true; Promise.resolve().then(() => ACTS[b.dataset.act](b)).catch(fail).finally(() => { b.disabled = false; }); }
@@ -215,7 +213,6 @@ function go(k) { sec = k; C = null; if (k === 'agentes') loadAgents().catch(fail
 let drawn = '';
 function draw(full) {
   document.documentElement.lang = lang;
-  $$('.langseg button').forEach(b => b.classList.toggle('on', b.dataset.l === lang));
   const on = sec === 'empresa' ? 'panel' : sec, v = SECS[on];
   $('#mark').textContent = L('equipo', 'staff'); $('#demo').hidden = !S.demo; $('#meMail').textContent = S.user.email; $('#meRole').textContent = L(...ROLE[S.user.role]);
   $('#nav').innerHTML = `<div class="grp">${L('Interno', 'Internal')}</div>` + Object.entries(SECS).filter(([, x]) => !x[5] || x[5] === S.user.role).map(([k, x]) => `<button data-sec="${k}" class="${k === on ? 'on' : ''}" ${k === on ? 'aria-current="page"' : ''}><span class="ic">${x[0]}</span>${L(x[1], x[2])}</button>`).join('');
@@ -233,7 +230,7 @@ function poll() { clearTimeout(timer); timer = setTimeout(async () => { try { if
 setInterval(() => { if (S) $$('[data-deadline]').forEach(el => { el.textContent = clock(+el.dataset.deadline); }); }, 1000);
 
 // --- signing in: password and app, always both
-const head = () => `<div class="row" style="justify-content:space-between"><div class="logo" style="padding:0"><span class="m">O</span>Ontagio <span class="pill2 badge-warn">${L('equipo', 'staff')}</span></div><div class="seg langseg">${['es', 'en'].map(x => `<button type="button" data-l="${x}" class="${x === lang ? 'on' : ''}">${x.toUpperCase()}</button>`).join('')}</div></div>`;
+const head = () => `<div class="row" style="justify-content:space-between"><div class="logo" style="padding:0"><span class="m">O</span>Ontagio <span class="pill2 badge-warn">${L('equipo', 'staff')}</span></div></div>`;
 const full = 'style="width:100%;justify-content:center"';
 function showLogin() {
   S = C = M = G = step = null; sec = 'panel'; clearTimeout(timer); if (dlg.open) dlg.close(); $('#content').innerHTML = drawn = ''; dlg.innerHTML = '';

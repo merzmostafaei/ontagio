@@ -2,13 +2,13 @@
 // so it shows nothing of anybody: the outlines of the countries, and a few moving lines as decoration, without names or numbers.
 import {createScene} from '../scene.js';
 
-export function createLanding({L, lang, onEnter}) {
+export function createLanding({L, onEnter}) {
   const el = document.getElementById('landing');
   let scene = null, built = false;
   function build() {
     built = true;
     el.innerHTML = `<div class="landview"><canvas aria-hidden="true"></canvas><div class="labels" aria-hidden="true"></div></div>
-      <header><div class="logo"><span class="m">O</span>Ontagio</div><div class="seg langseg"><button type="button" data-l="es">ES</button><button type="button" data-l="en">EN</button></div></header>
+      <header><div class="logo"><span class="m">O</span>Ontagio</div></header>
       <div class="landzoom"><button type="button">+</button><button type="button">−</button></div>
       <div class="landgo"><h1></h1><button type="button" class="btn" id="enter"></button><p></p></div>`;
     scene = createScene(el.querySelector('.landview'));
@@ -24,7 +24,6 @@ export function createLanding({L, lang, onEnter}) {
     el.querySelector('.landzoom').hidden = !scene;
     const [plus, minus] = el.querySelectorAll('.landzoom button');
     plus.setAttribute('aria-label', L('Acercar', 'Zoom in')); minus.setAttribute('aria-label', L('Alejar', 'Zoom out'));
-    el.querySelectorAll('[data-l]').forEach(b => { b.classList.toggle('on', b.dataset.l === lang()); b.setAttribute('aria-pressed', b.dataset.l === lang()); });
   }
   function hide() { if (el.hidden) return; el.hidden = true; scene?.run(false); }
   return {

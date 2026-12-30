@@ -12,8 +12,8 @@ accepted (account menu, "Interfaz clásica").
 
 Addresses: `/#tickets` opens the desktop with that window; `/#pantalla-tickets` shows that app alone. Both need the session and the same role check.
 
-Texts: every text is written as `L('español', 'english')`; `server/tests/test_words.py` fails when one of the two is missing. The language is
-kept per person on the server (`users.lang`, also used by the e-mails). The server answers with codes, the page turns them into words.
+**Since 2026-12-30 Ontagio is in English only** (`web/lang.js`, `LANG` in `server/ontagio/texts.py`); there is no language switch any more.
+Texts: every text is written as `L('español', 'english')`; `server/tests/test_words.py` fails when one of the two is missing. The server answers with codes, the page turns them into words.
 
 ## Apps
 

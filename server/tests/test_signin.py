@@ -129,11 +129,11 @@ async def test_the_mail_says_who_and_when_but_not_the_number(w):
     _, r = await w.start(c)
     assert re.fullmatch(r"[1-9]\d", r["number"]) and set(r) == {"step", "number"}
     m = (await w.mails())[-1]
-    assert "¿Eres tú?" in m["text"] and "Chrome" in m["text"] and "Linux" in m["text"] and time.strftime("%Y") in m["text"]
+    assert "Is this you?" in m["text"] and "Chrome" in m["text"] and "Linux" in m["text"] and time.strftime("%Y") in m["text"]
     without_link = re.sub(r"http\S+", "", m["text"])
-    assert not re.search(rf"\b{r['number']}\b", re.sub(r"\d+[/:]\d+[/:\d]*|10 minutos", "", without_link)) and "código" not in m["subject"]
+    assert not re.search(rf"\b{r['number']}\b", re.sub(r"\d+[/:]\d+[/:\d]*|10 minutes", "", without_link)) and "code" not in m["subject"]
     assert m["to"] == "a@one.test"
-    _, r = await w.start(await w.browser(), lang="en")
+    _, r = await w.start(await w.browser())
     assert "Is this you?" in (await w.mails())[-1]["text"]
 
 
@@ -234,7 +234,7 @@ async def test_no_blocks_logs_and_makes_a_ticket(w):
     assert [(t["rule"], t["stage"], t["severity"], t["agent"]) for t in s["tickets"]] == [("signin_denied", "L3", "high", "Ontagio")]
     assert "login.denied" in w.actions() and "login.denied" in [a["action"] for a in s["audit"]]
     page = await (await owner.get("/static/link.js")).text()
-    assert "Cambia tu contraseña ahora" in page and "Change your password now" in page
+    assert "Change your password now" in page
 
 
 # --- six-digit code
@@ -469,7 +469,7 @@ async def test_changing_the_password_forgets_devices(w):
     assert (await w.post(c, "account/password", password=PW, new="another long one"))[0] == 200
     assert await w.inside(c) and not await w.inside(d) and await (await c.get("/api/devices")).json() == []
     assert (await w.start(d))[0] == 401 and "step" in (await w.start(d, password="another long one"))[1]
-    assert "ha cambiado" in [m for m in await w.mails() if "contraseña" in m["subject"]][-1]["subject"]
+    assert "has changed" in [m for m in await w.mails() if "password" in m["subject"]][-1]["subject"]
 
 
 async def test_changing_the_email_needs_the_new_mailbox_and_forgets_devices(w):
@@ -629,7 +629,7 @@ async def test_nobody_enters_a_deactivated_account_or_company(w):
 async def test_no_mail_when_the_transaction_fails(w):
     with pytest.raises(ZeroDivisionError):
         async with w.door.work() as con:
-            await w.door.post(con, await w.staff(), "x@y.test", "code", "es", code="1", browser="", device="", time="")
+            await w.door.post(con, await w.staff(), "x@y.test", "code", code="1", browser="", device="", time="")
             raise ZeroDivisionError
     assert await w.mails() == [] and "mail.sent" not in w.actions()
 

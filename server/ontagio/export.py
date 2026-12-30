@@ -13,6 +13,7 @@ import time
 import zipfile
 from datetime import datetime, timezone
 
+from . import texts
 from .db import EVERYBODY, ago, audit, one, rows
 from .watch import RULES
 from .errors import Refused
@@ -323,8 +324,8 @@ def setup(app, ctx):
 
     async def export(request):
         user, body, now = request[USER], await body_of(request), time.monotonic()
-        panel, span, fmt, lang, hidden = body.get("panel"), body.get("range"), body.get("format"), body.get("lang"), body.get("hide")
-        if not isinstance(panel, int) or isinstance(panel, bool) or not 0 < panel < 2**62 or span not in RANGES or fmt not in FORMATS or lang not in ("es", "en") or not isinstance(hidden, bool):
+        panel, span, fmt, hidden, lang = body.get("panel"), body.get("range"), body.get("format"), body.get("hide"), texts.LANG
+        if not isinstance(panel, int) or isinstance(panel, bool) or not 0 < panel < 2**62 or span not in RANGES or fmt not in FORMATS or not isinstance(hidden, bool):
             raise Refused("bad_export")
         recent = [t for t in made.pop(user["id"], ()) if t > now - PER]
         made[user["id"]] = recent if len(recent) >= EXPORTS else [*recent, now]

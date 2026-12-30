@@ -1,5 +1,6 @@
 // Plans and payment. With the mode "off" it only shows the planned prices; "test" is a pretend payment. Real payments do not exist.
-const NAME = {basico: 'Básico', aepd: 'AEPD', dora: 'DORA'};
+import {L} from '../lang.js';
+const NAME = {basico: L('Básico', 'Basic'), aepd: 'AEPD', dora: 'DORA'};
 const FEATURE = {monitoring: ['Monitorización y alertas', 'Monitoring and alerts'], board: ['Panel y mapa', 'Board and map'], cases: ['Casos con reloj de 72 h', 'Cases with the 72 h clock'],
   draft: ['Borrador para la AEPD', 'Draft for the AEPD'], dora_deadlines: ['Plazos DORA (no revisados por un abogado)', 'DORA deadlines (not legally checked)']};
 const MORE = {basico: ['Sin responsabilidad legal', 'No legal responsibility'], dora: ['Para entidades financieras', 'For financial entities']};
@@ -11,7 +12,7 @@ const MSG = {not_allowed: ['Tu cuenta no puede cambiar el plan', 'Your account c
   nothing_to_cancel: ['No hay nada que cancelar', 'There is nothing to cancel'], already_cancelled: ['Ya está cancelada', 'It is already cancelled'], too_many_checkouts: ['Demasiados pagos iniciados. Prueba dentro de una hora.', 'Too many payments started. Try in an hour.'],
   not_available: ['Aún no se puede contratar', 'Sign-up is not open yet']};
 
-export default ({L, $, esc, api, state, toast, fail, dialog, closeDialog, refresh, date, pill, w, frow, empty, lang, PW, CODE}) => {
+export default ({$, esc, api, state, toast, fail, dialog, closeDialog, refresh, date, pill, w, frow, empty, lang, PW, CODE}) => {
   const money = (cents, currency) => new Intl.NumberFormat(lang() === 'en' ? 'en-GB' : 'es-ES', {style: 'currency', currency, minimumFractionDigits: cents % 100 ? 2 : 0}).format(cents / 100);
   const oops = e => MSG[e.message] ? toast(L(...MSG[e.message])) : fail(e);
   const planned = () => `<span class="pill2" style="padding:0 7px">${L('previsto', 'planned')}</span>`, test = () => `<div class="note amber" style="margin-bottom:14px" id="billingTest"><b>${L('PRUEBA', 'TEST')}</b> · ${L('Pago de mentira: no se cobra nada, no hay tarjeta ni factura. Contratar de verdad aún no es posible.', 'Pretend payment: nothing is charged, there is no card and no invoice. A real subscription is not possible yet.')}</div>`;
