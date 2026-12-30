@@ -159,7 +159,7 @@ class Cluster:
                     "shared_buffers = 64MB\ntimezone = 'UTC'\nlog_timezone = 'UTC'\npassword_encryption = scram-sha-256\n"
                     # e-mail addresses and other values stay out of the log file
                     "log_error_verbosity = terse\nlog_min_error_statement = panic\n" +
-                    ("fsync = off\nsynchronous_commit = off\nfull_page_writes = off\n" if self.fast else ""))
+                    ("fsync = off\nsynchronous_commit = off\nfull_page_writes = off\nmax_connections = 100\n" if self.fast else ""))
         (new / "pg_hba.conf").write_text("# Ontagio: this machine only, always with a password\nhost all all 127.0.0.1/32 scram-sha-256\n")
         config.save_group("database", self.set)
         new.rename(self.data)

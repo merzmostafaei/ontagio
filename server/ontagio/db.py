@@ -121,6 +121,7 @@ class DB:
         """Waits for the work that follows a ticket change."""
         while self._running:
             await asyncio.gather(*self._running)
+            await asyncio.sleep(0)          # since Python 3.12 gather() does not pause for tasks that ended already: without this they never leave the set
 
     @contextlib.asynccontextmanager
     async def tenant(self, org_id):
