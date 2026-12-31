@@ -194,3 +194,11 @@ sudo ./deploy/laptop/update.sh
 ## Read more
 
 [Full laptop guide](docs/laptop.md) ([فارسی](docs/fa/laptop.md)) · [AI agents](docs/agents.md) · [What is watched](docs/watch.md) · [Alerts by e-mail and Telegram](docs/alerts.md) · [On a server](docs/deploy.md) · [For developers](docs/development.md)
+
+## License
+
+Copyright (C) 2026 merzmostafaei
+
+Ontagio is free software under the [GNU Affero General Public License, version 3](LICENSE) (AGPL-3.0-only). You may use, change and share it, also commercially. Whoever passes on a changed version, or lets others use one over a network, must offer them its source code under the same license. It comes without any warranty.
+
+The parts of other people keep their own licenses: the libraries and fonts in `web/vendor/` ([texts](web/vendor/LICENSES.txt)), the Python packages ([list](docs/dependencies.md#licences)) and the map outlines (Natural Earth, public domain).

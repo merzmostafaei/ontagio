@@ -83,6 +83,7 @@ As a control, the same question for old versions that are known to be bad (jspdf
 ## Licences
 
 This is a reading of the licences, not legal advice. All of them allow commercial use, also inside a program that is not open.
+Ontagio itself is under AGPL-3.0-only (`LICENSE`). Checked on 2026-12-31: every licence below may be combined with it.
 
 - **MIT, BSD, Apache, PSF:** keep the copyright and licence text when you pass the software on. The Python packages bring theirs along.
 - **LGPL (psycopg):** used unchanged, as a library, on our own server: nothing more to do. If Ontagio is ever handed to a client to
@@ -91,7 +92,8 @@ This is a reading of the licences, not legal advice. All of them allow commercia
   they are in `web/vendor/LICENSES.txt`, also those of the small parts built into jspdf. After changing a library, change that file too.
 - **The map:** `web/world.json`, the outlines of the countries, is made from Natural Earth 1:110m, version 5.1.2
   (`ne_110m_admin_0_countries.geojson` of github.com/nvkelso/natural-earth-vector): public domain. Only the outlines are kept, as
-  `{"rings": [[[longitude, latitude], …], …]}` with one decimal. It replaced on 2026-12-26 a file of unknown origin.
+  `{"rings": [[[longitude, latitude], …], …]}` with one decimal. It replaced on 2026-12-26 a file of unknown origin. The copies in `design/` were
+  replaced on 2026-12-31; the old file is still in the git history.
 - The agent on a client's server uses only Python itself.
 
 ## How to do it again
