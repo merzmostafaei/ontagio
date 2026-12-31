@@ -3,6 +3,7 @@ import json
 import os
 from pathlib import Path
 
+RETIRED = ("billing",)          # groups that old settings files may still have; they mean nothing now
 ROOT = Path(__file__).resolve().parents[2]
 DEFAULTS = {
     "base_url": "",                 # the address people open, for links in e-mails; empty: http://localhost:<port>
@@ -70,6 +71,7 @@ def read():
     if path.stat().st_mode & 0o077:
         raise SystemExit(f"{path} may hold passwords and others can read it. Run: chmod 600 {path}")
     try:
-        return merge(defaults(), json.loads(path.read_text(encoding="utf-8")))
+        given = json.loads(path.read_text(encoding="utf-8"))
+        return merge(defaults(), {k: v for k, v in given.items() if k not in RETIRED})
     except ValueError as exc:
         raise SystemExit(f"{path} is not valid JSON: {exc}") from None

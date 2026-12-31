@@ -1,5 +1,7 @@
 # Putting Ontagio on a server
 
+> **Not in use.** Decided by the owner on 2026-12-30: Ontagio runs locally and is never open to the public internet. Use [laptop.md](laptop.md). This older way puts the sign-in page on the internet behind HTTPS; it stays here only as a record.
+
 **State on 2026-12-25: prepared, never run on a real server.** The scripts were tested in a temporary folder with stand-ins
 for systemd, Caddy and the firewall. Do the whole guide once with invented data before a real client uses it.
 
@@ -179,7 +181,6 @@ start: **never change or lose that part.** All others are in `config/ontagio.exa
 | `runner`, `catalog` | Nothing. Every company adds its own model on the page. `catalog.second_approval` must be `true` before the first real customer. **Release phase-1 does not know these two names: take them out before going back to it** | `docs/agents.md` |
 | `triage` | Does nothing any more; the name is still accepted | `docs/decisions.md`, S5 |
 | `mcp` | Nothing. `origins` only for a web page that asks by itself | `docs/mcp.md` |
-| `billing` | Leave `mode` at `off`. With `test`, customers switch plans without paying; `live` does not exist and stops the start | `docs/payments.md` |
 
 Keep passwords in this file and not in environment variables: the services here do not get any. After each change:
 

@@ -113,14 +113,8 @@ async function board(browser) {
 }
 async function cases(browser) {
   const {pw, mails} = await demoServer(CASES); let p = await open(browser, CASES, wide, false), dl; await login(p, 'demo@example.com', pw, mails);
-  for (const s of ['agentes', 'vpn', 'incidentes', 'tickets', 'guia', 'ajustes', 'planes']) { await p.click(`[data-sec=${s}]`); await p.waitForTimeout(80); await p.screenshot({path: join(shots, s + '.png')}); }
-  check('the plans page is a test, and says what is only planned', (await p.textContent('#billingTest')).includes('no se cobra nada') && /Plazos DORA \(no revisados por un abogado\)\s*previsto/.test(await p.textContent('#content')));
-  await p.click('[data-plan=dora]'); await p.fill('#acPw', pw); await p.click('#billForm button.btn'); await p.waitForSelector('[data-r=paid]');
-  check('the test payment page', (await p.textContent('.demo')).includes('TEST') && (await p.textContent('#amount')).includes('390')); await p.screenshot({path: join(shots, 'billing-test.png')});
-  await p.click('[data-r=paid]'); await p.waitForSelector('#done'); await p.click('a[href="/"]'); await p.waitForSelector('#app:not([hidden])'); await p.click('[data-sec=planes]');
-  check('paid: the plan changed', /Plan actual\s*DORA/.test(await p.textContent('#billing')) && (await p.textContent('#billing')).includes('activa') && (await p.textContent('#billingHistory')).includes('Pago recibido'));
-  await p.click('[data-bill=cancel]'); await p.fill('#acPw', pw); await p.click('#billForm button.btn'); await until('cancelled at the end of the period', async () => (await p.textContent('#billing')).includes('Sigue activa hasta'));
-  await p.click('#lang [data-l=en]'); check('the plans in English', /DORA deadlines \(not legally checked\)\s*planned/.test(await p.textContent('#content')) && /Current plan\s*DORA/.test(await p.textContent('#billing')) && (await p.textContent('#content')).includes('Payment received')); await p.screenshot({path: join(shots, 'billing-en.png')}); await p.click('#lang [data-l=es]');
+  for (const s of ['agentes', 'vpn', 'incidentes', 'tickets', 'guia', 'ajustes']) { await p.click(`[data-sec=${s}]`); await p.waitForTimeout(80); await p.screenshot({path: join(shots, s + '.png')}); }
+  check('nothing is for sale: no plans in the menu and no price', await p.locator('[data-sec=planes]').count() === 0 && !/€|Básico|suscripci/.test(await p.textContent('body')));
   await p.click('[data-sec=guia]'); await p.click('[data-mcp=new]'); await p.fill('#mcpName', 'IA <b>x</b>'); await p.fill('#acPw', pw); await p.click('#mcpForm button.btn'); await p.waitForSelector('#mcpToken');
   const key = await p.textContent('#mcpToken'), ask = () => fetch(`http://localhost:${CASES}/mcp`, {method: 'POST', headers: {'Content-Type': 'application/json', Authorization: 'Bearer ' + key, 'MCP-Protocol-Version': '2025-11-25'},
     body: JSON.stringify({jsonrpc: '2.0', id: 1, method: 'tools/call', params: {name: 'get_overview'}})});
@@ -143,12 +137,12 @@ async function cases(browser) {
   dl = p.waitForEvent('download'); await p.click('[data-cact=pdf]');
   const file = readFileSync(await (await dl).path()); writeFileSync(join(shots, 'case.pdf'), file);
   check('PDF', file.subarray(0, 5).toString() === '%PDF-');
-  await p.click('[data-act=close]'); await p.click('[data-l=en]'); await p.click('.card [data-case="1"]'); check('in English too, the PDF is in Spanish unless a person changes it', await p.inputValue('#pdfLang') === 'es' && (await p.textContent('#dlg')).includes('GDPR Art. 33 draft'));
+  await p.click('[data-act=close]'); await p.click('#lang [data-l=en]'); await p.click('.card [data-case="1"]'); check('in English too, the PDF is in Spanish unless a person changes it', await p.inputValue('#pdfLang') === 'es' && (await p.textContent('#dlg')).includes('GDPR Art. 33 draft'));
   const report = async code => { await p.selectOption('#pdfLang', code); const d = p.waitForEvent('download'); await p.click('[data-cact=pdf]'); return readFileSync(await (await d).path()).toString('latin1'); };
   const inSpanish = await report('es'), inEnglish = await report('en'); await p.locator('#dlg').screenshot({path: join(shots, 'case-language.png')});
   check('the PDF of a case in Spanish', inSpanish.includes('Aprobado por') && inSpanish.includes('Posibles consecuencias') && !/Approved by|PENDING|Nature of/.test(inSpanish));
   check('the PDF of a case in English', inEnglish.includes('Approved by') && inEnglish.includes('Nature of the breach') && !/Aprobado|PENDIENTE|Naturaleza/.test(inEnglish));
-  await p.selectOption('#pdfLang', 'es'); await p.click('[data-cact=pdf]'); await p.click('[data-act=close]'); await p.click('[data-l=es]'); await p.click('.card [data-case="1"]');
+  await p.selectOption('#pdfLang', 'es'); await p.click('[data-cact=pdf]'); await p.click('[data-act=close]'); await p.click('#lang [data-l=es]'); await p.click('.card [data-case="1"]');
   const pdfState = async () => { const d = p.waitForEvent('download'); await p.click('[data-cact=pdf]'); return readFileSync(await (await d).path()).toString('latin1'); };
   await p.click('summary:has-text("No hay que notificar")'); await p.fill('#reason', 'Era una prueba nuestra'); await p.click('[data-cact=dismiss]');
   await until('a case is dismissed', async () => p.locator('#reopen').count()); check('the PDF says that it is not notified', (await pdfState()).includes('NO SE NOTIFICA'));
@@ -386,7 +380,7 @@ async function staff(browser) {
   await p.click('[data-sec=agentes]'); await p.waitForSelector('#versions'); check('one agent waits for a review', /Vigía \(demo\)[^]*por revisar/.test(await text(p, '#versions'))); await p.click('#versions tr:has-text("Vigía") [data-act=review]'); check('with all its instructions', (await text(p, '#job')).length > 100);
   await p.fill('#note', 'Leído entero'); await p.check('#creator'); await prove(); await p.locator('#dlg').screenshot({path: join(shots, 'staff-review.png')}); await p.click('#reviewForm button'); await until('approved, and that it was the creator is kept', async () => /Vigía \(demo\)[^]*aprobado/.test(await text(p, '#versions'))); await pic(p, 'agents');
   await p.click('#versions tr:has-text("Vigía") [data-act=review]'); check('the decision can be read', (await text(p, '#dlg')).includes('es su creador')); await p.fill('#note', 'Prueba de parada'); await prove(); await p.click('#reviewForm button'); await until('disabled for everybody', async () => /Vigía \(demo\)[^]*desactivado/.test(await text(p, '#versions')));
-  await en(p); await pic(p, 'people-en'); await p.click('[data-sec=avisos]'); check('notices in English', (await text(p)).includes('Nothing can be changed from here')); await pic(p, 'notices-en'); await p.click('[data-sec=empresas]'); check('admin in English', (await text(p)).includes('An admin gives and takes access'));
+  await en(p); await pic(p, 'people-en'); await p.click('[data-sec=avisos]'); check('notices in English', (await text(p)).includes('Alerts that did not arrive')); await pic(p, 'notices-en'); await p.click('[data-sec=empresas]'); check('admin in English', (await text(p)).includes('An admin gives and takes access'));
   await p.setViewportSize({width: 390, height: 800}); await p.waitForTimeout(100); await pic(p, 'phone'); check('staff app: no sideways scroll on a phone', await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
 }
 // Drag with a real mouse from one point to another.
@@ -648,8 +642,8 @@ async function desktop(browser) {
   check('Backup: the card says how it is', await p.getAttribute('#bkState', 'data-state') === 'good' && await p.isVisible('#bkDisk')); await p.fill('#bkAt', '21:45'); await p.click('#bkForm button.btn:not([type=button])');
   await until('Backup: another time is kept', async () => await p.getAttribute('#bkAt', 'value') === '21:45'); await p.locator('#backups').scrollIntoViewIfNeeded(); await pic('backups');
   await p.click(`${win('settings')} [data-os=close]`);
-  for (const id of ['team', 'alerts', 'hosts', 'wazuh', 'mine', 'vpn', 'console', 'guide', 'plans', 'people', 'devices']) { await inicio(); await p.click(`#osres .apg [data-v=${id}]`); await p.waitForSelector(`${win(id)} .bd .sec, ${win(id)} .bd .team`); }
-  check('every app opens', await p.locator('#os .win').count() === 11);
+  for (const id of ['team', 'alerts', 'hosts', 'wazuh', 'mine', 'vpn', 'console', 'guide', 'people', 'devices']) { await inicio(); await p.click(`#osres .apg [data-v=${id}]`); await p.waitForSelector(`${win(id)} .bd .sec, ${win(id)} .bd .team`); }
+  check('every app opens', await p.locator('#os .win').count() === 10);
   check('the console says it is a simulation', (await p.textContent(`${win('console')} h2`)).includes('simulación') && (await p.textContent(`${win('console')} .bd`)).includes('SIMULACIÓN'));
   // Wazuh: what it reported, the filters, and what the page says when it is off
   await p.click('#dk-wazuh'); await p.waitForSelector('[data-wz]'); const wz = () => p.locator('[data-wz]').count();
@@ -657,7 +651,7 @@ async function desktop(browser) {
   await p.fill('#wzQ', 'sshd'); await until('Wazuh: the search', async () => await wz() === 1); await p.fill('#wzQ', 'zzz'); await until('Wazuh: nothing fits', async () => (await p.textContent('#wzList')).includes('Nada coincide')); await p.fill('#wzQ', '');
   await until('and all again', async () => await wz() === 6); await p.selectOption('#wzAbout', 'malware'); await until('Wazuh: one kind', async () => await wz() === 1); await p.selectOption('#wzAbout', ''); await until('all kinds', async () => await wz() === 6);
   for (const [change, want] of [[{on: false}, 'off'], [{runs: false}, 'stopped'], [{reads: false}, 'waiting'], [{devices: []}, 'nobody']]) {
-    await p.route('**/api/state', async x => { const a = await x.fetch(), s = await a.json(); Object.assign(s.wazuh, change); await x.fulfill({response: a, json: s}); });
+    await p.route('**/api/state', async x => { const a = await x.fetch(), s = await a.json(); Object.assign(s.wazuh, change); await x.fulfill({response: a, json: s}).catch(() => {}); });          // the regular refresh may be on its way when the route ends
     await p.click('[data-wzdo=again]'); await until(`Wazuh says it is: ${want}`, async () => await p.getAttribute('#wzState', 'data-state') === want); if (want === 'off') await pic('wazuh-off'); await p.unroute('**/api/state');
   }
   await p.click('[data-wzdo=again]'); await until('Wazuh works again', async () => await p.getAttribute('#wzState', 'data-state') === 'ok');
@@ -669,7 +663,7 @@ async function desktop(browser) {
   await until('the server keeps the language', () => p.evaluate(async () => (await (await fetch('/api/state')).json()).desk.lang === 'en'));
   await inicio(); await p.click('#osfoot [data-os=lang]'); await p.keyboard.press('Escape');
   await inicio(); await p.click('#osfoot [data-os=peek]'); check('show the desktop', await p.locator('#os .win:visible').count() === 0);
-  await inicio(); await p.click('#osfoot [data-os=peek]'); await p.keyboard.press('Escape'); check('and the windows come back', await p.locator('#os .win:visible').count() === 11);
+  await inicio(); await p.click('#osfoot [data-os=peek]'); await p.keyboard.press('Escape'); check('and the windows come back', await p.locator('#os .win:visible').count() === 10);
   await p.reload(); await p.waitForSelector(`${win('team')} .bd>.sec, ${win('devices')} .bd>.sec`); check('the address opens the window again', await p.locator('#os .win').count() === 1);
   await p.locator('#os .win [data-os=close]').click();
   // pins and shortcuts
@@ -726,7 +720,7 @@ async function desktop(browser) {
   check('an analyst: no settings in the bar, nor by address', await q.locator('#osset, #os .win').count() === 0);
   await q.click('#ostart'); const offered = await q.$$eval('#osres [data-v]', all => all.map(e => e.dataset.v));
   check('an analyst gets no AI or cost widget', offered.includes('tk') && !offered.includes('ai') && await q.locator('#os .w[data-w=ai]').count() === 0, offered.join());
-  check('nor in Inicio', offered.includes('account') && !offered.some(x => ['settings', 'plans', 'people'].includes(x)), offered.join());
+  check('nor in Inicio', offered.includes('account') && !offered.some(x => ['settings', 'people'].includes(x)), offered.join());
   await q.fill('#osq', 'ajus'); check('nor in the search', await q.locator('#osres [data-v=settings]').count() === 0); await q.fill('#osq', '');
   await q.click('#osres [data-v=account]'); await q.waitForSelector(`${win('account')} [data-acct=password]`); check('but the own password', true);
   await q.click('#ostart'); await q.click('#osres [data-v=team]'); await q.waitForSelector(`${win('team')} #soc`); check('the team, without model or keys', await q.locator(`${win('team')} [data-v=ia], #agModels`).count() === 0);

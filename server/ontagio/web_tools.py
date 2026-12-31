@@ -9,7 +9,7 @@ from aiohttp import web
 from . import ingest
 
 IP = web.RequestKey("ip", str)
-USER = web.RequestKey("user", dict)             # the signed-in person: id, org_id, email, name, role, lang, has_totp, org, plan, dpo
+USER = web.RequestKey("user", dict)             # the signed-in person: id, org_id, email, name, role, lang, has_totp, org, dpo
 
 
 @dataclass

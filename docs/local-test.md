@@ -7,9 +7,8 @@ For a separate computer with Ubuntu 24.04 or Parrot OS 7, or newer. Everything s
 Full install, with Wazuh: 8 GB of memory (16 is better), 4 processor cores, 40 GB free.
 
 ```sh
-sudo apt update && sudo apt install -y git gh
-gh auth login
-gh repo clone merzmostafaei/ontagio -- --recurse-submodules
+sudo apt update && sudo apt install -y git
+git clone --recurse-submodules https://github.com/merzmostafaei/ontagio.git
 cd ontagio
 sudo ./deploy/laptop/install.sh
 ```
@@ -31,10 +30,10 @@ If Wazuh is not there yet, run `sudo ./deploy/laptop/install.sh` afterwards.
 
 ## Connect a device
 
-On the device (Ubuntu, Debian or Parrot; sign in to GitHub once with `gh auth login`):
+On the device (Ubuntu, Debian or Parrot):
 
 ```sh
-gh repo clone merzmostafaei/ontagio-agent
+git clone https://github.com/merzmostafaei/ontagio-agent.git
 ./ontagio-agent/install.sh
 ```
 

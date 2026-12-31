@@ -347,7 +347,7 @@ async def overview(ctx, con, user):
     for r in log_rows:
         r["actor"] = r.pop("person") or r["actor"]
     return {"now": time.time(), "demo": ctx.demo, "user": {"id": user["id"], "email": user["email"], "name": user["name"], "role": user["role"], "totp": bool(user["has_totp"])},
-            "org": {"name": user["org"], "plan": user["plan"], "dpo": user["dpo"]}, "layout": user["layout"],
+            "org": {"name": user["org"], "dpo": user["dpo"]}, "layout": user["layout"],
             "agents": agents, "tickets": tickets, "incidents": incidents, "hours": hours, "events": events, "audit": log_rows,
             "score": rules.score(severities, sum(a["status"] == "silent" for a in agents), len(seen)),
             "suspicious": sum(h["s"] for h in hours), "sources": sources,

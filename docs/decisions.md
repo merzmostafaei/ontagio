@@ -368,7 +368,9 @@ do must be checked too. A lawyer or data protection officer has to look at it.
 
 ## S11: payments (mock provider only)
 
-**No real payment exists**: no provider, account, card, invoice or money. How a real one would be connected: `docs/payments.md`.
+**Replaced on 2026-12-30 (decided by the owner): Ontagio is free and runs locally. There are no plans, prices or payments.** The page, the pretend payment and `billing.py` are gone, every feature is open to everybody, and a `billing` group in an old settings file is ignored. The tables `billing_*` and the column `orgs.plan` stay, because no data is deleted without asking the owner; nothing reads or writes them. What follows is history.
+
+**No real payment exists**: no provider, account, card, invoice or money.
 
 | # | Decision | Why | To change it |
 |---|---|---|---|
@@ -427,7 +429,7 @@ history keeps it with name and time. The clock and the reminders keep following 
 | L.4 | The pasted command holds the whole installer | The repositories are private, and no GitHub login may lie on a server | `Program` in `services.py` |
 | L.5 | One-time token: 24 hours, stored as a hash, ends with use, with a new command, with cancel and with removal. The machine makes its own key; Ontagio keeps only the hash | A lost command must be worth nothing | `services.py`, `0016_services.sql` |
 | L.6 | One tunnel for each machine, shared by its services, closed with the last one. It belongs to one company | Two tunnels with one address cannot work | `tunnels` |
-| L.7 | The internal account: a row that no role of the web programs may write; only `ontagio internal-account on` on the computer | The owner never pays, and nobody can give this to themselves in the browser | `0015_internal_account.sql`, `billing.set_internal()` |
+| L.7 | The owner's account: a row that no role of the web programs may write; only `ontagio internal-account on` on the computer | Its company sees the backup, and nobody can give this to themselves in the browser. It decides nothing about features | `owner.py`, `0015_internal_account.sql` |
 | L.8 | Mail without TLS only to 127.0.0.1 or ::1 and without password (`security: "local"`) | Mailpit on the same computer; real servers still need TLS | `mail.check()` |
 | L.9 | Facts of the laptop's Wazuh come over one entrance for this computer only and are matched by tunnel address. They never count as a sign of life | Wazuh must not hide that the agent is silent | `wazuh.py` |
 | L.9b | The Wazuh page shows rule, level, Wazuh's own fixed titles (rules 500 to 599), system paths and which properties changed. No log line, content, user or home folder; no AI and no rule reads it | People want to see what Wazuh sees; the promise "no text of a log" stays | `for_page()` in `ontagio_wazuh.py`, `wazuh.py`, 0033 |

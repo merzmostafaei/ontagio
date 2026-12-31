@@ -5,7 +5,7 @@
   admin     people and companies: who may look where, deactivating, erasing. No tickets, unless also assigned: managing accounts is
             no reason to read what happens in a company, and an assignment leaves a line that the company can see
 
-Nobody here can confirm, change, approve or send a breach case, decide on a response, switch the AI, change a plan or see a password,
+Nobody here can confirm, change, approve or send a breach case, decide on a response, switch the AI or see a password,
 key or secret. There is no route for it, and ontagio_staff has no right to it (0010_staff.sql).
 
 Every opening goes through db.looking() and every change of a ticket through db.acting_for(); both write to the company's own log.
@@ -71,15 +71,12 @@ async def overview(ctx, con, me, role):
 
 
 async def management(con):
-    """Accounts and companies, and what somebody should look at. No amounts of money and nothing of the companies' work."""
+    """Accounts and companies, and what somebody should look at. Nothing of the companies' work."""
     return {
-        "companies": await rows(con, "SELECT o.id,o.slug,o.name,o.plan,o.created,o.deactivated_at,o.slug=%s AS ontagio,(SELECT count(*) FROM users u WHERE u.org_id=o.id AND u.deactivated_at IS NULL) AS people,"
+        "companies": await rows(con, "SELECT o.id,o.slug,o.name,o.created,o.deactivated_at,o.slug=%s AS ontagio,(SELECT count(*) FROM users u WHERE u.org_id=o.id AND u.deactivated_at IS NULL) AS people,"
                                 "ARRAY(SELECT a.user_id FROM staff_assignments a WHERE a.org_id=o.id AND a.ended_at IS NULL ORDER BY a.user_id) AS assigned "
                                 "FROM orgs o ORDER BY o.deactivated_at IS NOT NULL,o.name,o.id", (people.STAFF_ORG,)),
         "staff": await rows(con, "SELECT id,email,name,role,created,deactivated_at,erased_at FROM users WHERE role IN ('staff','operator','admin') ORDER BY deactivated_at IS NOT NULL,id"),
-        "payments": await rows(con, "SELECT * FROM (SELECT NULL::bigint AS org_id,received AS ts,'unknown_checkout' AS what,event AS target FROM billing_events WHERE result='unknown_checkout' AND received>%(t)s "
-                               "UNION ALL SELECT org_id,ts,details->>'reason',target FROM audit WHERE actor='billing' AND action='billing.message_refused' AND details->>'reason' IN ('mismatch','second_payment') "
-                               "AND ts>%(t)s) x ORDER BY ts DESC LIMIT 50", {"t": ago(DAYS * 86400)}),
         "failed_alerts": await rows(con, "SELECT org_id,count(*) AS n,max(done) AS last FROM alert_sends WHERE state='failed' AND done>%s GROUP BY org_id ORDER BY last DESC", (ago(7 * 86400),)),
     }
 

@@ -17,12 +17,9 @@ Wazuh tells you when system files of your servers change. Everything else works 
 
 ## 2. Install
 
-If the repositories are private for you, sign in to GitHub once (choose HTTPS):
-
 ```sh
-sudo apt update && sudo apt install -y git gh
-gh auth login
-gh repo clone merzmostafaei/ontagio -- --recurse-submodules
+sudo apt update && sudo apt install -y git
+git clone --recurse-submodules https://github.com/merzmostafaei/ontagio.git
 cd ontagio
 sudo ./deploy/laptop/install.sh          # add --without-wazuh for the small version
 ```
@@ -33,7 +30,7 @@ It asks before each change: `y` and Enter means yes, only Enter means no.
 - `Install Tailscale`: only needed for devices in another network.
 - `Load Wazuh`: yes, if you want it (about 1.5 GB).
 - Your account: company, e-mail, name and a password of 12 characters or more. You do not see it while you type.
-- `internal account of the owner`: yes, if this is your own installation. Every feature is open and no payment is asked.
+- `Are you the owner of this installation?`: yes, if this is your own installation. Then your account sees the backup of Ontagio. Every account has every feature.
 
 At the end it says `READY`. If it stopped halfway, run the same command again; it goes on from there and leaves data, keys and settings alone.
 
@@ -51,7 +48,7 @@ Both pages open only on this laptop. Forgot the password? `sudo ontagio reset-pa
 **Linux, the easy way.** On the device:
 
 ```sh
-gh repo clone merzmostafaei/ontagio-agent
+git clone https://github.com/merzmostafaei/ontagio-agent.git
 ./ontagio-agent/install.sh
 ```
 
@@ -74,7 +71,7 @@ The laptop calls the device, so open no port on your router.
 | What did people write under "something else"? | `sudo ontagio other-items` |
 | The page where Ontagio's staff reviews agents | `sudo ontagio-laptop staff on` / `off` |
 | Allow an AI model on this laptop | `sudo ontagio allow-model on` / `off` |
-| The internal account | `sudo ontagio internal-account on` / `off` |
+| The owner's account (sees the backup) | `sudo ontagio internal-account on` / `off` |
 
 Everything starts with the laptop, and starts again if it crashes. If you agreed in the installer, the laptop does not sleep while it is plugged in, even with the lid closed. On battery it sleeps as always.
 

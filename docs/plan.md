@@ -77,10 +77,6 @@ They touch `db.py`, `app.py`, `signin.py` and `people.py`, which S10 is editing,
 2. **LOW.** "No, it's not me" can lose its ticket when the company is busy. Answer first; raise the ticket in the background and try again for some minutes. The same for `_guessing()`.
 3. **LOW.** "Busy, nothing was done" is not true for an app or recovery code: it is already used up. Ask for the company's turn once before `confirmed()`, and correct the text.
 
-4. **LOW**, from the last review of S11 (money, plan and rights were found sound): the payment history can call the payment that counted "late, no effect", when messages arrive in the order
-   t3, t1, ended t2. `state()` in `billing.py`: show "old" only while a newer applied message still makes it so. Test with this example; `test_random_stories` must compare "old" itself.
-   Before a real provider: load only the newest part of the history.
-
 Rules for every task: own ports and own PostgreSQL test cluster; a time limit on every test run; what a run starts, it stops, also after a failure;
 browser checks one at a time (shared lock); no test is skipped or weakened. Migration numbers: S1 0001, S2 0002, S4 0004, S5 0005, S6 0006, S9 0009, S10 0010, S11 0011.
 

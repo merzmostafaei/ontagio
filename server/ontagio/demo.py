@@ -52,8 +52,6 @@ async def seed_badlist(db):
 async def seed(db, user):
     await seed_badlist(db)
     org_id, rnd, now = user["org_id"], random.Random(7), time.time()
-    async with db.door() as con:
-        await con.execute("UPDATE orgs SET plan='aepd' WHERE id=%s", (org_id,))
     es, de, us = ({"label": "ES", "lat": 40.4, "lon": -3.7}, {"label": "DE", "lat": 50.1, "lon": 8.7}, {"label": "US-E", "lat": 38.9, "lon": -77})
     hosts = [
         ("web-demo", "Web (demo)", de, [("app", True), ("nginx", True), ("ssh", True)], [(443, "nginx", True), (22, "sshd", True), (8080, "python", False)], [us, es]),
