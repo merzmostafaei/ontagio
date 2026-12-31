@@ -123,7 +123,7 @@ sudo ./deploy/laptop/update.sh
 
 مدل روی خود لپ‌تاپ (مثلاً Ollama روی پورت ۱۱۴۳۴): اول `sudo ontagio allow-model on` را بزنید و `127.0.0.1:11434` را بنویسید؛ بعد در صفحه آدرس `http://127.0.0.1:11434/v1` را وارد کنید.
 
-**با Claude Code خودتان (بدون کلید API):** در برنامهٔ **Equipo** ← «Modelo y gasto» ← «Claude Code, con tu propia sesión». بعد با کاربر عادی خودتان، **بدون sudo**، این یک دستور:
+**با Claude Code خودتان (بدون کلید API، آزمایشی):** در برنامهٔ **Equipo** ← «Modelo y gasto» ← «Claude Code, con tu propia sesión (experimental)». بعد با کاربر عادی خودتان، **بدون sudo**، این یک دستور:
 
 </div>
 
@@ -135,6 +135,7 @@ python3 -B /opt/ontagio/current/helper/ontagio_claude.py connect
 
 مرورگر باز می‌شود: اگر لازم باشد در Claude وارد می‌شوید، بعد در اونتاجیو «Permitir» را می‌زنید. از آن به بعد برنامهٔ کمکی با هر ورود شما به کامپیوتر خودش روشن می‌شود. خاموش کردن: `systemctl --user disable --now ontagio-claude`.
 
+این راه آزمایشی است و از پلن Claude خودتان استفاده می‌کند. Anthropic هنوز تأیید نکرده که این کار مجاز است و ممکن است محدودش کند. راه پیشنهادی، کلید API یا مدل محلی است.
 لاگین Claude فقط داخل خود Claude Code می‌ماند. اونتاجیو آن را نمی‌خواهد، نمی‌بیند و ذخیره نمی‌کند. اگر برنامهٔ کمکی روشن نباشد، هشدارها مستقیم به خود شما می‌رسند.
 
 **بررسی عامل‌های کاتالوگ:** یک بار `sudo ontagio add-staff` را بزنید (نقش: `admin`؛ ایمیلی غیر از ایمیل حساب خودتان) و کد راه‌اندازی را نگه دارید. بعد `sudo ontagio-laptop staff on` و در مرورگر همین لپ‌تاپ `http://localhost:8091`. برای خاموش کردن: `sudo ontagio-laptop staff off`.

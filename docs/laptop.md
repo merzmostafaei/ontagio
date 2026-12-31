@@ -100,13 +100,14 @@ Everything works without AI. To use it: **Team → Model and cost**, connect a m
 
 **A model on this laptop** (for example Ollama): first `sudo ontagio allow-model on` and type `127.0.0.1:11434`; then use the address `http://127.0.0.1:11434/v1` on the page.
 
-**Your own Claude Code, without an API key:** choose it under Model and cost, then run this as your normal user, **without sudo**:
+**Your own Claude Code, without an API key (experimental):** choose it under Model and cost, then run this as your normal user, **without sudo**:
 
 ```sh
 python3 -B /opt/ontagio/current/helper/ontagio_claude.py connect
 ```
 
 The browser opens; allow it in Ontagio. From then on the helper starts when you sign in to the computer. To switch it off: `systemctl --user disable --now ontagio-claude`.
+It uses your own Claude plan, with its limits and [terms](https://code.claude.com/docs/en/legal-and-compliance). Anthropic has not confirmed that it allows this, and may restrict it. The recommended way is an API key or a local model.
 Your Claude login stays inside Claude Code. Ontagio neither asks for it nor sees it. When the helper is off, alerts go straight to you.
 
 **To review agents of the catalog:** run `sudo ontagio add-staff` once (role `admin`, with another e-mail than your own account) and keep the setup code. Then `sudo ontagio-laptop staff on` and open `http://localhost:8091`.

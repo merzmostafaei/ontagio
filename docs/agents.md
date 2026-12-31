@@ -136,7 +136,9 @@ If you remove a model and connect another, the agents that used it go on with th
 5 USD a month over all paid connections, 50 Claude Code questions a day, and the two limits for passing up. All can be changed in Equipo → Modelo y gasto. 80% gives a warning;
 at 100% the agents stop and the alerts go on to a person. After 5 failures in a row a connection rests for 15 minutes.
 
-## Claude Code with your own sign-in
+## Claude Code with your own sign-in (experimental)
+
+**Experimental.** It uses your own Claude plan, with its limits and [terms](https://code.claude.com/docs/en/legal-and-compliance). Anthropic has not confirmed that it allows this, and may restrict it. The recommended way is an API key or a local model.
 
 `helper/ontagio_claude.py` runs as you, on the computer of Ontagio. It asks Ontagio (127.0.0.1 only) for a question, starts your `claude` once with it, and brings the answer back.
 
