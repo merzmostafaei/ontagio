@@ -1,5 +1,5 @@
 Licences of the files in this folder. The texts are those of the packages published on npm.
-The files are unchanged. Ontagio itself is not under these licences.
+The files are unchanged. Ontagio itself is not under these licences: see the file LICENSE of Ontagio (AGPL-3.0).
 
 ================================================================================
 three 0.128.0 (three.min.js): MIT
