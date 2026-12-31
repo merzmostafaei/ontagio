@@ -147,7 +147,7 @@ def test_the_settings_of_the_installer_are_valid(tmp_path):
     code = re.search(r"<< 'PY'\nimport json, secrets, sys\n(.*?)\nPY\n", (KIT / "install.sh").read_text(), re.S).group(1)
     subprocess.run(["python3", "-c", "import json, secrets, sys\n" + code, tmp_path / "s.json", "http://localhost:8090"], check=True)
     c = config.merge(config.defaults(), json.loads((tmp_path / "s.json").read_text()))
-    assert mail.check(c["mail"]) and c["services"]["tunnel"] is True and c["base_url"] == "http://localhost:8090" and c["billing"]["mode"] == "off"
+    assert mail.check(c["mail"]) and c["services"]["tunnel"] is True and c["base_url"] == "http://localhost:8090"
 
 
 def test_the_release_holds_the_agent_and_no_secrets(tmp_path):

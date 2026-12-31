@@ -52,10 +52,6 @@ td{padding:10px;border-bottom:1px solid var(--bd)}tr:last-child td{border-bottom
 .step{display:flex;gap:13px;padding:13px 0;border-bottom:1px solid var(--bd)}.step:last-child{border-bottom:none}
 .step .num{width:26px;height:26px;border-radius:50%;background:rgba(53,224,192,.12);color:var(--teal);display:grid;place-items:center;font-weight:600;font-size:12px;flex:none}
 .step .t{font-weight:600;margin-bottom:3px}.step .s{color:var(--muted);font-size:12px}
-.price{border:1px solid var(--bd);border-radius:14px;padding:18px;display:flex;flex-direction:column}
-.price.hot{border-color:var(--bdt);box-shadow:0 0 0 1px var(--bdt)}
-.price .pn{font-size:13px;color:var(--muted)}.price .pp{font-size:30px;font-weight:700;margin:6px 0}.price .pp small{font-size:13px;color:var(--muted);font-weight:400}
-.price ul{list-style:none;padding:0;margin:12px 0 16px;font-size:12.5px;color:var(--muted)}.price li{padding:4px 0;display:flex;gap:8px}.price li::before{content:"✓";color:var(--teal)}
 .hl{color:var(--ink)}
 /* dashboard 3D */
 .dashwrap{flex:1;display:grid;grid-template-columns:230px 1fr 270px;gap:12px;min-height:0;padding:0 20px 18px}

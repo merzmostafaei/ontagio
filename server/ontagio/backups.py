@@ -3,7 +3,7 @@
 Ontagio makes no backup and has no right to. It writes down the time and the wish for one now; deploy/laptop/backups.py, which runs as root,
 checks both, does it, and writes down what happened. A backup cannot be deleted, moved or put back from the page.
 
-A backup holds every company of this installation, so only the owner's company sees this: the internal account, or the only company there is."""
+A backup holds every company of this installation, so only the owner's company sees this: the internal account (owner.py), or the only company there is."""
 import json
 import logging
 import os

@@ -5,7 +5,8 @@ Most important first. "Untested" means: written, but never run in the real thing
 ## Before real customers
 
 1. **Untested: the kit on a real laptop.** Install, update, backup and restore ran in an Ubuntu 24.04 container, the install also in a Parrot OS 7.5 container (without Wazuh); also phase-1 to phase 2, back to phase-1 and forward again, without losing data. Closing the lid, real sleep, a real reboot and weeks of running did not.
-2. **Untested: a real server on the internet.** Tunnels ran between containers, also behind a simulated router. Provider firewalls, real NAT and networks that block UDP did not. The connection with one code ran the same way: installers, WireGuard, restart and uninstall in two Ubuntu 24.04 containers, without Tailscale's sign-in and without a Wazuh manager.
+2. **Untested: a real server on the internet, and a real Tailscale.** What ran, again with every test run (`server/tests/real_tunnel.py`, 2026-12-30): the kernel's real WireGuard between private networks on one computer, two routers with NAT, one code, an agent, a password attack that became a ticket, another address of the laptop and of the server, and which ports open from where. Never tried: a rented server with its provider's firewall, networks that block UDP, a real Tailscale account and its sign-in (a second WireGuard network stood in for it), a mobile network. The installer itself ran earlier in two Ubuntu 24.04 containers.
+    After the laptop changes its network, the first events took about 20 seconds to arrive.
 3. **Wazuh: half tested.** On 2026-12-30 the real manager and agent 4.14.12 ran in containers with our two configurations: sign-up, "file changed", "possible malicious program", stop and start came through (samples: `server/tests/wazuh-real.jsonl`). Not yet run: the same as installed on the laptop (root's Docker, its systemd units, the port inside the tunnel), and the Wazuh agents on macOS and Windows.
     Agents set up before 2026-12-31 look at files every 12 hours only and miss changes on a computer that is switched off in between: `sudo ontagio-agent update`, then `sudo ontagio-agent code` and connect again.
 4. **Untested: Windows installer.** Only its syntax was read. Tasks, permissions, WireGuard and the event log were never run.
@@ -18,7 +19,7 @@ Most important first. "Untested" means: written, but never run in the real thing
 10. **Untested: a real AI.** The agents ran only against an invented server on the same computer. Never tried: Claude's API with a real key, any local model (Ollama, LM Studio, vLLM), a connected Claude over MCP, the real GitHub API.
     The real `claude` program with the helper answered the invented alerts of "Probar" on 2026-12-30; real alerts not yet. Whether 60 seconds are enough on a slow laptop is unknown.
     How good the answers are is therefore unknown, also against logs that give orders to a real model. What the program and the database allow was tested.
-11. **Payments are a simulation.** No provider is connected.
+11. (Payments: gone. Ontagio is free since 2026-12-30.) The old tables `billing_*` and the column `orgs.plan` are still in the database, unused; deleting them waits for the owner's yes.
 12. **Legal texts** (privacy notice, contract as a processor, the AEPD form) need a lawyer.
     **Launch checklist, before the first real customer:** `catalog.second_approval` set to `true`, with two admins (approving an agent then needs a second person); DORA checked by a lawyer; a contract with the company that runs each model, and the basis for data that leaves the EU.
 

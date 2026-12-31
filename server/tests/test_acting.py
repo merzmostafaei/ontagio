@@ -5,7 +5,7 @@ import asyncio
 
 import pytest
 
-from ontagio import billing, catalog, people
+from ontagio import catalog, people
 from test_people import MARTA, Crew, w          # noqa: F401
 from test_signin import PW
 
@@ -51,8 +51,6 @@ OTHERWISE = {
     "/api/ai/connections": "sign-in role: confirmed(), and then db.acting(): test_models.py", "/api/ai/catalog": "asks GitHub first; db.acting() before and after: test_catalog.py",
     "/api/mcp/tokens": "sign-in role: door.still() locks the active person",
     "/api/people": "sign-in role: confirmed(), then _may() after the company's lock", f"/api/people/{N}/deactivate": "sign-in role: confirmed(), then _may() after the company's lock",
-    "/api/billing/checkout": "sign-in role: door.still() locks the active person", "/api/billing/cancel": "sign-in role: door.still() locks the active person",
-    "/api/billing/test/{ref}": "sign-in role: locked_user()", "/billing/webhook": "the payment provider, no person: only a signed message counts",
     "/helper/pair": "a program of this computer without a key; it gets a code that is worth nothing until a person allows it: test_claude_code.py",
     "/helper/paired": "the same; it only fetches the key that ai/connections made for it",
     "/helper/next": "a program of this computer with its own key; it gives a question away and changes nothing: test_claude_code.py",
@@ -161,20 +159,6 @@ async def test_ninety_at_once(w, monkeypatch):          # noqa: F811
     await asyncio.sleep(.2)
     await w.end("ana@one.test")
     assert {s for s, _ in await asyncio.gather(*jobs)} <= {200, 401} and after(w, me) == []
-
-
-async def test_nor_a_payment(w):            # noqa: F811
-    b = w.ctx.billing
-    b.mode, b.provider = "test", billing.Mock("", "http://ontagio.test")
-    c, me = await w.person("ana@one.test"), w.id["ana@one.test"]
-    url = (await w.post(c, "billing/checkout", plan="aepd", password=PW))[1]["url"]
-    async with w.db.door() as con:
-        await people.deactivate_user(con, w.keys, me, "local")
-        jobs = [asyncio.create_task(w.post(c, p, **body)) for p, body in (("billing/test/" + url.split("#")[1], {"result": "paid", "n": 0}), ("billing/checkout", {"plan": "aepd", "password": PW}))]
-        await asyncio.sleep(.5)
-        assert not any(j.done() for j in jobs)
-    assert [await j for j in jobs] == [(401, {"error": "signed_out"}), (400, {"error": "bad_password"})]
-    assert w.con.execute("SELECT plan FROM orgs WHERE id=1").fetchone() == ("basico",) and w.n("billing_events") == 0 and w.n("billing_checkouts") == 1
 
 
 @pytest.mark.parametrize("path,body,answer", [

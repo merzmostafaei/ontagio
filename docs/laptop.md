@@ -33,7 +33,7 @@ It asks before each change: `y` and Enter means yes, only Enter means no.
 - `Install Tailscale`: only needed for devices in another network.
 - `Load Wazuh`: yes, if you want it (about 1.5 GB).
 - Your account: company, e-mail, name and a password of 12 characters or more. You do not see it while you type.
-- `internal account of the owner`: yes, if this is your own installation. Every feature is open and no payment is asked.
+- `Are you the owner of this installation?`: yes, if this is your own installation. Then your account sees the backup of Ontagio. Every account has every feature.
 
 At the end it says `READY`. If it stopped halfway, run the same command again; it goes on from there and leaves data, keys and settings alone.
 
@@ -74,7 +74,7 @@ The laptop calls the device, so open no port on your router.
 | What did people write under "something else"? | `sudo ontagio other-items` |
 | The page where Ontagio's staff reviews agents | `sudo ontagio-laptop staff on` / `off` |
 | Allow an AI model on this laptop | `sudo ontagio allow-model on` / `off` |
-| The internal account | `sudo ontagio internal-account on` / `off` |
+| The owner's account (sees the backup) | `sudo ontagio internal-account on` / `off` |
 
 Everything starts with the laptop, and starts again if it crashes. If you agreed in the installer, the laptop does not sleep while it is plugged in, even with the lid closed. On battery it sleeps as always.
 

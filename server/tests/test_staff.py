@@ -429,15 +429,12 @@ async def test_overview(w):
 
 
 async def test_notices_for_the_admin(w):
-    """Payment messages and lost alerts: that they exist, whose, and nothing to press. No amounts."""
-    w.con.execute("INSERT INTO billing_events(event,type,at,plan,result,amount,currency) VALUES('evt_1','payment.failed',now(),'aepd','unknown_checkout',424242,'eur')")
-    for reason in ("mismatch", "second_payment", "stale"):
-        w.con.execute("INSERT INTO audit(org_id,actor,action,target,details) VALUES(1,'billing','billing.message_refused',%s,jsonb_build_object('reason',%s::text))", (f"evt_{reason}", reason))
+    """Lost alerts: that they exist, whose, and nothing to press."""
     alert = w.con.execute("INSERT INTO alerts(org_id,kind,state) VALUES(1,'test','out') RETURNING id").fetchone()[0]
     w.con.execute("INSERT INTO alert_sends(org_id,alert_id,channel,user_id,state,done) VALUES(1,%s,'email',%s,'failed',now())", (alert, w.id[MARTA]))
     c = await w.at_work(ADMIN)
     r = (await w.get(c, "state"))[1]["admin"]
-    assert {(p["org_id"], p["what"]) for p in r["payments"]} == {(None, "unknown_checkout"), (1, "mismatch"), (1, "second_payment")} and "4242" not in str(r)
+    assert "payments" not in r and all("plan" not in o for o in r["companies"])
     assert [(a["org_id"], a["n"]) for a in r["failed_alerts"]] == [(1, 1)] and MARTA not in str(r)
     assert [(p["email"], p["role"]) for p in r["staff"]][0] == (ADMIN, "admin") and {tuple(o["assigned"]) for o in r["companies"]} == {(w.id[L1],), ()}
     for email in (L1, OP):

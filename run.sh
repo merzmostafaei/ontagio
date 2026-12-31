@@ -7,7 +7,7 @@
 # ./run.sh add-staff | reset-2fa | reset-password | check-log   other local commands
 # ./run.sh deactivate-user | erase-user | deactivate-org   each asks for a typed confirmation
 # ./run.sh backup | restore FILE | import-sqlite FILE | new-key (only if server.key is lost for good)
-# ./run.sh internal-account on|off   the owner's own account: every feature, no payment
+# ./run.sh internal-account on|off   the account of the owner of this installation: it sees the backup
 # ./run.sh alert-operator backup_failed   e-mail to the operator in the settings
 # ./run.sh test       automatic tests
 # The database (PostgreSQL, only for Ontagio) starts by itself and stops with the last program that uses it.

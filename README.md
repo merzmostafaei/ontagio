@@ -42,7 +42,19 @@ flowchart LR
   D --> P(["A person decides"])
 ```
 
-**How a server gets connected:**
+### One code connects any server
+
+It does not matter if the server has **another IP address, another network or another country**. You always do the same: copy one code.
+
+| Where is the server? | What you need |
+|---|---|
+| 🏠 **Local:** same home or office network | Only the code |
+| 🌍 **External:** a rented or cloud server with a public IPv4 address | Only the code. The provider's firewall must let in **UDP 51820** (the installer shows the port) |
+| 🏢 **Another network:** behind another router, without a public address | The code, and the free program [Tailscale](https://tailscale.com) on both computers |
+
+Ontagio itself is never open to the internet: the dashboard answers only on your own computer, and servers reach it only through the tunnel.
+
+**How the connection is made:**
 
 1. The installer on the server shows **one code**.
 2. You paste the code into the dashboard.
@@ -63,7 +75,7 @@ flowchart LR
 | 🔌 **Talks to your own AI** | Claude and other programs can read the state through [MCP](docs/mcp.md), read-only |
 | 💾 **Keeps a backup** | Encrypted, every day, with an alert if one fails |
 
-It speaks Spanish and English, and works without AI too.
+It is **free**: no plans and no prices. It speaks Spanish and English, and works without AI too. If you connect an AI model of another company, you pay for it there.
 
 ## Try it in two minutes
 
@@ -119,7 +131,7 @@ It ends with **one code**. The code works once; show it to nobody.
 
 **2. In Ontagio**, open **Devices → Add a service**, paste the code and press **Connect**.
 
-That is all. Ontagio calls the server through an encrypted tunnel, so you open no port on your router. Is the server in another network? Then both computers need the free program [Tailscale](https://tailscale.com).
+That is all, for a local or an external server. Did its IP address change later? Run `sudo ontagio-agent code` there and connect it again; its alerts and history stay.
 
 For macOS and Windows, choose **Other ways** on the same page. Those two installers have not been tried on real computers yet.
 
