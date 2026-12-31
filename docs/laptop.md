@@ -17,12 +17,9 @@ Wazuh tells you when system files of your servers change. Everything else works 
 
 ## 2. Install
 
-If the repositories are private for you, sign in to GitHub once (choose HTTPS):
-
 ```sh
-sudo apt update && sudo apt install -y git gh
-gh auth login
-gh repo clone merzmostafaei/ontagio -- --recurse-submodules
+sudo apt update && sudo apt install -y git
+git clone --recurse-submodules https://github.com/merzmostafaei/ontagio.git
 cd ontagio
 sudo ./deploy/laptop/install.sh          # add --without-wazuh for the small version
 ```
@@ -51,7 +48,7 @@ Both pages open only on this laptop. Forgot the password? `sudo ontagio reset-pa
 **Linux, the easy way.** On the device:
 
 ```sh
-gh repo clone merzmostafaei/ontagio-agent
+git clone https://github.com/merzmostafaei/ontagio-agent.git
 ./ontagio-agent/install.sh
 ```
 

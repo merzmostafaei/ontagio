@@ -197,6 +197,12 @@ def test_the_script_tells_how_the_daily_backup_ended(tmp_path):
         assert r.stdout.split("\n")[:-1] == want and (r.returncode == 0) == (want[-1] == "tell ok f"), r.stderr
 
 
+def test_the_script_finds_the_program_that_tells():
+    """common.sh points HERE at deploy/server, so only KIT leads to backups.py."""
+    line = next(x for x in (REPO / "deploy/laptop/ontagio-laptop.sh").read_text().splitlines() if x.startswith("tell() {"))
+    assert '"$KIT/backups.py"' in line and (REPO / "deploy/laptop/backups.py").is_file()
+
+
 def test_the_laptop_switches_it_on(monkeypatch):
     line = next(x for x in (REPO / "deploy/laptop/laptop.conf").read_text().splitlines() if "BACKUP_STATE" in x)
     name, _, path = line.removeprefix("Environment=").partition("=")

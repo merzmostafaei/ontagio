@@ -17,7 +17,7 @@ trap 'exit 130' INT TERM HUP
 temp() { TEMP=$(mktemp -d /dev/shm/ontagio-XXXXXX); }           # memory, not the disk
 
 # For the page Settings. That it cannot be written must not spoil a good backup.
-tell() { python3 -IB "$HERE/backups.py" "$@" || say "the page will not show this backup"; }
+tell() { python3 -IB "$KIT/backups.py" "$@" || say "the page will not show this backup"; }
 WHY=failed
 daily_end() {
     code=$?

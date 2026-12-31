@@ -90,8 +90,6 @@ cd ontagio
 
 It prints an address and a password. Open the address, sign in, and find the invented sign-in e-mail at `http://localhost:8090/demo/mail`.
 
-<sub>If GitHub refuses the download, the repository is private for you: ask for access, then run `sudo apt install gh && gh auth login` once. This also counts for the steps below.</sub>
-
 ## Install
 
 On a computer that can stay on, with **Ubuntu 24.04** or **Parrot OS 7**, or newer.
