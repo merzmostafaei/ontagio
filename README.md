@@ -1,5 +1,7 @@
 <div align="center">
 
+<img src="docs/img/mascot.svg" alt="The Ontagio mascot: a three-eyed monster with an alarm light, ringing a bell" width="640">
+
 # Ontagio
 
 **A web dashboard + agents for your SOC (security operations center).**<br>
