@@ -7,7 +7,7 @@ const P = {
   ai: 'M12 3v3M7 6h10a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2zM9.5 10.5v1.5M14.5 10.5v1.5M8 20.5h8M2.5 10v3M21.5 10v3',
   guide: 'M12 6.5C10 5 7 4.5 4 5v13c3-.5 6 0 8 1.5 2-1.5 5-2 8-1.5V5c-3-.5-6 0-8 1.5zM12 6.5v13', settings: 'M4 7h9M17 7h3M4 17h3M11 17h9M15 5v4M9 15v4',
   team: 'M12 4a2.5 2.5 0 1 0 0 5 2.5 2.5 0 0 0 0-5M12 9v3.5M5.5 15.5v-3h13v3M5.5 15.5a2 2 0 1 0 0 4 2 2 0 0 0 0-4M12 12.5v3M12 15.5a2 2 0 1 0 0 4 2 2 0 0 0 0-4M18.5 15.5a2 2 0 1 0 0 4 2 2 0 0 0 0-4',
-  mine: 'M3.5 7a1.5 1.5 0 0 1 1.5-1.5h4.5l2 2.5H19a1.5 1.5 0 0 1 1.5 1.5v8A1.5 1.5 0 0 1 19 19H5a1.5 1.5 0 0 1-1.5-1.5z', plans: 'M4 7h16v11H4zM4 11h16',
+  mine: 'M3.5 7a1.5 1.5 0 0 1 1.5-1.5h4.5l2 2.5H19a1.5 1.5 0 0 1 1.5 1.5v8A1.5 1.5 0 0 1 19 19H5a1.5 1.5 0 0 1-1.5-1.5z',
   people: 'M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM5 21c0-4 3-7 7-7s7 3 7 7', devices: 'M3 5h13v10H3zM7 19h6M18 9h3v11h-3z', account: 'M6 11h12v9H6zM9 11V8a3 3 0 0 1 6 0v3',
   search: 'M10.5 4a6.5 6.5 0 1 0 0 13 6.5 6.5 0 0 0 0-13zM15.5 15.5L20 20', x: 'M5 5l14 14M19 5L5 19', min: 'M5 12h14', max: 'M5 5h14v14H5z', rest: 'M8 8V4h12v12h-4M4 8h12v12H4z',
   check: 'M5 12.5l4.5 4.5L19 7.5', power: 'M12 3v9M7 6a8 8 0 1 0 10 0', net: 'M12 12L5 6M12 12l7-5M12 12l-5 7M12 12l6 5M12 9.500a2.500 2.500 0 1 0 0 5 2.500 2.500 0 0 0 0-5M5 4.500a1.500 1.500 0 1 0 0 3 1.500 1.500 0 0 0 0-3M19 5.500a1.500 1.500 0 1 0 0 3 1.500 1.500 0 0 0 0-3M7 17.500a1.500 1.500 0 1 0 0 3 1.500 1.500 0 0 0 0-3M18 15.500a1.500 1.500 0 1 0 0 3 1.500 1.500 0 0 0 0-3', plus: 'M12 5v14M5 12h14', chev: 'M6 15l6-6 6 6', down: 'M12 4v11M7.5 11l4.5 4.5 4.5-4.5M5 20h14', bin: 'M4.5 7h15M9 7V4.5h6V7M6.5 7l1 12.5h9l1-12.5M10.2 10.5v5.5M13.8 10.5v5.5',
@@ -17,7 +17,7 @@ const P = {
 };
 export const icon = n => `<svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="${P[n]}"/></svg>`;
 const HUE = {team: '#f0b6d8', alerts: '#4fd0ff', tickets: '#6ea8ff', incidents: '#9aa4ff', hosts: '#58c9a4', wazuh: '#7fb7ff', mine: '#ffd479', vpn: '#5fd3e0', guide: '#a8c4d0', console: '#c6d2d8',
-  settings: '#93a5b0', plans: '#8fd69b', people: '#e7b08a', devices: '#b6b9e8', account: '#d3c4a0'};
+  settings: '#93a5b0', people: '#e7b08a', devices: '#b6b9e8', account: '#d3c4a0'};
 export const tile = (n, size = '') => `<span class="tile ${size}" data-hue="${n}" style="--a:${HUE[n] || '#35e0c0'}">${icon(n)}</span>`;
 
 // id is the address; page is the section of app.js that fills the window. also: other words that the search knows it by.
@@ -34,7 +34,6 @@ export const APPS = [
   {id: 'guide', page: 'guia', name: ['Guía', 'Guide'], also: 'ayuda help manual mcp empezar'},
   {id: 'console', page: 'respuesta', name: ['Consola', 'Console'], note: ['simulación', 'simulation'], also: 'terminal comandos commands respuesta response'},
   {id: 'settings', page: 'ajustes', name: ['Ajustes', 'Settings'], also: 'configuracion opciones preferencias cuenta options copia seguridad respaldo backup'},
-  {id: 'plans', page: 'planes', name: ['Plan', 'Plan'], also: 'precio facturacion pago billing price suscripcion'},
   {id: 'people', page: 'personas', name: ['Personas', 'People'], also: 'usuarios users acceso access'},
   {id: 'devices', page: 'dispositivos', name: ['Mis dispositivos', 'My devices'], also: 'navegadores browsers sesiones'},
   {id: 'account', page: 'cuenta', name: ['Mi cuenta', 'My account'], also: 'contraseña password segundo paso'},

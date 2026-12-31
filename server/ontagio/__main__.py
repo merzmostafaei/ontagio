@@ -19,7 +19,7 @@ from pathlib import Path
 import psycopg
 from aiohttp import web
 
-from . import alerts, auth, authlog, billing, catalog, config, keys as keyfile, mail, models, people, pg, restore, signin, sqlite_import, staff, watch
+from . import alerts, auth, authlog, catalog, config, keys as keyfile, mail, models, owner, people, pg, restore, signin, sqlite_import, staff, watch
 from .app import make_app, make_entrance
 from .cases import AEPD_SECONDS
 from .db import DB, StaffDB, lock_org, now, one, rows
@@ -394,7 +394,7 @@ def main():
             cluster.prepare(database)
             with cluster.connect(database, pg.SUPER) as con:
                 try:
-                    billing.set_internal(con, input("E-mail of the account: ").strip().lower(), str(a.file) == "on")
+                    owner.set_owner(con, input("E-mail of the account: ").strip().lower(), str(a.file) == "on")
                 except ValueError as exc:
                     sys.exit(f"Nothing was changed: {exc}.")
             print("Done. It is in the activity log of the company.")

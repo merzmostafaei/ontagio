@@ -46,7 +46,7 @@ Two-step sign-in (e-mail approval with a number, code, or authenticator app), re
 the separate app for Ontagio's own staff (`docs/staff.md`), alerts by e-mail and Telegram (off until you give them an account: `docs/alerts.md`), AEPD draft with approval and PDF, the dashboard with saved layout, ES/EN, activity log.
 
 Also built, but tried only with stand-ins (`docs/report.md`): AI agents for L1 to L3, compliance and the SOC manager with their catalog (`docs/agents.md`; everything also works without them), the MCP server, the Wazuh intake, WireGuard templates, the response
-console (simulation only), plans with a mock payment provider, and the files for a server (`docs/deploy.md`). AI, alerts and payments are off until you turn them on.
+console (simulation only), and the files for a server (`docs/deploy.md`). AI and alerts are off until you turn them on.
 
 ## Not done
 

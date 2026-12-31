@@ -19,29 +19,26 @@ Wazuh یعنی: اگر فایل‌های سیستمِ سرورهای شما عو
 
 ## ۲. نصب
 
-مخزن‌ها خصوصی هستند، پس یک بار با حساب GitHub خودتان وارد شوید (گزینهٔ HTTPS را انتخاب کنید):
+به حساب GitHub نیاز نیست:
 
 </div>
 
 ```sh
-sudo apt update && sudo apt install -y git gh
-gh auth login
-gh repo clone merzmostafaei/ontagio -- --recurse-submodules --branch phase-2.1
+sudo apt update && sudo apt install -y git
+git clone --recurse-submodules https://github.com/merzmostafaei/ontagio.git
 cd ontagio
 sudo ./deploy/laptop/install.sh
 ```
 
 <div dir="rtl">
 
-`phase-2.1` نام نسخهٔ آزمایش‌شده است (اولین نسخه‌ای که روی Parrot هم نصب می‌شود). لپ‌تاپ روی همین نسخه می‌ماند تا خودتان بخش ۶ را اجرا کنید؛ هیچ چیزی خودش به نسخهٔ بعدی نمی‌رود. (پیام Git دربارهٔ «detached HEAD» عادی است.)
-
-برای امتحان نسخهٔ تازه (شاخهٔ `main`، با Wazuh، تیم عامل‌ها و Claude Code) راهنمای [local-test.md](../local-test.md) را ببینید.
+این دستور تازه‌ترین نسخه را می‌گیرد. لپ‌تاپ روی همین نسخه می‌ماند تا خودتان بخش ۶ را اجرا کنید؛ هیچ چیزی خودش به نسخهٔ بعدی نمی‌رود.
 
 برای نصب بدون Wazuh، آخر خط آخر بنویسید `--without-wazuh`.
 
 نصب‌کننده قبل از هر تغییر می‌پرسد. برای «بله» `y` و Enter بزنید. وقتی پرسید `Do you have a backup of another Ontagio laptop`، برای نصب تازه جواب «نه» است (فقط Enter).
 
-بعد حساب خودتان را می‌سازد: نام شرکت، ایمیل، نام، و یک رمز حداقل ۱۲ حرفی. رمز موقع نوشتن دیده نمی‌شود. به سؤال `internal account of the owner` جواب `y` بدهید: با آن همهٔ امکانات باز است و هیچ‌وقت پیام پرداخت نمی‌بینید.
+بعد حساب خودتان را می‌سازد: نام شرکت، ایمیل، نام، و یک رمز حداقل ۱۲ حرفی. رمز موقع نوشتن دیده نمی‌شود. به سؤال `Are you the owner of this installation?` جواب `y` بدهید: با آن حساب شما پشتیبان خود Ontagio را می‌بیند. همهٔ امکانات برای همه باز و رایگان است.
 
 آخر باید بنویسد `READY`. اگر وسط کار قطع شد، همان دستور را دوباره بزنید؛ از همان‌جا ادامه می‌دهد. اجرای دوباره به داده‌ها، کلیدها و تنظیمات دست نمی‌زند.
 
@@ -63,7 +60,7 @@ sudo ./deploy/laptop/install.sh
 </div>
 
 ```sh
-gh repo clone merzmostafaei/ontagio-agent
+git clone https://github.com/merzmostafaei/ontagio-agent.git
 ./ontagio-agent/install.sh
 ```
 
@@ -89,7 +86,7 @@ gh repo clone merzmostafaei/ontagio-agent
 | مردم در «چیز دیگر» چه نوشته‌اند؟ | `sudo ontagio other-items` |
 | صفحهٔ بررسی عامل‌ها (برای تیم اونتاجیو) روشن یا خاموش | `sudo ontagio-laptop staff on` / `off` |
 | اجازه به یک مدل هوش مصنوعی روی همین لپ‌تاپ | `sudo ontagio allow-model on` / `off` |
-| حساب داخلی روشن یا خاموش | `sudo ontagio internal-account on` / `off` |
+| حساب صاحب نصب (پشتیبان را می‌بیند) روشن یا خاموش | `sudo ontagio internal-account on` / `off` |
 
 <div dir="rtl">
 
@@ -103,15 +100,12 @@ gh repo clone merzmostafaei/ontagio-agent
 
 ```sh
 cd ~/ontagio
-git fetch --tags
-git checkout phase-2.1
+git checkout main && git pull
 git submodule update --init
 sudo ./deploy/laptop/update.sh
 ```
 
 <div dir="rtl">
-
-به‌جای `phase-2.1` نام نسخه‌ای را بنویسید که می‌خواهید (`git tag` همه را نشان می‌دهد). اگر آن نام هنوز وجود ندارد، نسخهٔ تازه‌ای آماده نیست.
 
 اول خودش پشتیبان می‌گیرد. اگر نسخهٔ تازه کار نکند، نسخهٔ قبلی خودش برمی‌گردد. بعد روی هر سرور: `sudo ontagio-agent update`
 
@@ -129,7 +123,7 @@ sudo ./deploy/laptop/update.sh
 
 مدل روی خود لپ‌تاپ (مثلاً Ollama روی پورت ۱۱۴۳۴): اول `sudo ontagio allow-model on` را بزنید و `127.0.0.1:11434` را بنویسید؛ بعد در صفحه آدرس `http://127.0.0.1:11434/v1` را وارد کنید.
 
-**با Claude Code خودتان (بدون کلید API):** در برنامهٔ **Equipo** ← «Modelo y gasto» ← «Claude Code, con tu propia sesión». بعد با کاربر عادی خودتان، **بدون sudo**، این یک دستور:
+**با Claude Code خودتان (بدون کلید API، آزمایشی):** در برنامهٔ **Equipo** ← «Modelo y gasto» ← «Claude Code, con tu propia sesión (experimental)». بعد با کاربر عادی خودتان، **بدون sudo**، این یک دستور:
 
 </div>
 
@@ -141,6 +135,7 @@ python3 -B /opt/ontagio/current/helper/ontagio_claude.py connect
 
 مرورگر باز می‌شود: اگر لازم باشد در Claude وارد می‌شوید، بعد در اونتاجیو «Permitir» را می‌زنید. از آن به بعد برنامهٔ کمکی با هر ورود شما به کامپیوتر خودش روشن می‌شود. خاموش کردن: `systemctl --user disable --now ontagio-claude`.
 
+این راه آزمایشی است و از پلن Claude خودتان استفاده می‌کند. Anthropic هنوز تأیید نکرده که این کار مجاز است و ممکن است محدودش کند. راه پیشنهادی، کلید API یا مدل محلی است.
 لاگین Claude فقط داخل خود Claude Code می‌ماند. اونتاجیو آن را نمی‌خواهد، نمی‌بیند و ذخیره نمی‌کند. اگر برنامهٔ کمکی روشن نباشد، هشدارها مستقیم به خود شما می‌رسند.
 
 **بررسی عامل‌های کاتالوگ:** یک بار `sudo ontagio add-staff` را بزنید (نقش: `admin`؛ ایمیلی غیر از ایمیل حساب خودتان) و کد راه‌اندازی را نگه دارید. بعد `sudo ontagio-laptop staff on` و در مرورگر همین لپ‌تاپ `http://localhost:8091`. برای خاموش کردن: `sudo ontagio-laptop staff off`.

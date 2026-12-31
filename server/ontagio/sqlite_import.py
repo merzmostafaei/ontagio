@@ -58,7 +58,8 @@ def _first_wrong(data, keys):
 
 def run(cluster, database, file, backups, keys, stamp, accept_broken_log=False, say=print):
     backups.mkdir(parents=True, exist_ok=True, mode=0o700)
-    copy = backups / f"sqlite-{stamp}.db"
+    names = (backups / f"sqlite-{stamp}{end}.db" for end in ("", *(f"-{n}" for n in range(2, 100))))
+    copy = next(f for f in names if not f.exists())         # two imports in one second
     copy.touch(mode=0o600, exist_ok=False)                  # ours from here on, so it may be removed again
     try:
         with contextlib.closing(_open(file)) as source, contextlib.closing(sqlite3.connect(copy)) as target:

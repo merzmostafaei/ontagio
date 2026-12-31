@@ -12,7 +12,7 @@ from .errors import Refused
 from .web_tools import USER, answer, body_of
 
 DEFAULTS = {}
-APPS = ("team", "alerts", "tickets", "incidents", "hosts", "wazuh", "mine", "vpn", "guide", "console", "settings", "plans", "people", "devices", "account")
+APPS = ("team", "alerts", "tickets", "incidents", "hosts", "wazuh", "mine", "vpn", "guide", "console", "settings", "people", "devices", "account")
 WIDGETS = ("squad", "feed", "net", "stats", "threat", "analytics", "detect", "tk", "tree", "find", "logs", "note", "crit", "aepd", "queue", "bulk", "ai", "vpn", "badip", "comply", "lead")
 PANELS, NAME, NOTE, DAYS = 20, 24, 1000, 30
 OLD_NAMES = {"map": "net", "ai": "detect"}          # widgets of the earlier dashboard that are called differently now
@@ -95,7 +95,7 @@ def converted(layout):
 
 
 def _view(p):
-    return {"id": p["id"], "name": p["name"], "ready": p["ready"], "open": p["open"], "w": p["w"], "ic": p["ic"],
+    return {"id": p["id"], "name": p["name"], "ready": p["ready"], "open": p["open"], "w": p["w"], "ic": [i for i in p["ic"] if i["k"] in APPS],
             "deleted": p["deleted_at"].timestamp() if p["deleted_at"] else None}
 
 

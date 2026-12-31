@@ -147,7 +147,7 @@ if ! healthy; then             # not "is it active": without an account it start
         until ontagio add-user; do { [ -z "$YES" ] && ask "No account was made. Try again?"; } || die "stopped. Run the same command to go on."; done
         touch "$KEYS/account"
         echo
-        if ask "Make it the internal account of the owner? It has every feature and never pays"; then ontagio internal-account on || say "later: sudo ontagio internal-account on"; fi
+        if ask "Are you the owner of this installation? Then only this account sees the backup of Ontagio"; then ontagio internal-account on || say "later: sudo ontagio internal-account on"; fi
     fi
     systemctl reset-failed ontagio 2> /dev/null || :
     systemctl restart ontagio

@@ -121,7 +121,7 @@ export default ({L, $, $$, esc, api, state, toast, fail, dialog, closeDialog, re
   const watchCard = (d, more = '') => `<div class="card" style="margin-top:14px;${more}" id="svcWatch"><h3>${L('Qué vigila Ontagio aquí', 'What Ontagio watches here')}</h3>${summary(d)}</div>`;
 
   // --- the simple way: the device installs everything by itself and shows one code
-  const GET = 'gh repo clone merzmostafaei/ontagio-agent && ./ontagio-agent/install.sh';
+  const GET = 'git clone https://github.com/merzmostafaei/ontagio-agent.git && ./ontagio-agent/install.sh';
   const tailscale = () => { const t = S().tailscale; return !t ? '' : `<div class="note${t === 'running' ? '' : ' amber'}" id="svcTailscale" data-state="${esc(t)}" style="margin-bottom:14px">${t === 'running' ? `✓ ${L('Listo para dispositivos en otras redes.', 'Ready for devices in other networks.')}`
     : t === 'wait' ? L('Tailscale espera: el administrador de esa cuenta debe admitir este ordenador.', 'Tailscale waits: the administrator of that account must allow this computer.')
     : t === 'none' ? `${L('¿El dispositivo está en otra red? Entonces este ordenador necesita Tailscale. En su terminal, en la carpeta de Ontagio:', 'Is the device in another network? Then this computer needs Tailscale. In its terminal, in the folder of Ontagio:')} <span class="mono">sudo ./deploy/laptop/install.sh</span>`

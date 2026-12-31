@@ -52,7 +52,7 @@ async def session_user(con, token, app="console", awake=False):
         return None
     if app == "staff" and awake:
         await con.execute("UPDATE sessions SET seen=now() WHERE token=%s AND app='staff' AND seen BETWEEN %s AND %s", (token_hash(token), ago(IDLE_SECONDS), ago(30)))
-    return await one(con, "SELECT u.id,u.org_id,u.email,u.name,u.layout,u.role,u.lang,u.totp<>'' AS has_totp,o.name AS org,o.plan,o.dpo "
+    return await one(con, "SELECT u.id,u.org_id,u.email,u.name,u.layout,u.role,u.lang,u.totp<>'' AS has_totp,o.name AS org,o.dpo "
                      "FROM sessions s JOIN users u ON u.id=s.user_id JOIN orgs o ON o.id=u.org_id "
                      "WHERE s.token=%s AND s.expires>now() AND u.deactivated_at IS NULL AND o.deactivated_at IS NULL "
                      "AND s.app=%s AND (u.role=ANY(%s))=(s.app='staff') AND (s.app='console' OR s.seen>%s)", (token_hash(token), app, list(STAFF), ago(IDLE_SECONDS)))

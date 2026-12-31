@@ -428,7 +428,7 @@ async def test_inside_the_tunnel_there_is_only_the_entrance(w):
     m = await w.machine("10.77.0.9")
     for path in ("/", "/api/state", "/healthz", "/static/app.js", "/mcp", "/link", "/ingest/wazuh"):
         assert (await m.get(path)).status in (404, 405), path
-    for path in ("/api/login", "/api/services", "/ingest/wazuh", "/billing/webhook"):
+    for path in ("/api/login", "/api/services", "/ingest/wazuh"):
         assert (await m.post(path, json={}, headers=H)).status in (404, 405), path
     routes = {r.resource.canonical for r in m.server.app.router.routes()}
     assert routes == {"/agent/version", "/agent/bundle", "/enroll", "/ingest"}
