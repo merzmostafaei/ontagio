@@ -2,10 +2,11 @@
 
 # Ontagio
 
-**Your own security desk, on your own computer.**<br>
-It watches your servers, explains every alert in plain words, and helps with the 72 hours of the GDPR.
+**A web dashboard + agents for your SOC (security operations center).**<br>
+A small agent on each server reports to one dashboard on your own computer.<br>
+You see every alert in plain words, decide with the help of AI, and keep the 72 hours of the GDPR.
 
-[Try the demo](#try-it-in-two-minutes) · [Install](#install) · [Connect a server](#connect-your-first-server) · [Everyday use](#everyday-use) · [Privacy](#what-leaves-your-servers)
+[How it works](#how-it-works) · [Try the demo](#try-it-in-two-minutes) · [Install](#install) · [Connect a server](#connect-your-first-server) · [Everyday use](#everyday-use) · [Privacy](#what-leaves-your-servers)
 
 <img src="docs/img/desktop.png" alt="The desktop of Ontagio: agent team, alerts, tickets and a map of the network" width="900">
 
@@ -16,6 +17,40 @@ It watches your servers, explains every alert in plain words, and helps with the
 > [!IMPORTANT]
 > Ontagio is in a **test phase**. Use it to try things out, not yet to protect real customers. What is missing or untested is listed openly in [docs/todo.md](docs/todo.md).
 
+## How it works
+
+Ontagio has two parts, and optional AI:
+
+| Part | Where it runs | What it does |
+|---|---|---|
+| 🖥️ **Web dashboard** | Your own computer, in the browser | Shows alerts, tickets, servers and breach cases. Here you decide |
+| 📡 **Server agent** | On each server that you watch | Reads the logs you choose and reports what matters. It takes no orders |
+| 🤖 **AI agents** (optional) | Inside the dashboard, with your own AI | Sort and explain alerts. They only suggest |
+
+```mermaid
+flowchart LR
+  subgraph servers["Your servers"]
+    A["Server agent<br>sign-ins, ports, services, disk"]
+    W["Wazuh agent<br>system files"]
+  end
+  subgraph home["Your computer"]
+    R["Rules"] --> D["Web dashboard<br>tickets L1 · L2 · L3"]
+  end
+  A -- "encrypted tunnel" --> R
+  W -- "encrypted tunnel" --> R
+  D <-- "numbers and stand-ins,<br>no names" --> M["Your AI model<br>(optional)"]
+  D --> P(["A person decides"])
+```
+
+**How a server gets connected:**
+
+1. The installer on the server shows **one code**.
+2. You paste the code into the dashboard.
+3. Your computer calls the server and both open an encrypted WireGuard tunnel. No port on your router has to be opened.
+4. The agent reports about every 15 seconds. If your computer is off, up to 5000 events wait on the server and arrive later.
+
+**What happens with an event:** fixed rules check it → it becomes a ticket on level L1, L2 or L3 → an AI agent may add a suggestion → a person closes it, passes it on, or opens a breach case.
+
 ## What it does
 
 | | |
@@ -24,6 +59,8 @@ It watches your servers, explains every alert in plain words, and helps with the
 | 💬 **Explains it** | Each alert says what happened, why it matters and what to do now |
 | 🤖 **Lets AI help** | Agents sort and investigate alerts. They only suggest: **a person always decides** |
 | ⏱️ **Counts the 72 hours** | If personal data got out, it keeps the clock and prepares the draft for the AEPD. It never sends it |
+| 🔎 **Looks things up** | Drag an app such as Shodan onto an agent, and it may check a suspicious public address |
+| 🔌 **Talks to your own AI** | Claude and other programs can read the state through [MCP](docs/mcp.md), read-only |
 | 💾 **Keeps a backup** | Encrypted, every day, with an alert if one fails |
 
 It speaks Spanish and English, and works without AI too.
@@ -156,4 +193,4 @@ sudo ./deploy/laptop/update.sh
 
 ## Read more
 
-[Laptop guide in Persian](docs/laptop.md) · [AI agents](docs/agents.md) · [What is watched](docs/watch.md) · [Alerts by e-mail and Telegram](docs/alerts.md) · [On a server](docs/deploy.md) · [For developers](docs/development.md)
+[Full laptop guide](docs/laptop.md) ([فارسی](docs/fa/laptop.md)) · [AI agents](docs/agents.md) · [What is watched](docs/watch.md) · [Alerts by e-mail and Telegram](docs/alerts.md) · [On a server](docs/deploy.md) · [For developers](docs/development.md)

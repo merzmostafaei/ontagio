@@ -1,220 +1,171 @@
-<div dir="rtl">
+# Ontagio on a laptop
 
-# اونتاجیو روی یک لپ‌تاپ
+For a separate laptop that is used only for Ontagio and always plugged in. Type the commands in its terminal. [این راهنما به فارسی](fa/laptop.md)
 
-این راهنما برای یک لپ‌تاپ جداست که فقط برای اونتاجیو استفاده می‌شود و همیشه به برق وصل است. دستورها را در برنامهٔ «Terminal» همان لپ‌تاپ بزنید.
+> This is a test setup, not yet for real customers. What is missing or untested: [todo.md](todo.md).
 
-> این یک محیط آزمایشی است. هنوز برای مشتری واقعی نیست. چیزهایی که کم است یا امتحان نشده در [todo.md](todo.md) نوشته شده است.
+## 1. Which laptop
 
-## ۱. چه لپ‌تاپی لازم است
-
-| | با Wazuh | بدون Wazuh |
+| | With Wazuh | Without |
 |---|---|---|
-| سیستم | اوبونتو ۲۴٫۰۴ یا Parrot OS 7، یا جدیدتر | همان |
-| حافظه (RAM) | حداقل ۸ گیگابایت، بهتر ۱۶ | ۲ گیگابایت |
-| جای خالی دیسک | ۴۰ گیگابایت | ۱۵ گیگابایت |
-| پردازنده | ۴ هسته | ۲ هسته |
+| System | Ubuntu 24.04 or Parrot OS 7, or newer | the same |
+| Memory | 8 GB, better 16 | 2 GB |
+| Free disk | 40 GB | 15 GB |
+| Processor | 4 cores | 2 cores |
 
-Wazuh یعنی: اگر فایل‌های سیستمِ سرورهای شما عوض شد، خبر می‌دهد. بقیهٔ اونتاجیو بدون آن هم کامل کار می‌کند. نصب‌کننده اول سخت‌افزار را بررسی می‌کند و اگر کم باشد، هیچ چیزی را تغییر نمی‌دهد.
+Wazuh tells you when system files of your servers change. Everything else works without it. The installer checks the hardware first and changes nothing if it is too small.
 
-## ۲. نصب
+## 2. Install
 
-مخزن‌ها خصوصی هستند، پس یک بار با حساب GitHub خودتان وارد شوید (گزینهٔ HTTPS را انتخاب کنید):
-
-</div>
+If the repositories are private for you, sign in to GitHub once (choose HTTPS):
 
 ```sh
 sudo apt update && sudo apt install -y git gh
 gh auth login
-gh repo clone merzmostafaei/ontagio -- --recurse-submodules --branch phase-2.1
+gh repo clone merzmostafaei/ontagio -- --recurse-submodules
 cd ontagio
-sudo ./deploy/laptop/install.sh
+sudo ./deploy/laptop/install.sh          # add --without-wazuh for the small version
 ```
 
-<div dir="rtl">
+It asks before each change: `y` and Enter means yes, only Enter means no.
 
-`phase-2.1` نام نسخهٔ آزمایش‌شده است (اولین نسخه‌ای که روی Parrot هم نصب می‌شود). لپ‌تاپ روی همین نسخه می‌ماند تا خودتان بخش ۶ را اجرا کنید؛ هیچ چیزی خودش به نسخهٔ بعدی نمی‌رود. (پیام Git دربارهٔ «detached HEAD» عادی است.)
+- `Do you have a backup of another Ontagio laptop`: no, for a new installation.
+- `Install Tailscale`: only needed for devices in another network.
+- `Load Wazuh`: yes, if you want it (about 1.5 GB).
+- Your account: company, e-mail, name and a password of 12 characters or more. You do not see it while you type.
+- `internal account of the owner`: yes, if this is your own installation. Every feature is open and no payment is asked.
 
-برای امتحان نسخهٔ تازه (شاخهٔ `main`، با Wazuh، تیم عامل‌ها و Claude Code) راهنمای [local-test.md](local-test.md) را ببینید.
+At the end it says `READY`. If it stopped halfway, run the same command again; it goes on from there and leaves data, keys and settings alone.
 
-برای نصب بدون Wazuh، آخر خط آخر بنویسید `--without-wazuh`.
+## 3. Sign in
 
-نصب‌کننده قبل از هر تغییر می‌پرسد. برای «بله» `y` و Enter بزنید. وقتی پرسید `Do you have a backup of another Ontagio laptop`، برای نصب تازه جواب «نه» است (فقط Enter).
+1. On that laptop open `http://localhost:8090`.
+2. Type your e-mail and password. You see a number.
+3. In another tab open `http://localhost:8025`. It is the mailbox of this laptop; no e-mail leaves it.
+4. Open the new e-mail, click the link, type the number and confirm.
 
-بعد حساب خودتان را می‌سازد: نام شرکت، ایمیل، نام، و یک رمز حداقل ۱۲ حرفی. رمز موقع نوشتن دیده نمی‌شود. به سؤال `internal account of the owner` جواب `y` بدهید: با آن همهٔ امکانات باز است و هیچ‌وقت پیام پرداخت نمی‌بینید.
+Both pages open only on this laptop. Forgot the password? `sudo ontagio reset-password`
 
-آخر باید بنویسد `READY`. اگر وسط کار قطع شد، همان دستور را دوباره بزنید؛ از همان‌جا ادامه می‌دهد. اجرای دوباره به داده‌ها، کلیدها و تنظیمات دست نمی‌زند.
+## 4. Connect a device
 
-## ۳. وارد شدن
-
-1. روی همان لپ‌تاپ در مرورگر باز کنید: `http://localhost:8090`
-2. ایمیل و رمز را بنویسید. یک عدد روی صفحه می‌بینید.
-3. در یک برگهٔ دیگر `http://localhost:8025` را باز کنید. این صندوق ایمیل محلی است و ایمیل‌ها از لپ‌تاپ بیرون نمی‌روند.
-4. ایمیل تازه را باز کنید، روی پیوند بزنید، همان عدد را بنویسید و تأیید کنید.
-
-این دو صفحه فقط روی خود این لپ‌تاپ باز می‌شوند. از هیچ کامپیوتر دیگری دیده نمی‌شوند.
-
-رمز را فراموش کردید؟ `sudo ontagio reset-password`
-
-## ۴. وصل کردن یک سرویس
-
-**راه ساده (لینوکس):** روی دستگاه این دو خط را بزنید. همه‌چیز با هم نصب می‌شود (عامل اونتاجیو، WireGuard، عامل Wazuh، و اگر لازم باشد Tailscale) و در پایان **یک کد** نشان می‌دهد:
-
-</div>
+**Linux, the easy way.** On the device:
 
 ```sh
 gh repo clone merzmostafaei/ontagio-agent
 ./ontagio-agent/install.sh
 ```
 
-<div dir="rtl">
+It installs the agent, WireGuard, the Wazuh agent and, if needed, Tailscale, and shows **one code**. In Ontagio: Devices → Add a service → paste the code → Connect.
+Leave the window on the device open until it says `DONE`. The code works once; show it to nobody. A new one: the icon "Connect to Ontagio", or `sudo ontagio-agent code`
 
-بعد در اونتاجیو: Services ← Add a service ← کد را بچسبانید ← Connect. پنجرهٔ دستگاه را تا وقتی `DONE` بنویسد نبندید. کد یک بار مصرف است؛ آن را به کسی نشان ندهید. کد تازه: آیکن «Connect to Ontagio» روی دسکتاپ، یا `sudo ontagio-agent code`
+Is the device in another network? Then **both** computers need Tailscale with the same account.
 
-اگر دستگاه در شبکهٔ دیگری است، روی **هر دو** کامپیوتر Tailscale با یک حساب لازم است.
+**macOS, Windows, or to choose the logs yourself:** Devices → Add a service → Other ways. The page leads you step by step.
 
-**راه دیگر (مک، ویندوز، یا انتخاب لاگ‌ها از اول):** در اونتاجیو بروید به **Servicios** (انگلیسی: Services) و دکمهٔ «Añade tu primer servicio» را بزنید. صفحه قدم‌به‌قدم می‌گوید چه کار کنید. راهنمای فارسی برای لینوکس، مک و ویندوز: [connect.fa.md](../agent/docs/connect.fa.md).
+The laptop calls the device, so open no port on your router.
 
-لپ‌تاپ خودش به سرور وصل می‌شود؛ پس روی مودم خانه هیچ پورتی باز نکنید.
+## 5. Everyday use
 
-## ۵. کارهای روزمره
-
-</div>
-
-| کار | دستور |
+| | |
 |---|---|
-| وضعیت همه‌چیز | `sudo ontagio-laptop status` |
-| خاموش کردن اونتاجیو | `sudo ontagio-laptop stop` |
-| روشن کردن دوباره | `sudo ontagio-laptop start` |
-| مردم در «چیز دیگر» چه نوشته‌اند؟ | `sudo ontagio other-items` |
-| صفحهٔ بررسی عامل‌ها (برای تیم اونتاجیو) روشن یا خاموش | `sudo ontagio-laptop staff on` / `off` |
-| اجازه به یک مدل هوش مصنوعی روی همین لپ‌تاپ | `sudo ontagio allow-model on` / `off` |
-| حساب داخلی روشن یا خاموش | `sudo ontagio internal-account on` / `off` |
+| How is everything? | `sudo ontagio-laptop status` |
+| Switch Ontagio off | `sudo ontagio-laptop stop` |
+| Switch it on again | `sudo ontagio-laptop start` |
+| What did people write under "something else"? | `sudo ontagio other-items` |
+| The page where Ontagio's staff reviews agents | `sudo ontagio-laptop staff on` / `off` |
+| Allow an AI model on this laptop | `sudo ontagio allow-model on` / `off` |
+| The internal account | `sudo ontagio internal-account on` / `off` |
 
-<div dir="rtl">
+Everything starts with the laptop, and starts again if it crashes. If you agreed in the installer, the laptop does not sleep while it is plugged in, even with the lid closed. On battery it sleeps as always.
 
-بعد از روشن شدن لپ‌تاپ همه‌چیز خودش شروع می‌شود، و اگر برنامه‌ای خراب شود خودش دوباره بالا می‌آید. وقتی لپ‌تاپ به برق وصل است نمی‌خوابد، حتی با درِ بسته. روی باتری مثل همیشه می‌خوابد.
+When Ontagio is off, your services go on as usual. Events wait on the device (up to 5000) and are sent later. If there were more, the page of that service shows how many were lost.
 
-وقتی اونتاجیو خاموش است، سرویس‌های شما بدون مشکل کار می‌کنند. اتفاق‌ها روی همان سرور منتظر می‌مانند (تا ۵۰۰۰ عدد) و بعد فرستاده می‌شوند. اگر بیشتر شد، تعداد گم‌شده‌ها در صفحهٔ آن سرویس نشان داده می‌شود.
-
-## ۶. به‌روز کردن
-
-</div>
+## 6. Update
 
 ```sh
 cd ~/ontagio
-git fetch --tags
-git checkout phase-2.1
+git checkout main && git pull
 git submodule update --init
 sudo ./deploy/laptop/update.sh
 ```
 
-<div dir="rtl">
+It makes a backup first. If the new version does not work, the old one comes back by itself. Then on each device: `sudo ontagio-agent update`
 
-به‌جای `phase-2.1` نام نسخه‌ای را بنویسید که می‌خواهید (`git tag` همه را نشان می‌دهد). اگر آن نام هنوز وجود ندارد، نسخهٔ تازه‌ای آماده نیست.
+**Back to the version before:** `sudo /opt/ontagio/current/deploy/server/rollback.sh`
 
-اول خودش پشتیبان می‌گیرد. اگر نسخهٔ تازه کار نکند، نسخهٔ قبلی خودش برمی‌گردد. بعد روی هر سرور: `sudo ontagio-agent update`
+### Watch this laptop too
 
-**برگشت به نسخهٔ قبلی:** `sudo /opt/ontagio/current/deploy/server/rollback.sh`
+Devices → Add a service → tick "It is this same computer" and paste the command in its terminal. It needs no tunnel, and Wazuh is not installed for it. Whoever breaks into this computer also reaches Ontagio, so keep Ontagio away from important servers.
 
-از `phase-2` به `phase-1` هیچ داده‌ای گم نمی‌شود. هشدارها و پرونده‌هایی که بعد از به‌روزرسانی آمده‌اند می‌مانند. چیزهایی که فقط نسخهٔ ۲ می‌شناسد (عامل‌ها و کارهایشان) کنار گذاشته می‌شوند و با به‌روزرسانی بعدی برمی‌گردند. اگر در فایل تنظیمات بخش `runner` یا `catalog` نوشته‌اید، قبل از برگشت پاکشان کنید؛ نسخهٔ ۱ این نام‌ها را نمی‌شناسد.
+### AI agents
 
-## ۶٫۰ زیر نظر گرفتن همین کامپیوتر
+Everything works without AI. To use it: **Team → Model and cost**, connect a model with your own key and a monthly limit, test an agent, and give it a level under **Posts**. More: [agents.md](agents.md).
 
-**Servicios** ← «Añadir servicio» ← «Es este mismo ordenador» را علامت بزنید و دستور را در ترمینال همین کامپیوتر بچسبانید. تونل لازم ندارد و Wazuh برایش نصب نمی‌شود. اگر همین کامپیوتر هک شود، مهاجم به خود اونتاجیو هم دسترسی دارد؛ برای سرورهای مهم، اونتاجیو را روی کامپیوتر جدا نگه دارید.
+**A model on this laptop** (for example Ollama): first `sudo ontagio allow-model on` and type `127.0.0.1:11434`; then use the address `http://127.0.0.1:11434/v1` on the page.
 
-## ۶٫۱ عامل‌های هوش مصنوعی (از نسخهٔ phase-2)
-
-همه‌چیز بدون هوش مصنوعی هم کار می‌کند. اگر خواستید: صفحهٔ **Agentes de IA** ← یک مدل وصل کنید (کلید API خودتان و یک سقف ماهانه) ← عامل را از کاتالوگ اضافه کنید ← «Probar» ← بعد در صفحهٔ **SOC** سطح را به آن بدهید.
-
-مدل روی خود لپ‌تاپ (مثلاً Ollama روی پورت ۱۱۴۳۴): اول `sudo ontagio allow-model on` را بزنید و `127.0.0.1:11434` را بنویسید؛ بعد در صفحه آدرس `http://127.0.0.1:11434/v1` را وارد کنید.
-
-**با Claude Code خودتان (بدون کلید API):** در برنامهٔ **Equipo** ← «Modelo y gasto» ← «Claude Code, con tu propia sesión». بعد با کاربر عادی خودتان، **بدون sudo**، این یک دستور:
-
-</div>
+**Your own Claude Code, without an API key:** choose it under Model and cost, then run this as your normal user, **without sudo**:
 
 ```sh
 python3 -B /opt/ontagio/current/helper/ontagio_claude.py connect
 ```
 
-<div dir="rtl">
+The browser opens; allow it in Ontagio. From then on the helper starts when you sign in to the computer. To switch it off: `systemctl --user disable --now ontagio-claude`.
+Your Claude login stays inside Claude Code. Ontagio neither asks for it nor sees it. When the helper is off, alerts go straight to you.
 
-مرورگر باز می‌شود: اگر لازم باشد در Claude وارد می‌شوید، بعد در اونتاجیو «Permitir» را می‌زنید. از آن به بعد برنامهٔ کمکی با هر ورود شما به کامپیوتر خودش روشن می‌شود. خاموش کردن: `systemctl --user disable --now ontagio-claude`.
+**To review agents of the catalog:** run `sudo ontagio add-staff` once (role `admin`, with another e-mail than your own account) and keep the setup code. Then `sudo ontagio-laptop staff on` and open `http://localhost:8091`.
 
-لاگین Claude فقط داخل خود Claude Code می‌ماند. اونتاجیو آن را نمی‌خواهد، نمی‌بیند و ذخیره نمی‌کند. اگر برنامهٔ کمکی روشن نباشد، هشدارها مستقیم به خود شما می‌رسند.
+## 7. Backup
 
-**بررسی عامل‌های کاتالوگ:** یک بار `sudo ontagio add-staff` را بزنید (نقش: `admin`؛ ایمیلی غیر از ایمیل حساب خودتان) و کد راه‌اندازی را نگه دارید. بعد `sudo ontagio-laptop staff on` و در مرورگر همین لپ‌تاپ `http://localhost:8091`. برای خاموش کردن: `sudo ontagio-laptop staff off`.
-
-## ۷. پشتیبان
-
-یک فلش یا دیسک USB وصل کنید و بزنید (به‌جای مسیر نمونه، مسیر فلش خودتان):
-
-</div>
+Plug in a USB disk and use its path:
 
 ```sh
 sudo ontagio-laptop backup /media/$USER/MYUSB
 ```
 
-<div dir="rtl">
+It makes two encrypted files:
 
-دو فایل ساخته می‌شود:
+- `…-data.age`: the data
+- `…-keys.age`: the keys and settings, locked with a password that it asks for
 
-- `…-data.age` : داده‌ها، رمزشده
-- `…-keys.age` : کلیدها (`server.key`، کلید WireGuard، کلید پشتیبان و تنظیمات)، رمزشده با رمزی که همان لحظه می‌پرسد
+**Write that password on paper and keep it somewhere else.** Without it the backup cannot be opened on another laptop, and there is no other way.
 
-**آن رمز را روی کاغذ بنویسید و جای دیگری نگه دارید.** بدون آن رمز، پشتیبان روی لپ‌تاپ دیگر باز نمی‌شود و هیچ راه دیگری نیست.
+Every night an encrypted backup of the data also goes to `/var/backups/ontagio`; the last 14 stay. They are on the disk of this laptop and are lost with it. To send them to a USB disk, change `BACKUP_FOLDER=` in `/etc/ontagio-server/laptop.env`.
 
-هر شب هم یک پشتیبان رمزشده از داده‌ها در `/var/backups/ontagio` ساخته می‌شود و ۱۴ تای آخر می‌ماند. این‌ها روی دیسک همین لپ‌تاپ هستند و اگر دیسک خراب شود از بین می‌روند. برای اینکه روی USB بروند، مسیر را در فایل `/etc/ontagio-server/laptop.env` عوض کنید (`BACKUP_FOLDER=`).
+In Ontagio, **Settings → Backup** shows when the last one was made and where it is. There you can change the time or make one now. If a backup fails or is missing for two days, an alert opens. Deleting and putting back is possible only with the commands of this guide.
 
-در اونتاجیو، **Ajustes ← Copia de seguridad** نشان می‌دهد آخرین پشتیبان کی بوده و کجاست. همان‌جا می‌توانید ساعتش را عوض کنید یا همان لحظه یکی بسازید. اگر پشتیبان خراب شود یا دو روز نیاید، یک هشدار باز می‌شود. پاک کردن و برگرداندن فقط با دستورهای همین راهنما ممکن است.
+## 8. Put a backup back
 
-## ۸. برگرداندن پشتیبان
-
-**روی همین لپ‌تاپ** (فقط فایل داده لازم است):
-
-</div>
+**On the same laptop** (only the data file is needed):
 
 ```sh
 sudo ontagio-laptop restore /full/path/ontagio-…-data.age
 ```
 
-<div dir="rtl">
+**On a new laptop:**
 
-**روی یک لپ‌تاپ تازه:**
+1. Switch the old laptop off and keep it off. Two laptops with the same keys disturb each other.
+2. Install as in part 2. At `Do you have a backup of another Ontagio laptop` answer `y` and give the full paths of both files, then the password of the keys.
+3. The devices connect again by themselves within some minutes.
 
-1. لپ‌تاپ قدیمی را خاموش کنید و خاموش نگه دارید. دو لپ‌تاپ با یک کلید مزاحم هم می‌شوند.
-2. مثل بخش ۲ نصب کنید. وقتی پرسید `Do you have a backup of another Ontagio laptop`، `y` بزنید و مسیر کامل دو فایل را بدهید. بعد رمز کلیدها را می‌پرسد.
-3. سرورها خودشان تا چند دقیقه دوباره وصل می‌شوند. روی آن‌ها کاری لازم نیست.
+The data from before is not deleted; it stays in the database under another name.
 
-داده‌های قبلی پاک نمی‌شوند؛ با نام دیگری در پایگاه داده می‌مانند.
+## 9. If the network blocks UDP
 
-## ۹. اگر شبکه UDP را می‌بندد
+The tunnel (WireGuard) uses UDP: the laptop sends to a port from 51820 to 51839 of the device. Some networks (hotels, universities, companies) block that. The sign: the page says that the server does not answer, although the web works.
 
-تونل WireGuard با UDP کار می‌کند: لپ‌تاپ به پورت ۵۱۸۲۰ تا ۵۱۸۳۹ سرور پیام می‌فرستد. بعضی شبکه‌ها (هتل، دانشگاه، شرکت) این را می‌بندند.
+1. Connect the laptop to a mobile hotspot for a few minutes. If it works there, the network is the reason.
+2. Use another network, or ask its administrator to allow **outgoing** UDP to the address of your server. No incoming port is needed.
+3. If the hotspot does not help, look at the firewall of the server: in the panel of its provider the UDP port from the command (usually 51820) must be open.
 
-نشانه‌ها: صفحه می‌گوید سرور جواب نمی‌دهد، ولی وب‌گردی عادی کار می‌کند.
+After sleep or a change of wifi, the tunnel connects again by itself.
 
-چه کار کنید:
+## 10. If something does not work
 
-1. لپ‌تاپ را چند دقیقه به اینترنت موبایل (hotspot) وصل کنید. اگر وصل شد، مشکل از آن شبکه است.
-2. از شبکهٔ دیگری استفاده کنید، یا از مسئول شبکه بخواهید UDP **خروجی** به آدرس سرور شما را باز کند. پورت ورودی لازم نیست.
-3. اگر با موبایل هم وصل نشد، دیوار آتش سرور را ببینید: در پنل شرکت سرور (مثلاً «Firewall» یا «Security group») باید UDP پورتی که در دستور نوشته شده (معمولاً ۵۱۸۲۰) باز باشد.
-
-بعد از خواب یا عوض شدن وای‌فای، تونل خودش دوباره وصل می‌شود.
-
-## ۱۰. اگر چیزی کار نکرد
-
-</div>
-
-| مشکل | چه کار کنید |
+| Problem | What to do |
 |---|---|
-| صفحه باز نمی‌شود | `sudo ontagio-laptop status` و بعد `journalctl -u ontagio -n 50` |
-| ایمیل ورود نمی‌آید | `systemctl status ontagio-mailpit` |
-| «el túnel no está en marcha» | `systemctl status ontagio-tunnel` |
-| نسخهٔ تازه مشکل دارد | `sudo /opt/ontagio/current/deploy/server/rollback.sh` |
+| The page does not open | `sudo ontagio-laptop status`, then `journalctl -u ontagio -n 50` |
+| No sign-in e-mail | `systemctl status ontagio-mailpit` |
+| "The tunnel is not running" | `systemctl status ontagio-tunnel` |
+| The new version has a problem | `sudo /opt/ontagio/current/deploy/server/rollback.sh` |
 
-<div dir="rtl">
-
-دیسک این لپ‌تاپ رمزگذاری نشده است. هرکس لپ‌تاپ را در دست داشته باشد می‌تواند داده‌ها را بخواند؛ جای امنی بگذارید.
-
-</div>
+The installer does not encrypt the disk. If yours is not encrypted, whoever holds the laptop can read the data: keep it in a safe place.
