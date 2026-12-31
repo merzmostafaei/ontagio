@@ -258,6 +258,7 @@ class Runner:
                 raise SystemExit(f"config: runner.{k} must be a whole number from 1 to {high}")
         self.db, self.keys, self.demo, self.models = ctx.db, ctx.keys, ctx.demo, models.Models(ctx)
         self.apps = lookups.Apps(ctx)
+        self.about_backup = lambda org: None            # backups.py puts itself here
         self.seconds, self.per_hour = c["timeout_seconds"], c["runs_per_hour"]
         self.slots, self.tasks, self.closing, self.forgot, self.trials = asyncio.Semaphore(c["at_once"]), {}, False, -3600, {}
 

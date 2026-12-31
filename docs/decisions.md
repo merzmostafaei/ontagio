@@ -445,6 +445,9 @@ history keeps it with name and time. The clock and the reminders keep following 
 | L.20 | The tunnel carries packets of at most 1200 bytes | They must fit inside Tailscale (1280) | `device()` in `tunnel.py` |
 | L.21 | The icon opens a window that runs as the normal user; `pkexec` starts only the installer. They speak over a pipe with a few fixed words | A window with root rights would be a large thing to trust. What the window shows as a code or opens as a link is checked | `agent/linux/window.py`, `tests/test_window.py` |
 | L.22 | The page may ask for the sign-in to Tailscale. The app only makes an empty file; the root service starts `tailscale up` and hands back the link of Tailscale's own page | The app keeps no rights over the network. No password, key or token of Tailscale passes through Ontagio, and the link is not stored in the database | `Tailscale` in `tunnel.py`, `tailscale_sign_in()` |
+| L.23 | The page may choose the time of the daily backup and ask for one, nothing else. The app writes both down; a root service checks them | Ontagio keeps no right over backups, so whoever takes over the page cannot delete, move or put back one | `backups.py`, `deploy/laptop/backups.py`, `test_backups.py` |
+| L.24 | No agent makes or judges the backup; a fixed rule opens the alert, and the SOC manager only reads the state | Whether a backup is there is a yes or no: a rule is exact and costs nothing. Decided with the owner | `Backups.watch()`, `about()` |
+| L.25 | Only the internal account, or the only company, sees the backup | It holds all companies of the installation | `Backups.find_owner()` |
 
 ## Phase 2: people and AI agents
 

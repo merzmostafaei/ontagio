@@ -1,0 +1,11 @@
+[Unit]
+Description=Ontagio, sets the time of the daily backup or starts one
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 -IB /opt/ontagio/current/deploy/laptop/backups.py wish
+UMask=0022
+NoNewPrivileges=yes
+ProtectHome=yes
+PrivateTmp=yes
+RestrictAddressFamilies=AF_UNIX

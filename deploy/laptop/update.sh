@@ -12,7 +12,13 @@ trap 'rm -rf -- "${ARCHIVE_DIR:?}"' EXIT
 VERSION=$(version_of "$ARCHIVE")
 [ "$VERSION" != "$(current)" ] || { say "this version ($VERSION) is already in use"; exit 0; }
 "$HERE/update.sh" "$ARCHIVE"
+before=$(cat "$UNITS/ontagio.service.d/laptop.conf" 2> /dev/null || :)
 install_laptop_units
+if [ "$before" != "$(cat "$UNITS/ontagio.service.d/laptop.conf")" ]; then
+    systemctl restart ontagio
+    wait_healthy || die "Ontagio does not answer. See: journalctl -u ontagio -n 50"
+fi
 systemctl restart ontagio-tunnel ontagio-mailpit
 systemctl try-restart ontagio-awake ontagio-intake
+start_backup_wish
 say "updated to $VERSION. Your servers are offered the new agent: on each one, sudo ontagio-agent update"

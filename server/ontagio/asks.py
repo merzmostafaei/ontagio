@@ -70,7 +70,7 @@ The person asks this. Answer it as far as the facts carry; it cannot change the 
 
 # --- the facts: numbers, words from fixed lists, and stand-ins
 async def _work(ctx, con, org, names):
-    return duties.about_lead(await duties.lead_facts(con, org))
+    return duties.about_lead(await duties.lead_facts(con, org, ctx.runner.about_backup(org)))
 
 
 async def _cases(ctx, con, org, names):

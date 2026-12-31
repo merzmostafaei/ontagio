@@ -26,7 +26,7 @@ WORDS = {
     "ssh_success_after_failures": f"ssh intrusion {_LOGIN}", "service_errors": "errores errors servicio service", "failed_starts": "maquinas arranque machines start boot",
     "service_down": "servicio caido service down offline parado stopped", "new_port": "puerto nuevo abierto new open port",
     "disk_high": "disco lleno disk full espacio space", "file_changed": "archivo fichero sistema file system changed cambiado",
-    "malware_suspected": "virus malware programa malicioso", "agent_silent": "agente sin señal silencioso silent agent offline caido",
+    "malware_suspected": "virus malware programa malicioso", "backup_missing": "copia de seguridad respaldo backup falta missing failed", "agent_silent": "agente sin señal silencioso silent agent offline caido",
     "bad_address": "lista negra peligrosa conocida blacklist blocklist bad ip threat amenaza",
     "signin_denied": "contraseña password ontagio", "second_factor_guessing": "codigo code 2fa segundo factor",
 }

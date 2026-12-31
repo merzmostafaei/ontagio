@@ -350,6 +350,23 @@
    ]
   },
   {
+   "id": "backup_missing",
+   "basic": true,
+   "count": 1,
+   "severity": "medium",
+   "code": true,
+   "account": true,
+   "what": ["La copia de seguridad de Ontagio ha fallado, o no hay ninguna buena desde hace dos días.", "The backup of Ontagio failed, or there has been no good one for two days."],
+   "why": [
+    "Si el disco se rompe o alguien cifra este ordenador, solo una copia devuelve los datos. El RGPD pide poder recuperarlos.",
+    "If the disk breaks or somebody encrypts this computer, only a backup brings the data back. The GDPR asks that you can restore them."
+   ],
+   "next": [
+    "Mira Ajustes → Copia de seguridad: dice el motivo. Conecta el disco si falta y pulsa «Hacer una ahora». Si vuelve a fallar, en el ordenador de Ontagio: journalctl -u ontagio-laptop-backup",
+    "Look at Settings → Backup: it says the reason. Connect the disk if it is missing and press “Make one now”. If it fails again, on the computer of Ontagio: journalctl -u ontagio-laptop-backup"
+   ]
+  },
+  {
    "id": "signin_denied",
    "basic": true,
    "count": 1,

@@ -2,8 +2,8 @@
 Description=Ontagio, daily encrypted backup
 
 [Timer]
+# Another time from the page lies beside this file, in ontagio-laptop-backup.timer.d (backups.py).
 OnCalendar=*-*-* 03:30:00
-RandomizedDelaySec=15min
 # A laptop that was off at that time makes it when it is on again.
 Persistent=true
 

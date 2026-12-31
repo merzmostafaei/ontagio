@@ -669,7 +669,7 @@ async def test_rights(w):
     assert w.con.execute("SELECT org_id FROM alert_sends WHERE state='waiting' GROUP BY 1").fetchall() == [(1,)]
 
 
-LATER = ("0002", "0010", "0012", "0013", "0018", "0019", "0020", "0021", "0022", "0023", "0024", "0025", "0026", "0028", "0029", "0030", "0031", "0032", "0033")
+LATER = ("0002", "0010", "0012", "0013", "0018", "0019", "0020", "0021", "0022", "0023", "0024", "0025", "0026", "0028", "0029", "0030", "0031", "0032", "0033", "0034")
 
 
 def test_0002_runs_before_the_later_files(cluster, tmp_path):

@@ -15,7 +15,10 @@ set -e
 HERE=$(cd "$(dirname "$0")" && pwd)
 case "${2:-}" in ''|/*|-*) FILE=${2:-} ;; *) FILE="$PWD/$2" ;; esac
 cd "$HERE"
-[ -x .venv/bin/python ] || { uv venv -q .venv; uv pip install -q --python .venv/bin/python --require-hashes -r server/requirements-test.txt; }
+if [ ! -x .venv/bin/python ]; then
+  if command -v uv > /dev/null; then uv venv -q .venv; uv pip install -q --python .venv/bin/python --require-hashes -r server/requirements-test.txt
+  else python3 -m venv .venv; .venv/bin/pip install -q --disable-pip-version-check --require-hashes -r server/requirements-test.txt; fi
+fi
 PY="$HERE/.venv/bin/python"; cd server
 case "${1:-serve}" in
   serve) exec "$PY" -m ontagio serve ;;

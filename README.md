@@ -1,54 +1,159 @@
+<div align="center">
+
 # Ontagio
 
-Security operations and GDPR/AEPD compliance for products built with AI. Plan and decisions: `docs/plan.md`. What is missing or untested: `docs/todo.md`. Original designs: `design/`.
+**Your own security desk, on your own computer.**<br>
+It watches your servers, explains every alert in plain words, and helps with the 72 hours of the GDPR.
 
-## Start
+[Try the demo](#try-it-in-two-minutes) · [Install](#install) · [Connect a server](#connect-your-first-server) · [Everyday use](#everyday-use) · [Privacy](#what-leaves-your-servers)
 
-```bash
-./run.sh demo         # invented data, thrown away at the next start; prints the address and a password
-./run.sh add-user     # create your company and user (asks for a password)
-./run.sh              # the real console, http://localhost:8090     (Ctrl+C ends it)
-./run.sh staff        # the app of Ontagio's own staff, http://localhost:8091 (first: ./run.sh add-staff); staff-demo: with invented data
-./run.sh stop         # stops everything that this folder started, also the database
-./run.sh backup       # one file in server/data/backups/;  ./run.sh restore FILE  brings it back and keeps what was there
-./run.sh test         # automatic tests, on a throw-away database
-(cd web/dev && npm ci) && node web/dev/check.mjs   # check in Chrome, pictures in web/dev/shots/
+<img src="docs/img/desktop.png" alt="The desktop of Ontagio: agent team, alerts, tickets and a map of the network" width="900">
+
+<sub>All pictures show the demo. Its data is invented.</sub>
+
+</div>
+
+> [!IMPORTANT]
+> Ontagio is in a **test phase**. Use it to try things out, not yet to protect real customers. What is missing or untested is listed openly in [docs/todo.md](docs/todo.md).
+
+## What it does
+
+| | |
+|---|---|
+| 🔔 **Finds trouble** | Password guessing, a sign-in after many failures, new open ports, services that stop, full disks, changed system files |
+| 💬 **Explains it** | Each alert says what happened, why it matters and what to do now |
+| 🤖 **Lets AI help** | Agents sort and investigate alerts. They only suggest: **a person always decides** |
+| ⏱️ **Counts the 72 hours** | If personal data got out, it keeps the clock and prepares the draft for the AEPD. It never sends it |
+| 💾 **Keeps a backup** | Encrypted, every day, with an alert if one fails |
+
+It speaks Spanish and English, and works without AI too.
+
+## Try it in two minutes
+
+Nothing is installed as a service, and the data is thrown away at the next start.
+
+```sh
+sudo apt install -y git python3-venv postgresql
+git clone https://github.com/merzmostafaei/ontagio.git
+cd ontagio
+./run.sh demo
 ```
 
-It needs the PostgreSQL package of the system (Ubuntu/Debian: `sudo apt install postgresql`), but not its running server: Ontagio
-makes a private cluster in `server/data/pg`, only on 127.0.0.1, on a free port from 5544 up. Its passwords are written to
-`config/ontagio.local.json` (not in git). **Keep `server/data/`, `server/data/server.key` and that settings file together.**
-If `server.key` is missing or is not the one of this data, Ontagio stops and asks for the right one; a restore changes nothing then.
-**Only if it is lost for good:** `./run.sh new-key` makes a new one. It removes everybody's authenticator app and recovery codes;
-then run `./run.sh reset-2fa` for each person of the staff. The old lines of the sign-in log can no longer be checked. To bring
-back a backup without its key: `./run.sh restore FILE --key-lost`, then `new-key`.
-Data of the first versions (SQLite): put its `server.key` into `server/data/`, then `./run.sh import-sqlite FILE`.
+It prints an address and a password. Open the address, sign in, and find the invented sign-in e-mail at `http://localhost:8090/demo/mail`.
 
-Second step of the sign-in: without a mail account the messages are only saved, in `server/data/mail/` (demo: http://localhost:8090/demo/mail).
-Other local commands: `./run.sh add-staff`, `reset-2fa`, `reset-password`, `check-log`, `deactivate-user`, `erase-user`, `deactivate-org`. Settings: `config/ontagio.example.json`.
-Before a commit: `./secrets-check.sh`.
+<sub>If GitHub refuses the download, the repository is private for you: ask for access, then run `sudo apt install gh && gh auth login` once. This also counts for the steps below.</sub>
 
-It listens only on this machine. How the parts fit together: `server/ontagio/features.py` and `web/parts/README.md`.
+## Install
 
-## On a laptop that runs all day
+On a computer that can stay on, with **Ubuntu 24.04** or **Parrot OS 7**, or newer.
 
-`sudo ./deploy/laptop/install.sh` on a fresh Ubuntu 24.04 or Parrot OS 7 (clone with `--recurse-submodules --branch phase-2.1`). Install, sign in, update, backup, restore: `docs/laptop.md` (Persian). To test the newest version, `main`, with Wazuh manager and agent: `docs/local-test.md`.
+| | With Wazuh | Without |
+|---|---|---|
+| Memory | 8 GB, better 16 | 2 GB |
+| Free disk | 40 GB | 15 GB |
+| Processor | 4 cores | 2 cores |
 
-## Connect a service
+[Wazuh](https://wazuh.com) is a free program that notices when system files change. Everything else works without it.
 
-In Ontagio open **Servicios**, then "Añade tu primer servicio", and follow the page. It gives one command for Linux, macOS or Windows; the program itself is in
-its own repository, `ontagio-agent`, here as the submodule `agent/`. The agent only reads. It sends kinds of events, times, services, remote addresses,
-open ports and disk/CPU/memory use; never log lines, user names or session ids.
+```sh
+git clone --recurse-submodules https://github.com/merzmostafaei/ontagio.git
+cd ontagio
+sudo ./deploy/laptop/install.sh          # add --without-wazuh for the small version
+```
 
-## Works now
+The installer asks before each change and ends with **`READY`**. If it stops halfway, run the same command again.
 
-Two-step sign-in (e-mail approval with a number, code, or authenticator app), remembered devices, several companies kept apart, agents, detection rules, a daily public list of bad addresses compared on this computer (`docs/watch.md`), tickets L1/L2/L3 with a person for each level, breach cases with the 72 h clock,
-the separate app for Ontagio's own staff (`docs/staff.md`), alerts by e-mail and Telegram (off until you give them an account: `docs/alerts.md`), AEPD draft with approval and PDF, the dashboard with saved layout, ES/EN, activity log.
+**Then sign in:**
 
-Also built, but tried only with stand-ins (`docs/report.md`): AI agents for L1 to L3, compliance and the SOC manager with their catalog (`docs/agents.md`; everything also works without them), the MCP server, the Wazuh intake, WireGuard templates, the response
-console (simulation only), plans with a mock payment provider, and the files for a server (`docs/deploy.md`). AI, alerts and payments are off until you turn them on.
+1. Open **http://localhost:8090** on that computer and type your e-mail and password. You see a number.
+2. Open **http://localhost:8025**, the mailbox of this computer, and click the link in the new message.
+3. Type the number there. Done.
 
-## Not done
+## Connect your first server
 
-No real payment provider, no sign-up by strangers, no command is ever carried out on a client's server.
-Not ready for real customers: it has only run in test containers, no person from outside has reviewed its security, and the AEPD draft needs a review by a data protection officer.
+**1. On the server** (Linux), run:
+
+```sh
+git clone https://github.com/merzmostafaei/ontagio-agent.git
+./ontagio-agent/install.sh
+```
+
+It ends with **one code**. The code works once; show it to nobody.
+
+**2. In Ontagio**, open **Devices → Add a service**, paste the code and press **Connect**.
+
+That is all. Ontagio calls the server through an encrypted tunnel, so you open no port on your router. Is the server in another network? Then both computers need the free program [Tailscale](https://tailscale.com).
+
+For macOS and Windows, choose **Other ways** on the same page. Those two installers have not been tried on real computers yet.
+
+## Everyday use
+
+### An alert arrives
+
+<img src="docs/img/alert.png" alt="An alert: what happened, why it matters, what to do now" width="900">
+
+Read the green box first. Then choose: **Close: resolved**, **False alarm**, or pass it to another level. Were personal data affected? Open a breach case from the same window, and the 72-hour clock starts.
+
+### Let AI agents help
+
+<img src="docs/img/team.png" alt="The team: an agent with the app Shodan on level L1, people on L2 and L3" width="900">
+
+1. Open **Team → Model and cost** and connect your own AI: Claude, another provider, or a model on your computer. Set a limit for the money.
+2. Drag an agent onto a level: **L1** sorts, **L2** investigates, **L3** prepares the decision.
+3. Drag an **app** onto the agent if it may look things up, for example an address in Shodan.
+4. Press **✦** on any widget to ask what it means.
+
+### See which system files changed
+
+<img src="docs/img/wazuh.png" alt="The Wazuh page: changed files with time, service and level" width="900">
+
+Many changes at once are normal after a system update.
+
+### Useful commands
+
+| On the computer of Ontagio | |
+|---|---|
+| `sudo ontagio-laptop status` | Is everything running? |
+| `sudo ontagio-laptop stop` / `start` | Switch Ontagio off or on |
+| `sudo ontagio-laptop backup /media/…/USB` | Backup to a USB stick, with the keys. **Write the password down somewhere else** |
+| `sudo ontagio reset-password` | Forgot your password |
+
+| On a connected server | |
+|---|---|
+| `sudo ontagio-agent status` | Is it sending? |
+| `sudo ontagio-agent update` | Install the newest agent |
+| `sudo ontagio-agent code` | A new code, to connect it again |
+
+**Update Ontagio.** It makes a backup first, and goes back by itself if the new version does not start:
+
+```sh
+cd ontagio && git pull && git submodule update --init
+sudo ./deploy/laptop/update.sh
+```
+
+## What leaves your servers
+
+| Sent to your Ontagio | Never sent |
+|---|---|
+| Kind of event, time, name of the service | Lines or text of your logs |
+| The address it came from | User names, messages, calls |
+| Open ports, use of disk, memory and processor | Passwords and keys |
+| Paths of changed system files, with Wazuh | What is inside those files |
+
+- Your data stays on the computer where you installed Ontagio.
+- An AI model reads only numbers, fixed words and stand-ins such as `ADDRESS-1`. An app such as Shodan gets the public address it looks up, and only after you agreed.
+- Ontagio only watches. It runs no command on your servers and blocks nothing.
+
+## Something does not work?
+
+| | |
+|---|---|
+| The page looks old after an update | `Ctrl` + `Shift` + `R` |
+| No sign-in e-mail | It is at http://localhost:8025, not in your normal mailbox |
+| A server is silent | On that server: `sudo ontagio-agent status` |
+| Wazuh shows nothing | Its page says why, and which command helps |
+| Anything else | `sudo ontagio-laptop status`, then `journalctl -u ontagio -n 50` |
+
+## Read more
+
+[Laptop guide in Persian](docs/laptop.md) · [AI agents](docs/agents.md) · [What is watched](docs/watch.md) · [Alerts by e-mail and Telegram](docs/alerts.md) · [On a server](docs/deploy.md) · [For developers](docs/development.md)

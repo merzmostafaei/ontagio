@@ -29,6 +29,12 @@ docker_packages() {
     case "$1" in parrot) echo "docker.io docker-cli apparmor docker-compose" ;; *) echo "docker.io docker-compose-v2" ;; esac
 }
 
+# The page may choose the time of the backup and ask for one. After the units are there.
+start_backup_wish() {
+    systemctl enable -q --now ontagio-backup-wish.path
+    systemctl start ontagio-backup-wish.service || say "the page Settings cannot change the backup yet. See: journalctl -u ontagio-backup-wish"
+}
+
 install_laptop_units() {
     for unit in "$OPT"/current/deploy/laptop/systemd/*; do install -m 644 "$unit" "$UNITS/"; done
     mkdir -p "$UNITS/ontagio.service.d"

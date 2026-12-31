@@ -16,6 +16,8 @@
   "badlist": {"on": true, "url": "https://raw.githubusercontent.com/stamparm/ipsum/master/levels/3.txt", "hours": 24},
   "_lookups": "docs/agents.md, Apps. Where the apps of the agents look up a public address. Nothing is asked until a person gives an agent an app.",
   "lookups": {"shodan_url": "https://internetdb.shodan.io", "registry_url": "https://data.iana.org/rdap"},
+  "_backups": "Only on a laptop, and set by its installer: where the daily backup writes what it did. Leave it empty.",
+  "backups": {"state": "", "wanted": "/run/ontagio/backup.json"},
   "_response": "own_addresses: the public addresses or networks of this Ontagio server; nobody may ask to block them. minutes: how long a request waits for approval.",
   "response": {"own_addresses": [], "minutes": 30},
   "_mcp": "docs/mcp.md. per_minute: requests per key. origins: other web pages that may send requests, for example https://ai.your-domain.es; normally none.",

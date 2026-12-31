@@ -16,6 +16,16 @@ trap clean EXIT
 trap 'exit 130' INT TERM HUP
 temp() { TEMP=$(mktemp -d /dev/shm/ontagio-XXXXXX); }           # memory, not the disk
 
+# For the page Settings. That it cannot be written must not spoil a good backup.
+tell() { python3 -IB "$HERE/backups.py" "$@" || say "the page will not show this backup"; }
+WHY=failed
+daily_end() {
+    code=$?
+    clean
+    [ "$code" -eq 0 ] || tell failed "$WHY"
+    exit "$code"
+}
+
 folder() { sed -n 's/^BACKUP_FOLDER=//p' "$KEYS/laptop.env" | tail -n 1; }
 encrypted_data() {      # sets FILE
     mkdir -p "$1"
@@ -30,7 +40,7 @@ encrypted_data() {      # sets FILE
 case "${1:-}" in
     status)
         bad=0
-        for u in ontagio ontagio-staff ontagio-tunnel ontagio-mailpit ontagio-awake ontagio-laptop-backup.timer ontagio-manager ontagio-intake; do
+        for u in ontagio ontagio-staff ontagio-tunnel ontagio-mailpit ontagio-awake ontagio-laptop-backup.timer ontagio-backup-wish.path ontagio-manager ontagio-intake; do
             systemctl is-enabled "$u" > /dev/null 2>&1 || { echo "$u: not used"; continue; }
             state=$(systemctl is-active "$u" || :)
             [ "$state" = active ] || bad=1
@@ -71,17 +81,21 @@ case "${1:-}" in
             *) die "usage: ontagio-laptop staff on | off" ;;
         esac ;;
     backup-daily)
+        trap daily_end EXIT
+        tell start
         take_lock
         to=$(folder)
         # A disk that is not plugged in must not turn into a folder on this one.
-        case "$to" in /media/*|/mnt/*|/run/media/*) [ -d "$to" ] || die "$to is not there. Is the disk plugged in? No backup was made." ;; esac
+        case "$to" in /media/*|/mnt/*|/run/media/*) [ -d "$to" ] || { WHY=no_disk; die "$to is not there. Is the disk plugged in? No backup was made."; } ;; esac
         encrypted_data "$to"
+        tell ok "$FILE"
         ls -- "$to" | grep -E '^ontagio-[0-9]{8}-[0-9]{6}-data\.age$' | sort -r | tail -n +15 | while read -r old; do rm -f -- "${to:?}/${old:?}"; done ;;
     backup)
         take_lock
         to=${2:-$(folder)}
         case "$to" in /*) ;; *) die "give the full path of the folder" ;; esac
         encrypted_data "$to"
+        tell ok "$FILE"
         file=$to/ontagio-$(date +%Y%m%d-%H%M%S)-keys.age
         temp
         mkdir "$TEMP/keys"

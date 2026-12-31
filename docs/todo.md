@@ -11,7 +11,8 @@ Most important first. "Untested" means: written, but never run in the real thing
 4. **Untested: Windows installer.** Only its syntax was read. Tasks, permissions, WireGuard and the event log were never run.
 5. **Untested: macOS installer.** Never run.
 6. **The disk of the laptop is not encrypted** (decided for now). Whoever holds the laptop can read the data.
-7. **The nightly backup stays on the same disk** until its folder is changed to a USB disk (docs/laptop.md, part 7).
+7. **The nightly backup stays on the same disk** until its folder is changed to a USB disk (docs/laptop.md, part 7). The card in the settings says so.
+    **Untested on a real laptop:** the card's time and button. The part that runs as root (`deploy/laptop/backups.py`) ran only with stand-ins for systemd.
 8. **Nobody is told when the laptop itself is off.** Nothing outside watches it.
 9. **E-mails stay on the laptop** (Mailpit). A real mail account is needed to reach a person who is not at the laptop.
 10. **Untested: a real AI.** The agents ran only against an invented server on the same computer. Never tried: Claude's API with a real key, any local model (Ollama, LM Studio, vLLM), a connected Claude over MCP, the real GitHub API.
@@ -49,6 +50,6 @@ Most important first. "Untested" means: written, but never run in the real thing
 28. The e-mail alerts have their own language setting (Guide, alerts); a switch of the interface language does not change it.
 29. The list of `reason` words (37) was written by hand. Words that a real service uses may be missing; they show as `other` with a count on the page of the service.
 30. A few errors of the server that no page knows show their code after "It could not be done".
-31. **Not built: alerts about backups** of the services (a backup that failed or did not come). Ontagio's own backup tells the operator. Also not built: bad links (Ontagio collects no links) and vulnerabilities.
+31. **Not built: alerts about backups** of the services (a backup that failed or did not come). For Ontagio's own backup on a laptop there is an alert; on a server (`deploy/server`) the operator gets an e-mail. Also not built: bad links (Ontagio collects no links) and vulnerabilities.
 32. **Untested: the agents for compliance and the SOC manager with a real model.** They ran only against a stand-in.
 33. **Look-ups: only Shodan InternetDB and the address registry are built** (docs/agents.md, Apps), never tried with a real model. InternetDB is free for non-commercial use only: before Ontagio is sold, get a paid plan or remove it. Not built: VirusTotal and AbuseIPDB (each needs a key), a page that a person adds, web search.

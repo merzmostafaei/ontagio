@@ -645,6 +645,8 @@ async function desktop(browser) {
   await p.keyboard.press('Escape'); await p.keyboard.press('Control+k'); await p.fill('#osq', 'ajus'); await p.keyboard.press('Enter'); await p.waitForSelector(`${win('settings')} #settings`);
   await p.fill('#fDpo', 'dpo@example.com'); await p.click(`${win('settings')} #settings button`);
   await until('a form inside a window saves', async () => (await p.textContent('#toast')).includes('Guardado'));
+  check('Backup: the card says how it is', await p.getAttribute('#bkState', 'data-state') === 'good' && await p.isVisible('#bkDisk')); await p.fill('#bkAt', '21:45'); await p.click('#bkForm button.btn:not([type=button])');
+  await until('Backup: another time is kept', async () => await p.getAttribute('#bkAt', 'value') === '21:45'); await p.locator('#backups').scrollIntoViewIfNeeded(); await pic('backups');
   await p.click(`${win('settings')} [data-os=close]`);
   for (const id of ['team', 'alerts', 'hosts', 'wazuh', 'mine', 'vpn', 'console', 'guide', 'plans', 'people', 'devices']) { await inicio(); await p.click(`#osres .apg [data-v=${id}]`); await p.waitForSelector(`${win(id)} .bd .sec, ${win(id)} .bd .team`); }
   check('every app opens', await p.locator('#os .win').count() === 11);

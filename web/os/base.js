@@ -33,7 +33,7 @@ export const APPS = [
   {id: 'vpn', page: 'vpn', name: ['VPN', 'VPN'], also: 'tunel tunnel wireguard conexion claves keys'},
   {id: 'guide', page: 'guia', name: ['Guía', 'Guide'], also: 'ayuda help manual mcp empezar'},
   {id: 'console', page: 'respuesta', name: ['Consola', 'Console'], note: ['simulación', 'simulation'], also: 'terminal comandos commands respuesta response'},
-  {id: 'settings', page: 'ajustes', name: ['Ajustes', 'Settings'], also: 'configuracion opciones preferencias cuenta options'},
+  {id: 'settings', page: 'ajustes', name: ['Ajustes', 'Settings'], also: 'configuracion opciones preferencias cuenta options copia seguridad respaldo backup'},
   {id: 'plans', page: 'planes', name: ['Plan', 'Plan'], also: 'precio facturacion pago billing price suscripcion'},
   {id: 'people', page: 'personas', name: ['Personas', 'People'], also: 'usuarios users acceso access'},
   {id: 'devices', page: 'dispositivos', name: ['Mis dispositivos', 'My devices'], also: 'navegadores browsers sesiones'},

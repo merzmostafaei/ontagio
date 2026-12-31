@@ -56,8 +56,8 @@ def load():
 
 
 def from_environment(cfg):
-    """Two secrets may come from outside the file. Nothing here is ever written back to it."""
-    for name, group, key in (("ONTAGIO_MAIL_PASSWORD", "mail", "password"), ("ONTAGIO_TELEGRAM_TOKEN", "alerts", "telegram_token")):
+    """Two secrets, and where a laptop keeps the state of its backup, may come from outside the file. Nothing here is ever written back to it."""
+    for name, group, key in (("ONTAGIO_MAIL_PASSWORD", "mail", "password"), ("ONTAGIO_TELEGRAM_TOKEN", "alerts", "telegram_token"), ("ONTAGIO_BACKUP_STATE", "backups", "state")):
         if os.environ.get(name):
             cfg = cfg | {group: cfg[group] | {key: os.environ[name]}}
     return cfg

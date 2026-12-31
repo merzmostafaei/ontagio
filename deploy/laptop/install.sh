@@ -126,6 +126,7 @@ if ! systemctl is-enabled ontagio-tunnel > /dev/null 2>&1; then
 fi
 systemctl enable -q ontagio ontagio-tunnel ontagio-mailpit ontagio-laptop-backup.timer
 systemctl start ontagio-tunnel ontagio-mailpit ontagio-laptop-backup.timer
+start_backup_wish
 if ! systemctl is-enabled ontagio-awake > /dev/null 2>&1; then
     if ask "Keep the laptop awake while it is plugged in, also with the lid closed? On battery it sleeps as always"; then systemctl enable -q --now ontagio-awake
     else say "then Ontagio does not watch while the laptop sleeps. To change it: sudo systemctl enable --now ontagio-awake"; fi

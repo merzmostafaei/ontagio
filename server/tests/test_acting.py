@@ -20,6 +20,7 @@ CHANGES = {
     f"/api/services/{N}/command": ("services/1/command", {}), f"/api/services/{N}/cancel": ("services/1/cancel", {}),
     f"/api/services/{N}/has": ("services/1/has", {"has": ["voice"], "other": "x"}),
     "/api/settings": ("settings", {"org": "Late", "dpo": "x"}),
+    "/api/backups": ("backups", {"action": "time", "at": "04:00"}),
     "/api/layout": ("layout", {"layout": {"late": 1}}),
     "/api/desk": ("desk", {"action": "new", "name": "late"}),
     "/api/alerts/{job}": ("alerts/settings", {"email_on": True, "min_severity": "low", "lang": "es"}),
@@ -75,6 +76,7 @@ async def ready(w, monkeypatch):            # noqa: F811
     """Ana is signed in, and for each of these requests there is something to change."""
     await w.history()
     monkeypatch.setattr(w.ctx.alerts, "ready", lambda channel: True)
+    w.ctx.backups.owner, w.ctx.backups.demo = 1, True          # a laptop of company one, without its files
     w.con.execute("INSERT INTO alert_settings(org_id,email_on) VALUES(1,true)")
     w.con.execute("INSERT INTO tickets(org_id,agent_id,number,rule,dedupe,severity,stage,count,first_ts,last_ts,data,hint) VALUES(1,1,4,'service_down','service_down:1:late','medium','L2',1,now(),now(),'{}','recovered')")
     catalog.put_ours(w.con)

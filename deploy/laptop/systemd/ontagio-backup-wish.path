@@ -1,0 +1,8 @@
+[Unit]
+Description=Ontagio, notices when the page asks for a backup or another time
+
+[Path]
+PathChanged=/run/ontagio/backup.json
+
+[Install]
+WantedBy=multi-user.target

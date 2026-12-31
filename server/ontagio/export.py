@@ -32,7 +32,7 @@ NAMES = {
     "signin_refused": ("Muchos inicios de sesión rechazados", "Many refused sign-ins"), "ssh_success_after_failures": ("Entrada por SSH tras varios fallos", "SSH sign-in after several failures"),
     "service_errors": ("Errores repetidos del servicio", "Repeated service errors"), "failed_starts": ("Máquinas que no arrancan", "Machines that fail to start"),
     "service_down": ("Servicio caído", "Service down"), "new_port": ("Nuevo puerto abierto", "New open port"), "disk_high": ("Disco casi lleno", "Disk almost full"),
-    "agent_silent": ("Agente sin señal", "Silent agent"), "file_changed": ("Archivo del sistema cambiado", "System file changed"),
+    "agent_silent": ("Agente sin señal", "Silent agent"), "backup_missing": ("Falta la copia de seguridad", "The backup is missing"), "file_changed": ("Archivo del sistema cambiado", "System file changed"),
     "malware_suspected": ("Posible programa malicioso", "Possible malicious program"),
     "signin_denied": ("Alguien conoce una contraseña de Ontagio", "Somebody knows an Ontagio password"),
     "second_factor_guessing": ("Alguien prueba códigos con una contraseña correcta", "Somebody with the right password is guessing codes"),

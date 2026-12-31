@@ -84,11 +84,11 @@ async def open_cases(con, org, incident=None):
     return [{"id": i["id"], "ticket_id": i["ticket_id"]} | cases.incident_view(i, dpo, []) for i in found]
 
 
-async def lead_facts(con, org):
+async def lead_facts(con, org, backup=None):
     d = await desk(con, org)
     levels = {r["level"]: "an agent, with a person who decides" if r["install_id"] else "a person" for r in await rows(con, "SELECT level,install_id FROM soc_levels WHERE org_id=%s", (org,))}
     quiet = await one(con, "SELECT count(*) AS n,count(*) FILTER (WHERE last_seen<%s) AS silent FROM agents WHERE org_id=%s AND revoked IS NULL AND last_seen IS NOT NULL", (ago(300), org))
-    return d | {"levels": levels, "cases": await open_cases(con, org), "services": quiet}
+    return d | {"levels": levels, "cases": await open_cases(con, org), "services": quiet, "backup": backup}
 
 
 async def case_facts(con, org, r, c):
@@ -109,7 +109,7 @@ def about_lead(f):
             "open_alerts_left_out": max(0, len(f["open"]) - MOST_ALERTS), "hours_until_too_slow": SLOW, "last_7_days": f["week"],
             "rules_last_30_days": [{k: r[k] for k in ("rule", "opened", "closed", "false_alarms")} | {"mostly_false_alarms": r["noisy"]} for r in f["rules"]],
             "breach_cases": [{"case": c["number"], "hours_left_of_72": hours(c["deadline"], t), "missing_facts": len(c["missing"])} for c in f["cases"]],
-            "who_does": {l: f["levels"].get(l, "a person") for l in agents_format.LEVELS}, "servers": f["services"]["n"], "servers_without_signal": f["services"]["silent"]}
+            "who_does": {l: f["levels"].get(l, "a person") for l in agents_format.LEVELS}, "servers": f["services"]["n"], "servers_without_signal": f["services"]["silent"]} | ({"backup_of_ontagio_itself": f["backup"]} if f.get("backup") else {})
 
 
 def about_case(f, names, tools):
@@ -321,7 +321,7 @@ async def look(r, con, org, level, by=None, number=None):
         if not by and await one(con, "SELECT 1 FROM agent_duties WHERE org_id=%s AND install_id=%s AND sample='' AND incident_id IS NOT DISTINCT FROM %s AND (state='answered' AND asked_at>%s OR asked_at>%s)",
                                 (org, i["id"], c and c["id"], ago(every), ago(AGAIN))):
             continue
-        facts = await lead_facts(con, org) if level == "LEAD" else await case_facts(con, org, r, c)
+        facts = await lead_facts(con, org, r.about_backup(org)) if level == "LEAD" else await case_facts(con, org, r, c)
         return await book(r, con, org, i, facts, incident=c and c["id"], by=by)
     return "no_open_case" if by else None
 

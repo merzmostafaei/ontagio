@@ -65,7 +65,7 @@ AEPD and LEAD answer in another form: `summary` and up to 6 `points`, each with 
 Equipo → **Otros puestos** (`server/ontagio/duties.py`). Each belongs to a person, and an agent can help; it only writes, and nothing changes because of it.
 
 - **Compliance / AEPD:** looks at every open breach case, once a day or only on the button: how much is left of the 72 hours, what is missing, what to find out first, and Spanish texts for the report. It never sends anything to the AEPD. Without open cases it asks nothing.
-- **SOC manager:** looks at all open work, once a day, once a week or only on the button: what waits too long (critical 1 h, high 4 h, medium 24 h, low 72 h), what must be decided, which rules give mostly false alarms.
+- **SOC manager:** looks at all open work, once a day, once a week or only on the button: what waits too long (critical 1 h, high 4 h, medium 24 h, low 72 h), whether Ontagio's own backup is good, what must be decided, which rules give mostly false alarms.
 
 Each look is one question to your model (AEPD: one for each open case). A question that failed is asked again after 6 hours. Both have a widget; the numbers in it are counted by Ontagio and are there without any agent.
 
